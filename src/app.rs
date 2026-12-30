@@ -44,6 +44,7 @@ mod pages;
 mod privacy;
 mod shields_ui;
 mod former;
+mod gaming;
 mod standby;
 mod strip;
 mod tabs;
@@ -301,7 +302,8 @@ struct BrowserApp {
     /// Windows of the previous run, until restored or cleared.
     previous_session: Vec<SessionWindow>,
     /// Processes are currently running in Windows' efficiency mode.
-    eco_mode: bool,
+    pace: gaming::Pace,
+    gaming: gaming::Gaming,
     shared_wallpaper_file: Arc<RwLock<Option<String>>>,
     wallpaper_version: u64,
     weather: Option<homepage::CachedWeather>,
@@ -389,7 +391,8 @@ impl BrowserApp {
             pending_ui: RefCell::default(),
             pending_stats: feed::PendingStats::default(),
             session_dirty: Cell::new(false),
-            eco_mode: false,
+            pace: gaming::Pace::default(),
+            gaming: gaming::Gaming::default(),
             wallpaper_version: 1,
             weather: None,
             timers,
@@ -987,6 +990,7 @@ impl BrowserApp {
             self.weather = None;
             self.refresh_weather(false);
         }
+        self.apply_speed_limit();
         self.start_queued_downloads();
     }
 
@@ -1247,6 +1251,7 @@ impl BrowserApp {
             C::CaptureTab { tab_id } => self.capture_tab(window_id, tab_id),
             C::ListTabResources => self.measure_tabs(window_id),
 
+            C::SetGaming { on } => self.set_gaming(on),
             C::DeleteFormerProfiles => self.delete_former_profiles(window_id),
 
             C::Navigate { input } => self.navigate(window_id, &input),
@@ -1409,6 +1414,7 @@ impl BrowserApp {
                 self.push_memory();
                 self.push_former_profiles();
                 self.push_lists();
+                self.push_gaming();
                 self.push_site_permissions(window_id);
                 self.push_update_status();
                 self.push_default_browser(window_id);
@@ -1451,6 +1457,8 @@ impl BrowserApp {
                     app.announce_merge(window_id);
                     if !std::mem::replace(&mut app.keeps_lists, true) {
                         app.keep_lists_fresh();
+                        app.watch_foreground();
+                        app.apply_speed_limit();
                         app.forget_closed_sites();
                     }
                     app.schedule_updates();
@@ -1503,6 +1511,9 @@ impl BrowserApp {
                     win.is_focused = focused;
                 }
                 self.update_power_state();
+                if focused {
+                    self.came_to_front();
+                }
             }
             WindowEvent::CloseRequested => self.close_window(window_id),
             WindowEvent::ModifiersChanged(mods) => {

@@ -142,6 +142,7 @@
     }
 
     function renderOwnControls() {
+      showGaming();
       const s = S.settings;
       $('own-accent').value = s.own_accent?.[0] || '#4550d6';
       $('own-accent').parentElement.classList.toggle('chosen', s.accent === 'own');
@@ -377,6 +378,16 @@
       setText($('mem-asleep'), number(m.suspended_tabs + m.unloaded_tabs));
       renderOverview();
     }
+    function showGaming() {
+      const { is_on: on, is_asked: asked, game, freed_mb: freed } = S.gaming;
+      const gave = freed >= 1 ? `, gave back ${megabytes(freed)} of memory` : '';
+      setText($('gaming-title'), !on ? 'Ready to step aside' : game ? `Stepping aside for ${game}` : 'Stepping aside');
+      setText($('gaming-text'), on ? `Background tabs sleep, downloads are held back${gave}`
+        : S.settings.gaming_auto ? 'Starts by itself when a game fills the screen' : 'Starts when you say so');
+      $('gaming-now').dataset.on = on;
+      setText($('btn-gaming-now'), on ? (asked ? 'End' : 'End for this game') : 'Start now');
+    }
+    $('btn-gaming-now').onclick = () => send('set_gaming', { on: !S.gaming.is_on });
     function renderCosts() {
       const tabs = S.resources.tabs
         .filter((r, i, list) => list.findIndex((x) => x.tab_id === r.tab_id) === i)
@@ -570,6 +581,7 @@
         renderPermissions();
         renderFormer();
         renderLists();
+        showGaming();
         renderUpdate();
         renderDefault();
         send('settings_ready');
@@ -584,7 +596,7 @@
         watchResources();
       },
       render, renderControls: renderOwnControls, renderOverview, renderPasswords, renderPermissions, renderFormer, renderLists, renderUpdate, renderDefault,
-      renderCosts, showMemory, showImport, showsCosts,
+      renderCosts, showMemory, showGaming, showImport, showsCosts,
     };
   };
 

@@ -51,6 +51,7 @@
       ['i-search', 'Find in page', openFind, keyOf('find'), !page],
       ['i-print', 'Print', () => send('print_page'), keyOf('print'), !page],
       ['i-code', 'Developer tools', () => send('open_dev_tools'), keyOf('dev_tools'), !page],
+      ['i-game', S.gaming.is_on ? 'End gaming mode' : 'Gaming mode', () => send('set_gaming', { on: !S.gaming.is_on })],
       ['i-sleep', 'Put background tabs to sleep', () => send('sleep_inactive_tabs')],
       '-',
       ['i-search', 'Commands', openPalette, keyOf('commands')],
@@ -58,6 +59,12 @@
       ['i-exit', 'Exit', () => send('exit_app')],
     ];
   }
+
+  function renderGaming() {
+    $('btn-gaming').hidden = !S.gaming.is_on;
+    made.settings?.showGaming();
+  }
+  $('btn-gaming').onclick = () => openSettings('performance');
 
   function renderToolbar() {
     const tab = activeTab();
@@ -460,6 +467,7 @@
       ['i-copy', 'Close duplicate tabs', () => send('close_duplicate_tabs')],
       ['i-plus', 'Duplicate this tab', () => send('duplicate_tab', id)],
       ['i-close', 'Close other tabs', () => send('close_other_tabs', id)],
+      ['i-game', S.gaming.is_on ? 'End gaming mode' : 'Start gaming mode', () => send('set_gaming', { on: !S.gaming.is_on })],
       ['i-sleep', 'Put background tabs to sleep', () => send('sleep_inactive_tabs')],
       ['i-tabs-side', 'Tabs and sessions', () => togglePanel('tabs'), keyOf('search_tabs')],
       ['i-bookmarks', 'Bookmarks', () => togglePanel('bookmarks'), keyOf('bookmarks')],

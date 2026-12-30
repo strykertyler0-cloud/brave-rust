@@ -12,6 +12,7 @@ use crate::types::BlockedHost;
 const MAX_BLOCKED_HOSTS: usize = 100;
 /// A browser that stays open for days still gets new filter lists.
 const LOOK_AT_LISTS: Duration = Duration::from_secs(4 * 3600);
+const LOOK_AFTER_GAME: Duration = Duration::from_secs(20 * 60);
 const MAX_NAMES: usize = 5000;
 
 /// How the filter lists are doing.
@@ -178,8 +179,12 @@ impl BrowserApp {
 
     /// Fetch the lists if they are old, now and then again.
     pub(super) fn keep_lists_fresh(&mut self) {
-        self.update_lists(false);
-        self.after(LOOK_AT_LISTS, Self::keep_lists_fresh);
+        // A game needs the processor and the connection more.
+        let is_playing = self.gaming.is_on;
+        if !is_playing {
+            self.update_lists(false);
+        }
+        self.after(if is_playing { LOOK_AFTER_GAME } else { LOOK_AT_LISTS }, Self::keep_lists_fresh);
     }
 
     pub(super) fn update_lists(&mut self, asked: bool) {

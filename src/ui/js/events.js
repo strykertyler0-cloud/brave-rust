@@ -76,6 +76,7 @@
       if (e.tab_id === S.activeId) { S.shields = e; renderShields(); }
     },
     blocked_hosts(e) { if (e.tab_id === S.activeId) renderBlocked(e.hosts); },
+    gaming(e) { S.gaming = e; renderGaming(); },
     filter_lists(e) { S.lists = e; made.settings?.renderLists(); },
     stats_updated(e) {
       const before = S.stats.total_blocked;

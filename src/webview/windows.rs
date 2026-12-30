@@ -918,7 +918,7 @@ pub fn profile_of(webview: &WebView) -> windows_core::Result<ICoreWebView2Profil
 /// Collect our host PID plus every descendant child PID (all spawned
 /// `msedgewebview2.exe` browser/GPU/network/renderer processes) via a single
 /// `CreateToolhelp32Snapshot` pass.
-fn collect_process_tree_pids() -> Vec<u32> {
+pub fn collect_process_tree_pids() -> Vec<u32> {
     let root_pid = unsafe { GetCurrentProcessId() };
     let mut tree = vec![root_pid];
 

@@ -3,6 +3,7 @@
 
 mod downloads;
 mod extensions;
+mod games;
 mod resources;
 mod security;
 pub mod sketch;
@@ -13,6 +14,7 @@ pub use downloads::{
     saved_at, set_last_download_id, uses_proxy, DownloadControl, DownloadOffer, DownloadProgress, EngineState,
 };
 pub use extensions::{EngineExtension, ExtensionChange};
+pub use games::{game_in_front, is_in_front, set_memory_priority_low, watch_foreground, Game};
 pub use resources::{process_cost, CpuMeter, EngineProcess};
 pub use security::{answer_permission, sha256, verify_rsa};
 pub use windows::{

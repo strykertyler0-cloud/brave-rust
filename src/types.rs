@@ -489,6 +489,9 @@ pub enum IpcCommand {
     ListTabResources,
 
     DeleteFormerProfiles,
+    SetGaming {
+        on: bool,
+    },
     CloseOtherTabs {
         tab_id: TabId,
     },
@@ -789,6 +792,14 @@ pub enum UiEvent {
         forget: bool,
         tab_blocked: u64,
         stats: ShieldStats,
+    },
+    Gaming {
+        is_on: bool,
+        /// Switched on by the user rather than by a game.
+        is_asked: bool,
+        game: Option<String>,
+        /// Memory given back when it began.
+        freed_mb: Option<f32>,
     },
     BlockedHosts {
         tab_id: TabId,

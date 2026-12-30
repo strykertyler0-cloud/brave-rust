@@ -65,6 +65,10 @@ pub struct DownloadSettings {
     pub check_downloads: bool,
     /// Load large files in several parts at once.
     pub fast_downloads: bool,
+    /// KB per second for all downloads together, 0 for no limit.
+    pub download_limit_kb: u32,
+    /// The same while a game runs.
+    pub game_limit_kb: u32,
 }
 
 impl Default for DownloadSettings {
@@ -77,6 +81,8 @@ impl Default for DownloadSettings {
             notify_downloads: true,
             check_downloads: true,
             fast_downloads: true,
+            download_limit_kb: 0,
+            game_limit_kb: 1024,
         }
     }
 }
@@ -420,6 +426,12 @@ pub struct AppSettings {
     pub unload_after_secs: u64,
     #[serde(alias = "max_live_tabs")]
     pub max_loaded_tabs: usize,
+    /// Unload tabs beyond this many MB of memory, 0 for no limit.
+    pub memory_limit_mb: u32,
+    /// Step aside by itself when a game fills the screen.
+    pub gaming_auto: bool,
+    /// Work on slow, efficient cores while another program is in front.
+    pub quiet_in_background: bool,
     /// Sites whose tabs never sleep.
     pub awake_sites: Vec<String>,
     #[serde(default = "default_wallpaper_preset")]
@@ -518,6 +530,9 @@ impl Default for AppSettings {
             suspend_after_secs: 300,
             unload_after_secs: 1800,
             max_loaded_tabs: 6,
+            memory_limit_mb: 0,
+            gaming_auto: true,
+            quiet_in_background: true,
             awake_sites: Vec::new(),
             wallpaper_preset: default_wallpaper_preset(),
             custom_wallpaper_file: None,

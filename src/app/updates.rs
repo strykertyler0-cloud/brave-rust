@@ -60,7 +60,7 @@ impl BrowserApp {
     fn look_for_updates(&mut self) {
         self.after(LOOK_AGAIN, Self::look_for_updates);
         let is_idle = matches!(self.updates.stage, UpdateStage::Idle | UpdateStage::Current | UpdateStage::Failed);
-        if !is_idle || !self.settings.check_updates {
+        if !is_idle || !self.settings.check_updates || self.gaming.is_on {
             return;
         }
         let state = State::load(&self.config.data_dir);

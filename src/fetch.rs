@@ -31,6 +31,29 @@ const TICK: Duration = Duration::from_millis(50);
 const REPORT_EVERY: Duration = Duration::from_millis(250);
 const SAVE_EVERY: Duration = Duration::from_secs(10);
 
+/// Bytes per second for all downloads together, 0 for no limit.
+static SPEED_LIMIT: AtomicU64 = AtomicU64::new(0);
+/// When the next piece may arrive.
+static NEXT_TURN: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub fn set_speed_limit(bytes_per_second: u64) {
+    SPEED_LIMIT.store(bytes_per_second, Ordering::Relaxed);
+    *lock(&NEXT_TURN) = None;
+}
+
+/// How long to wait after `length` bytes, so that all downloads together keep the limit.
+fn wait_after(length: u64) -> Duration {
+    let limit = SPEED_LIMIT.load(Ordering::Relaxed);
+    if limit == 0 {
+        return Duration::ZERO;
+    }
+    let now = Instant::now();
+    let mut next = lock(&NEXT_TURN);
+    let turn = next.unwrap_or(now).max(now) + Duration::from_secs_f64(length as f64 / limit as f64);
+    *next = Some(turn);
+    turn - now
+}
+
 /// There is no going on with a download after this.
 pub const CHANGED: &str = "The file has changed on the website";
 
@@ -606,6 +629,11 @@ impl Shared {
                 written += self.file.seek_write(&buffer[written..length], at + written as u64)?;
             }
             part.next.store(at + length as u64, Ordering::SeqCst);
+            let until = Instant::now() + wait_after(length as u64);
+            // In short steps, so that Pause and a new limit count at once.
+            while Instant::now() < until && !self.is_stopped() && SPEED_LIMIT.load(Ordering::Relaxed) > 0 {
+                std::thread::sleep((until - Instant::now()).min(TICK));
+            }
         }
     }
 }

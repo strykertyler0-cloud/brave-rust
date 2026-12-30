@@ -170,3 +170,11 @@ input[type="search"]::-webkit-search-cancel-button { appearance: none; width: 14
 .levels b { font-weight: 600; }
 .levels button[aria-checked="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 @media (max-width: 720px) { .levels { grid-template-columns: 1fr; } }
+
+/* Gaming mode */
+.gaming { gap: 14px; min-height: 72px !important; }
+.gaming .icon { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--press); color: var(--muted); }
+.gaming .icon svg { width: 22px; height: 22px; }
+.gaming .text { flex: 1; }
+.gaming b { font-weight: 600; }
+.gaming[data-on="true"] .icon { background: var(--accent); color: var(--on-accent); }

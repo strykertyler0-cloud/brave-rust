@@ -1,6 +1,7 @@
 //! "Keep ready": the last window stays behind when it is closed, empty, out of sight and
 //! asleep. Opening the browser again shows that one instead of starting everything anew.
 
+use super::gaming::Pace;
 use super::*;
 
 impl BrowserApp {
@@ -36,18 +37,14 @@ impl BrowserApp {
         if let Some((_, win)) = &self.standby {
             win.ui_page.replace(UiPage::Ready);
             win.chrome.suspend();
-            webview::set_process_eco_qos(true);
-            webview::trim_process_tree_memory();
-            self.eco_mode = true;
+            self.set_pace(Pace::Hidden);
         }
     }
 
     /// Bring the waiting window back, if there is one, with `first` or a new tab page.
     pub(super) fn wake_standby(&mut self, first: Option<String>) -> Option<WindowId> {
         let (window_id, win) = self.standby.take()?;
-        if std::mem::take(&mut self.eco_mode) {
-            webview::set_process_eco_qos(false);
-        }
+        self.set_pace(Pace::Full);
         win.chrome.resume();
         self.windows.insert(window_id, win);
         self.open_tab(window_id, first, true);

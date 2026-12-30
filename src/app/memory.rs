@@ -2,6 +2,7 @@
 //! is out of sight, and showing what each tab costs.
 
 use super::strip::TabState;
+use super::gaming::Pace;
 use super::*;
 use crate::memory_saver::{SleepAction, TabActivity};
 use crate::types::{MemoryInfo, ProcessResources, TabResources, TabSleepState};
@@ -48,11 +49,15 @@ impl BrowserApp {
                 app.save_session();
             }
             app.save_memory(true);
+            app.check_for_game();
+            if app.pace != Pace::Full {
+                app.apply_pace();
+            }
             app.schedule_tick();
         });
     }
 
-    fn tab_activities(&mut self) -> Vec<TabActivity> {
+    pub(super) fn tab_activities(&mut self) -> Vec<TabActivity> {
         let now = Instant::now();
         let mut out = Vec::new();
         let awake_sites = &self.settings.awake_sites;
@@ -81,7 +86,7 @@ impl BrowserApp {
         out
     }
 
-    fn put_to_sleep(&mut self, actions: &[SleepAction], is_asked_for: bool) {
+    pub(super) fn put_to_sleep(&mut self, actions: &[SleepAction], is_asked_for: bool) {
         for action in actions {
             match *action {
                 SleepAction::Suspend(id) => self.pause_tab(id),
@@ -93,8 +98,13 @@ impl BrowserApp {
     /// Put background tabs to sleep as the settings say.
     pub(super) fn save_memory(&mut self, is_tick: bool) {
         let tabs = self.tab_activities();
-        let is_short = webview::memory_in_use_percent() >= SCARCE_PERCENT;
-        let actions = self.memory_saver.evaluate(Instant::now(), &tabs, is_short);
+        let is_short = self.gaming.is_on || webview::memory_in_use_percent() >= SCARCE_PERCENT;
+        let mut actions = self.memory_saver.evaluate(Instant::now(), &tabs, is_short);
+        let limit = self.settings.memory_limit_mb;
+        if actions.is_empty() && limit > 0 && webview::sample_process_tree_memory().2 > limit as f32 {
+            // One at a time: the next tick sees what it brought.
+            actions.extend(MemorySaver::longest_unused(&tabs));
+        }
         self.put_to_sleep(&actions, false);
         let settings_shown = || self.windows.values().any(|w| w.shows_builtin("Settings"));
         if !actions.is_empty() || (is_tick && settings_shown()) {
@@ -135,24 +145,6 @@ impl BrowserApp {
                 unloaded_tabs: count(TabSleepState::Unloaded),
             },
         });
-    }
-
-    /// Once every window is minimised and nothing is playing or downloading, run in
-    /// efficiency mode and hand memory back.
-    pub(super) fn update_power_state(&mut self) {
-        let idle = !self.windows.is_empty()
-            && !self.downloads.any_running()
-            && self.windows.values().all(|w| {
-                (w.window.is_minimized() || w.window.inner_size().width == 0)
-                    && !w.tabs.iter().any(|t| t.is_audible)
-            });
-        if idle != self.eco_mode {
-            self.eco_mode = idle;
-            webview::set_process_eco_qos(idle);
-            if idle {
-                webview::trim_process_tree_memory();
-            }
-        }
     }
 
     // ---- What each tab costs -------------------------------------------------------

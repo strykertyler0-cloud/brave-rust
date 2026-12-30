@@ -69,6 +69,14 @@ impl MemorySaver {
             .collect()
     }
 
+    /// The background tab to give up first when there is a limit to keep.
+    pub fn longest_unused(tabs: &[TabActivity]) -> Option<SleepAction> {
+        tabs.iter()
+            .filter(|t| t.is_loaded() && t.may_sleep() && !t.has_input)
+            .min_by_key(|t| t.last_active)
+            .map(|t| SleepAction::Unload(t.id))
+    }
+
     /// Unload what has been idle for long, then the least recently used tabs for as long
     /// as too many are loaded. Pause what has been idle for a while. While the computer
     /// is short of memory, tabs go much earlier.

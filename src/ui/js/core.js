@@ -26,6 +26,7 @@
     commandKeys: [],
     stats: {},
     shields: { tab_id: null, domain: '', level: 'standard', default_level: 'standard', block_scripts: false, forget: false, tab_blocked: 0 },
+    gaming: { is_on: false, is_asked: false, game: null, freed_mb: null },
     lists: { updated_at: null, is_busy: false, has_failed: false },
     zoom: 100,
     bookmarks: [],
