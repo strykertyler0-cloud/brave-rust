@@ -35,7 +35,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows_core::{s, w, Interface, BOOL, HRESULT, HSTRING, PCWSTR, PWSTR};
 
 use crate::config::AppConfig;
+use crate::storage::Storage;
 use crate::{instance, webview};
+
+mod window;
 
 const NAME: &str = "Brave Rust";
 const ABOUT: &str = "Lightweight, Brave-inspired desktop browser written in Rust";
@@ -53,46 +56,64 @@ const REGISTERED: &str = r"Software\RegisteredApplications";
 const RUNTIME_PAGE: &str = "https://developer.microsoft.com/microsoft-edge/webview2/consumer/";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    Install { quiet: bool },
-    Uninstall { quiet: bool },
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mode {
+    uninstall: bool,
+    quiet: bool,
+    /// Show everything and change nothing, as if this version were installed now (or
+    /// none, when empty). For looking at the window and testing it.
+    rehearse: Option<String>,
 }
 
 /// Whether this start is about installing rather than browsing.
 pub fn requested(exe: &Path, args: &[String]) -> Option<Mode> {
     let has = |flag: &str| args.iter().any(|a| a.eq_ignore_ascii_case(flag));
-    let quiet = has("--quiet") || has("/S");
     let named_setup = exe
         .file_stem()
         .is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().contains("setup"));
-    if has("--uninstall") {
-        Some(Mode::Uninstall { quiet })
-    } else if has("--install") || named_setup {
-        Some(Mode::Install { quiet })
-    } else {
-        None
-    }
+    let uninstall = has("--uninstall");
+    let wanted = uninstall || has("--install") || named_setup;
+    wanted.then(|| Mode {
+        uninstall,
+        quiet: has("--quiet") || has("/S"),
+        rehearse: args.iter().find_map(|a| {
+            let rest = a.strip_prefix("--rehearse")?;
+            Some(rest.trim_start_matches('=').to_string())
+        }),
+    })
 }
 
 /// Returns the exit code.
-pub fn run(mode: Mode) -> i32 {
-    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-    let result = match mode {
-        Mode::Install { quiet } => install(quiet),
-        Mode::Uninstall { quiet } => uninstall(quiet),
-    };
-    let quiet = matches!(mode, Mode::Install { quiet: true } | Mode::Uninstall { quiet: true });
+pub fn run(mode: &Mode) -> i32 {
+    if !mode.quiet && !webview::engine_version().is_empty() {
+        if let Some(exit_code) = window::run(mode) {
+            return exit_code;
+        }
+    }
+    // Asked not to show anything, or there is no engine that could.
+    let result = with_com(|| match (mode.quiet, mode.uninstall) {
+        _ if mode.rehearse.is_some() => Ok(()),
+        (true, false) => install(Options::default(), None, &|_| {}).map(drop),
+        (true, true) => uninstall(false, &|_| {}),
+        (false, false) => install_with_dialogs(),
+        (false, true) => uninstall_with_dialogs(),
+    });
     match result {
         Ok(()) => 0,
         Err(message) => {
             crate::log_error!("setup: {message}");
-            if !quiet {
+            if !mode.quiet {
                 Dialog::new("That did not work", &message).show();
             }
             1
         }
     }
+}
+
+/// Shortcuts are made by a part of Windows that every thread has to sign up for.
+fn with_com<T>(work: impl FnOnce() -> T) -> T {
+    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    work()
 }
 
 /// Tell the user why the browser did not start.
@@ -126,74 +147,139 @@ impl Places {
     }
 }
 
-fn install(quiet: bool) -> Result<(), String> {
-    let places = Places::find()?;
-    let mut on_desktop = false;
-    if !quiet {
-        let before = installed_version();
-        let title = match &before {
-            Some(v) if v == VERSION => format!("Install {NAME} {VERSION} again?"),
-            Some(v) => format!("Update {NAME} from {v} to {VERSION}?"),
-            None => format!("Install {NAME} {VERSION}?"),
-        };
-        let mut dialog = Dialog::new(
-            &title,
-            "It is installed for your Windows account only and needs no administrator rights. \
-             Bookmarks, history, passwords and settings you already have in it are kept.",
-        );
-        dialog.buttons = vec![(1, "Install")];
-        dialog.can_cancel = true;
-        if before.is_none() {
-            dialog.check = Some("Add a shortcut to the desktop");
-        }
-        let (choice, checked) = dialog.show();
-        if choice != 1 {
-            return Ok(());
-        }
-        on_desktop = checked;
-    }
+/// The stages of installing and removing, as the window shows them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Step {
+    /// End copies that wait in the background.
+    Prepare,
+    /// Copy or delete the program.
+    Program,
+    /// Tell Windows about it, or have it forget.
+    Register,
+    /// The shortcuts and, when removing, the user's data.
+    Finish,
+}
 
+impl Step {
+    const ALL: [Self; 4] = [Self::Prepare, Self::Program, Self::Register, Self::Finish];
+}
+
+#[derive(Debug, Clone, Copy, Default, serde::Deserialize)]
+struct Options {
+    desktop_link: bool,
+}
+
+/// The first settings, chosen while installing.
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+struct Look {
+    theme: String,
+    accent: String,
+    tab_layout: String,
+}
+
+struct Installed {
+    /// A copy of the version before is still open.
+    was_running: bool,
+}
+
+fn install(options: Options, look: Option<&Look>, on_step: &dyn Fn(Step)) -> Result<Installed, String> {
+    let places = Places::find()?;
+    on_step(Step::Prepare);
     end_waiting_browsers();
     let was_running = is_running(&places.exe);
-    let failed = |e: io::Error| format!("The program could not be copied: {e}");
-    copy_program(&places).map_err(failed)?;
+    on_step(Step::Program);
+    copy_program(&places).map_err(|e| match e.kind() {
+        io::ErrorKind::StorageFull => "There is not enough space on the disk".to_string(),
+        io::ErrorKind::PermissionDenied => {
+            "Windows or a security program does not allow writing to the program's folder".to_string()
+        }
+        _ => format!("The program could not be copied: {e}"),
+    })?;
+    on_step(Step::Register);
     write_registry(&places)?;
-    link(&places.exe, &places.start_menu).map_err(|e| format!("No Start menu entry: {}", e.message()))?;
-    if let (true, Some(desktop)) = (on_desktop, &places.desktop) {
-        let _ = link(&places.exe, desktop);
-    }
     associations_changed();
-    if quiet {
+    on_step(Step::Finish);
+    link(&places.exe, &places.start_menu).map_err(|e| format!("No Start menu entry: {}", e.message()))?;
+    if let (true, Some(desktop)) = (options.desktop_link, &places.desktop) {
+        link(&places.exe, desktop).map_err(|e| format!("No shortcut on the desktop: {}", e.message()))?;
+    }
+    if let Some(look) = look {
+        remember_look(look);
+    }
+    Ok(Installed { was_running })
+}
+
+/// Start the browser with the look that was chosen. Settings that exist already stay.
+fn remember_look(look: &Look) {
+    let config = AppConfig::with_portable(false);
+    let path = config.db_path();
+    if path.exists() || config.ensure_dirs().is_err() {
+        return;
+    }
+    let saved = serde_json::to_value(look).ok().and_then(|patch| {
+        let storage = Storage::open(&path).ok()?;
+        let settings = storage.get_settings().ok()?.merged_with(&patch)?;
+        storage.save_settings(&settings).ok()
+    });
+    if saved.is_none() {
+        crate::log_error!("setup: the chosen look could not be saved");
+    }
+}
+
+fn open_browser() -> Result<(), String> {
+    let places = Places::find()?;
+    let started = Command::new(&places.exe).current_dir(&places.folder).spawn();
+    started.map(drop).map_err(|e| format!("It could not be opened: {e}"))
+}
+
+/// Only the user can choose the default browser, on this page of Windows.
+pub fn choose_default_browser() {
+    webview::open_file(Path::new("ms-settings:defaultapps?registeredAppUser=Brave%20Rust"));
+}
+
+/// Without the engine there is no window to draw, so Windows asks the questions.
+fn install_with_dialogs() -> Result<(), String> {
+    let before = installed_version();
+    let title = match &before {
+        Some(v) if v == VERSION => format!("Install {NAME} {VERSION} again?"),
+        Some(v) => format!("Update {NAME} from {v} to {VERSION}?"),
+        None => format!("Install {NAME} {VERSION}?"),
+    };
+    let mut dialog = Dialog::new(
+        &title,
+        "It is installed for your Windows account only and needs no administrator rights. \
+         Bookmarks, history, passwords and settings you already have in it are kept.",
+    );
+    dialog.buttons = vec![(1, "Install")];
+    dialog.can_cancel = true;
+    if before.is_none() {
+        dialog.check = Some("Add a shortcut to the desktop");
+    }
+    let (choice, desktop_link) = dialog.show();
+    if choice != 1 {
         return Ok(());
     }
-
+    let done = install(Options { desktop_link }, None, &|_| {})?;
     if webview::engine_version().is_empty() {
         offer_runtime();
         return Ok(());
     }
     let mut dialog = Dialog::new(
         "Brave Rust is installed",
-        if was_running {
+        if done.was_running {
             "It is still running in its previous version. Close all its windows and open it \
              again to use the new one."
         } else {
             "You find it in the Start menu."
         },
     );
-    dialog.buttons = vec![(1, "Open Brave Rust"), (2, "Make it the default browser")];
-    if was_running {
-        dialog.buttons.remove(0);
+    if !done.was_running {
+        dialog.buttons = vec![(1, "Open Brave Rust")];
     }
     dialog.can_close = true;
     match dialog.show().0 {
-        1 => {
-            let started = Command::new(&places.exe).current_dir(&places.folder).spawn();
-            started.map(drop).map_err(|e| format!("It could not be opened: {e}"))
-        }
-        2 => {
-            webview::open_file(Path::new("ms-settings:defaultapps?registeredAppUser=Brave%20Rust"));
-            Ok(())
-        }
+        1 => open_browser(),
         _ => Ok(()),
     }
 }
@@ -278,36 +364,44 @@ fn end_waiting_browsers() {
     }
 }
 
-fn uninstall(quiet: bool) -> Result<(), String> {
-    let places = Places::find()?;
-    let mut with_data = false;
-    if !quiet {
-        let mut dialog = Dialog::new(
-            "Remove Brave Rust?",
-            "The program, its shortcuts and its place in the list of browsers are removed.",
-        );
-        dialog.buttons = vec![(1, "Remove")];
-        dialog.can_cancel = true;
-        dialog.check = Some("Also delete my bookmarks, history, passwords and settings");
-        let (choice, checked) = dialog.show();
-        if choice != 1 {
-            return Ok(());
-        }
-        with_data = checked;
+fn uninstall_with_dialogs() -> Result<(), String> {
+    let mut dialog = Dialog::new(
+        "Remove Brave Rust?",
+        "The program, its shortcuts and its place in the list of browsers are removed.",
+    );
+    dialog.buttons = vec![(1, "Remove")];
+    dialog.can_cancel = true;
+    dialog.check = Some("Also delete my bookmarks, history, passwords and settings");
+    let (choice, with_data) = dialog.show();
+    if choice != 1 {
+        return Ok(());
     }
-    end_waiting_browsers();
-    if is_running(&places.exe) || old_versions(&places.folder).iter().any(|p| is_running(p)) {
-        return Err("Close all windows of Brave Rust first, then try again.".to_string());
-    }
+    uninstall(with_data, &|_| {})?;
+    let text = if with_data {
+        "Your data was deleted as well."
+    } else {
+        "Your data is still on this PC, in case you install it again."
+    };
+    Dialog::new("Brave Rust is removed", text).show();
+    Ok(())
+}
 
+fn uninstall(with_data: bool, on_step: &dyn Fn(Step)) -> Result<(), String> {
+    let places = Places::find()?;
+    on_step(Step::Prepare);
+    end_waiting_browsers();
+    let still_open = || Err("Close all windows of Brave Rust first, then try again.".to_string());
+    if is_running(&places.exe) || old_versions(&places.folder).iter().any(|p| is_running(p)) {
+        return still_open();
+    }
     let data = AppConfig::with_portable(false);
     let profiles = data.profiles();
-    if with_data
-        && profiles.list().iter().any(|p| instance::is_running(&profiles.data_dir(&p.id)))
-    {
-        return Err("Close all windows of Brave Rust first, then try again.".to_string());
+    let in_use = |id: &str| instance::is_running(&profiles.data_dir(id));
+    if with_data && profiles.list().iter().any(|p| in_use(&p.id)) {
+        return still_open();
     }
 
+    on_step(Step::Register);
     for link in [Some(&places.start_menu), places.desktop.as_ref()].into_iter().flatten() {
         let _ = std::fs::remove_file(link);
     }
@@ -318,20 +412,14 @@ fn uninstall(quiet: bool) -> Result<(), String> {
         let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(REGISTERED), &HSTRING::from(NAME));
     }
     associations_changed();
+    on_step(Step::Program);
     remove_old_versions(&places.folder);
     remove_program(&places);
-    if with_data {
+    on_step(Step::Finish);
+    if with_data && data.root_dir.exists() {
         std::fs::remove_dir_all(&data.root_dir).map_err(|e| {
             format!("The program is removed, but some of your data could not be deleted: {e}")
         })?;
-    }
-    if !quiet {
-        let text = if with_data {
-            "Your data was deleted as well."
-        } else {
-            "Your data is still on this PC, in case you install it again."
-        };
-        Dialog::new("Brave Rust is removed", text).show();
     }
     Ok(())
 }
@@ -606,12 +694,14 @@ mod tests {
 
     #[test]
     fn installs_only_when_asked_to() {
-        let quiet = false;
+        let wanted = |uninstall, quiet| Some(Mode { uninstall, quiet, rehearse: None });
         assert_eq!(mode(r"C:\x\brave-rust.exe", &["https://example.com/setup"]), None);
         assert_eq!(mode(r"C:\setup\brave-rust.exe", &[]), None, "the folder does not count");
-        assert_eq!(mode("BraveRust-Setup-0.5.0.exe", &[]), Some(Mode::Install { quiet }));
-        assert_eq!(mode("brave-rust.exe", &["--install", "/S"]), Some(Mode::Install { quiet: true }));
-        assert_eq!(mode("brave-rust.exe", &["--uninstall"]), Some(Mode::Uninstall { quiet }));
+        assert_eq!(mode("BraveRust-Setup-0.5.0.exe", &[]), wanted(false, false));
+        assert_eq!(mode("brave-rust.exe", &["--install", "/S"]), wanted(false, true));
+        assert_eq!(mode("brave-rust.exe", &["--uninstall"]), wanted(true, false));
+        let rehearsed = mode("brave-rust.exe", &["--install", "--rehearse=0.5.2"]).unwrap();
+        assert_eq!(rehearsed.rehearse.as_deref(), Some("0.5.2"));
     }
 
     #[test]

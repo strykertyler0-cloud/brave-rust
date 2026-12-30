@@ -80,7 +80,27 @@ pub fn begin(
         shape([left, tabs_height + 5.0, left + field, tabs_height + 39.0], 10.0, surface.clone()),
         shape([x, y, x + w, y + h], corner, picture.map_or(surface, |(_, paint)| paint.to_vec())),
     ];
+    attach(window, shapes);
+}
 
+/// The same for the installer, which has no address bar.
+pub fn begin_plain(
+    window: &Window,
+    look: Appearance,
+    (x, y, w, h): (f64, f64, f64, f64),
+    corner: f64,
+) {
+    let scale = window.scale_factor();
+    let size = window.inner_size();
+    let [bar, _, surface] = colors(look);
+    let page = [x, y, x + w, y + h].map(|v| (v * scale).round() as i32);
+    attach(window, vec![
+        Shape { area: [0, 0, size.width as i32, size.height as i32], radius: 0, paint: bar },
+        Shape { area: page, radius: (corner * scale).round() as i32, paint: surface },
+    ]);
+}
+
+fn attach(window: &Window, shapes: Vec<Shape>) {
     let hwnd = HWND(window.hwnd() as *mut c_void);
     unsafe {
         let shapes = Box::into_raw(Box::new(shapes));

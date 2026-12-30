@@ -15,6 +15,7 @@ mod instance;
 pub mod logging;
 mod memory_saver;
 mod net;
+mod notes;
 mod passwords;
 mod profiles;
 mod settings;

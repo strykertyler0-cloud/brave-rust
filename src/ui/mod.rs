@@ -19,6 +19,10 @@ const CHROME_JS: &str = concat!(
     include_str!("js/events.js"),
 );
 
+const SETUP_HTML: &str = include_str!("setup/setup.html");
+const SETUP_CSS: &str = include_str!("setup/setup.css");
+const SETUP_JS: &str = include_str!("setup/setup.js");
+
 const BOOT_SLOT: &str = "/*boot*/";
 
 /// Build the UI page with its styles and script inlined, so it loads in a single
@@ -49,6 +53,34 @@ pub fn render_chrome_page(settings: &AppSettings, is_private: bool) -> String {
             &format!("<script>{CHROME_JS}</script>"),
             1,
         )
+}
+
+/// The page of the installer's window, with `start` as its first state. It borrows the
+/// styles, icons and pictures of the browser.
+pub fn render_setup_page(start: &impl serde::Serialize) -> Result<String, serde_json::Error> {
+    let icons = CHROME_HTML
+        .split_once("<svg class=\"sprite\"")
+        .and_then(|(_, rest)| rest.split_once("\n  </svg>"))
+        .map_or("", |(icons, _)| icons);
+    let start = sanitize_json_for_inline_script(&serde_json::to_string(start)?);
+    Ok(SETUP_HTML
+        .replacen("<!--icons-->", &format!("<svg class=\"sprite\"{icons}</svg>"), 1)
+        .replacen(
+            r#"<link rel="stylesheet" href="setup.css" />"#,
+            &format!("<style>{CHROME_CSS}{SETUP_CSS}</style>"),
+            1,
+        )
+        .replacen(
+            r#"<script src="setup.js"></script>"#,
+            &format!("<script>const START = {start};{SETUP_JS}</script>"),
+            1,
+        ))
+}
+
+/// Tell the installer's page something.
+pub fn setup_event_script(news: &impl serde::Serialize) -> Result<String, serde_json::Error> {
+    let json = sanitize_json_for_inline_script(&serde_json::to_string(news)?);
+    Ok(format!("window.__SETUP__ && window.__SETUP__({json});"))
 }
 
 /// Fill in the events the page handles before it draws anything, see `head.js`.
@@ -140,6 +172,22 @@ mod tests {
         assert!(page.contains("\\u003c/script\\u003e[x]\"}];"));
         assert!(!with_boot_state(&page, "x").contains(BOOT_SLOT));
         assert_eq!(boot_state(&[]).unwrap(), "");
+    }
+
+    #[test]
+    fn the_installer_page_is_complete() {
+        let page = render_setup_page(&["</script>"]).unwrap();
+        assert!(!page.contains("setup.js\"") && !page.contains("setup.css\""));
+        assert!(page.contains(r#"const START = ["\u003c/script\u003e"];"#));
+        for id in all_between(SETUP_JS, "$('", '\'') {
+            assert!(SETUP_HTML.contains(&format!(r#"id="{id}""#)), "setup.js looks up missing #{id}");
+        }
+        for id in all_between(SETUP_HTML, "href=\"#", '"') {
+            assert!(page.contains(&format!(r#"id="{id}""#)), "missing icon #{id}");
+        }
+        for icon in all_between(SETUP_JS, "'i-", '\'') {
+            assert!(page.contains(&format!(r#"id="i-{icon}""#)), "missing icon i-{icon}");
+        }
     }
 
     #[test]

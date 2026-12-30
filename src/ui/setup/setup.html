@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="system" data-accent="iris" data-layout="vertical" data-bookmarks="false" data-collapsed="false" data-corners="soft">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+  <title>Brave Rust Setup</title>
+  <link rel="stylesheet" href="setup.css" />
+</head>
+<body>
+  <!--icons-->
+
+  <header class="toolbar setup-bar" data-drag>
+    <div class="setup-address" aria-hidden="true"><svg><use href="#i-mark" /></svg><span id="address"></span></div>
+  </header>
+  <div class="window-controls">
+    <button id="btn-min" type="button" title="Minimize" aria-label="Minimize"><svg><use href="#i-minimize" /></svg></button>
+    <button id="btn-close" class="danger" type="button" title="Close" aria-label="Close"><svg><use href="#i-close" /></svg></button>
+  </div>
+
+  <nav class="tabbar" aria-label="Steps" data-drag>
+    <ol id="steps" class="steps-list"></ol>
+    <p id="about" class="setup-about"></p>
+  </nav>
+
+  <main class="page setup-page">
+    <section class="screen hero wp-dusk" data-step="welcome" hidden>
+      <svg class="mark" aria-hidden="true"><use href="#i-mark" /></svg>
+      <h1 id="welcome-title"></h1>
+      <p id="welcome-text"></p>
+      <div class="row"><button id="btn-start" class="btn primary large" type="button">Get started</button><button id="btn-skip" class="btn large glass" type="button">Install with the usual settings</button></div>
+    </section>
+
+    <section class="screen" data-step="notes" hidden>
+      <header><h1 id="notes-title"></h1></header>
+      <div id="notes" class="notes" tabindex="0"></div>
+      <footer><button class="btn large" type="button" data-back>Back</button><button id="btn-update" class="btn primary large" type="button">Update</button></footer>
+    </section>
+
+    <section class="screen" data-step="look" hidden>
+      <header><h1>Make it yours</h1><p>This window shows how it will look. You can change it all later in Settings.</p></header>
+      <div class="choices">
+        <h2 id="lbl-theme">Colors</h2>
+        <div class="picks" role="radiogroup" aria-labelledby="lbl-theme" data-choice="theme">
+          <button type="button" role="radio" data-value="system"><i class="mini system"></i>Like Windows</button>
+          <button type="button" role="radio" data-value="light"><i class="mini light"></i>Light</button>
+          <button type="button" role="radio" data-value="dark"><i class="mini dark"></i>Dark</button>
+        </div>
+        <h2 id="lbl-tabs">Tabs</h2>
+        <div class="picks" role="radiogroup" aria-labelledby="lbl-tabs" data-choice="tab_layout">
+          <button type="button" role="radio" data-value="vertical"><i class="mini side"></i>At the side</button>
+          <button type="button" role="radio" data-value="top"><i class="mini top"></i>On top</button>
+        </div>
+        <h2 id="lbl-accent">Accent</h2>
+        <div id="accents" class="swatches" role="radiogroup" aria-labelledby="lbl-accent"></div>
+      </div>
+      <footer><button class="btn large" type="button" data-back>Back</button><button class="btn primary large" type="button" data-next>Continue</button></footer>
+    </section>
+
+    <section class="screen" data-step="options" hidden>
+      <header><h1>Ready to install</h1></header>
+      <div class="card">
+        <div class="setting"><span><b>Shortcut on the desktop</b><small>It is always in the Start menu</small></span><button id="opt-desktop" class="switch" type="button" role="switch" aria-checked="true" aria-label="Shortcut on the desktop"></button></div>
+        <div class="setting"><span><b>Use it as my default browser</b><small>Windows asks you to confirm this at the end</small></span><button id="opt-default" class="switch" type="button" role="switch" aria-checked="false" aria-label="Use it as my default browser"></button></div>
+      </div>
+      <dl class="facts">
+        <div><dt>Folder</dt><dd id="fact-folder"></dd></div>
+        <div><dt>Space</dt><dd id="fact-size"></dd></div>
+        <div><dt>For</dt><dd>Your Windows account. No administrator rights are needed</dd></div>
+      </dl>
+      <footer><button class="btn large" type="button" data-back>Back</button><button id="btn-install" class="btn primary large" type="button">Install</button></footer>
+    </section>
+
+    <section class="screen" data-step="remove" hidden>
+      <header><h1>Remove Brave Rust?</h1><p>The program, its shortcuts and its place in the list of browsers are removed from your Windows account.</p></header>
+      <div class="card">
+        <div class="setting"><span><b>Also delete my data</b><small>Bookmarks, history, passwords, settings and extensions of every profile. This cannot be undone.</small></span><button id="opt-data" class="switch" type="button" role="switch" aria-checked="false" aria-label="Also delete my data"></button></div>
+      </div>
+      <p id="keep-note" class="hint">Your data stays on this PC, in case you install Brave Rust again.</p>
+      <footer><button id="btn-keep" class="btn large" type="button">Keep Brave Rust</button><button id="btn-remove" class="btn danger large" type="button">Remove</button></footer>
+    </section>
+
+    <section class="screen" data-step="work" hidden>
+      <header><h1 id="work-title"></h1></header>
+      <div class="bar setup-progress" role="progressbar" aria-labelledby="work-title" aria-valuemin="0" aria-valuemax="100"><i id="work-bar"></i></div>
+      <ul id="work-list" class="work"></ul>
+    </section>
+
+    <section class="screen" data-step="failed" hidden>
+      <header><h1>That did not work</h1><p id="failed-text"></p></header>
+      <footer><button id="btn-give-up" class="btn large" type="button">Close</button><button id="btn-again" class="btn primary large" type="button">Try again</button></footer>
+    </section>
+
+    <section class="screen hero wp-tide" data-step="done" hidden>
+      <svg class="tick" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="29" /><path d="m20 33 8.500 8.500L45 24" /></svg>
+      <h1 id="done-title"></h1>
+      <p id="done-text"></p>
+      <div class="row"><button id="btn-open" class="btn primary large" type="button">Open Brave Rust</button><button id="btn-default" class="btn large glass" type="button">Make it the default browser</button><button id="btn-finish" class="btn primary large" type="button" hidden>Close</button></div>
+    </section>
+  </main>
+  <p id="live" class="unseen" role="status"></p>
+  <script src="setup.js"></script>
+</body>
+</html>
