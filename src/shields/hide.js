@@ -5,8 +5,11 @@
   const hide = (list) => {
     if (!list.length) return;
     const sheet = new CSSStyleSheet();
-    // A rule each, so that one the engine does not know spoils no other.
-    sheet.replaceSync(list.map((s) => `${s}{display:none!important}`).join('\n'));
+    const rule = (s) => `${s}{display:none!important}`;
+    // One rule for all is the lightest. A selector that the engine does not know spoils
+    // it, and then each gets its own.
+    sheet.replaceSync(rule(list.join()));
+    if (!sheet.cssRules.length) sheet.replaceSync(list.map(rule).join('\n'));
     document.adoptedStyleSheets.push(sheet);
   };
   hide(selectors);
