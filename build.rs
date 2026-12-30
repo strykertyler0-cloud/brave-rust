@@ -34,7 +34,7 @@ fn main() {
     let version = env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION missing");
     let version_commas = format!("{},0", version.replace('.', ","));
 
-    let ico_bytes = build_ico(&[16, 32, 48, 64]);
+    let ico_bytes = build_ico(&[16, 24, 32, 48, 64, 128]);
     if let Err(err) = fs::write(&ico_path, ico_bytes) {
         println!("cargo:warning=failed writing brave_rust.ico: {err}");
         return;

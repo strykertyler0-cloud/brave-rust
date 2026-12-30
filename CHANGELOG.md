@@ -2,6 +2,28 @@
 
 All notable changes to **brave-rust** are documented in this file.
 
+## [0.4.0] - 2026-12-30
+
+### Added
+- Password manager. Import the file that Brave, Chrome, Edge or Firefox exports, fill logins from the field or the toolbar, and save new ones as you sign in. Passwords are encrypted with your Windows account.
+- Settings open in a full page with sections and search, at `brave://settings`. `brave://extensions` and `brave://passwords` lead there too.
+- Fingerprinting protection. Canvas, WebGL, audio, processor and memory readings differ slightly for every site and every session. It follows Shields, and has its own switch in Settings.
+- Bookmarks bar on every page. You can turn it off in Settings.
+- New tab page with landscape backgrounds, a clock and Shields totals.
+
+### Changed
+- A look closer to Brave: tabs across the top, a darker strip above the toolbar, and a new indigo accent. These replace your current choices once; you can change them back in Settings.
+- New icon: a crab with its claws up.
+- Background tabs stay loaded for longer (up to twelve, for an hour), so going back to one rarely reloads it.
+
+### Faster
+- Links that open in a new tab show about 40 ms sooner, because one empty page is kept ready. It costs about 40 MB.
+- The page cache can grow to 512 MB instead of 128 MB, so more of a site is still there when you return.
+
+### Fixed
+- Extension switches always looked off and could not be turned on.
+- Pages without a background of their own were black on dark in the dark theme.
+
 ## [0.3.0] - 2026-12-29
 
 ### Redesigned

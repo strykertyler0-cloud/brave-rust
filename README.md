@@ -6,11 +6,11 @@
 
 A small, fast desktop browser for Windows with ad blocking built in, written in Rust.
 
-[![Release](https://img.shields.io/github/v/release/strykertyler0-cloud/brave-rust?label=release&color=b8431a)](https://github.com/strykertyler0-cloud/brave-rust/releases/latest)
+[![Release](https://img.shields.io/github/v/release/strykertyler0-cloud/brave-rust?label=release&color=f2502f)](https://github.com/strykertyler0-cloud/brave-rust/releases/latest)
 [![CI](https://github.com/strykertyler0-cloud/brave-rust/actions/workflows/ci.yml/badge.svg)](https://github.com/strykertyler0-cloud/brave-rust/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-555)](LICENSE)
 
-<img src="docs/screenshots/command-palette.png" width="900" alt="A page open in Brave Rust with side tabs and the command palette on top" />
+<img src="docs/screenshots/command-palette.png" width="900" alt="A page open in Brave Rust with the command palette on top" />
 
 </div>
 
@@ -41,41 +41,51 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install-default-browser.ps1
 ## What it does
 
 **Tabs**
-- Tabs down the side or across the top. The sidebar collapses to icons.
+- Tabs across the top or down the side. The sidebar collapses to icons.
 - Drag to reorder, pin, mute, duplicate, close the others, and reopen closed tabs.
 - Reopen the tabs from last time, on request or at every start.
-- Memory Saver puts unused tabs to sleep after a minute. It unloads them after five minutes, or sooner when more than four are awake. Pinned tabs and tabs playing sound stay awake.
+- Memory Saver puts unused tabs to sleep after five minutes. It unloads them after an hour, or sooner when more than twelve are loaded. Pinned tabs and tabs playing sound stay awake.
 
 **Getting around**
 - The command palette (`Ctrl+Shift+P`) searches open tabs, commands, bookmarks and history.
 - The address bar suggests open tabs, bookmarks and history, and completes site names.
 - Find in page shows the match count.
-- The new tab page has your shortcuts and the pages you visit often.
+- The new tab page has a clock, what Shields blocked, your shortcuts, and the pages you visit often.
+
+**Passwords**
+- Import the passwords you have in Brave, Chrome, Edge or Firefox from the file they export.
+- Fill a login from the field itself or from the key button in the toolbar, and save new ones as you sign in.
+- Passwords are encrypted with your Windows account and never leave the PC. If Windows Hello is set up, it is asked before one is shown or copied.
 
 **Privacy**
 - Ads and trackers are blocked with [adblock-rust](https://github.com/brave/adblock-rust), EasyList and EasyPrivacy. You can turn blocking off per site.
 - `http` pages are switched to `https` where possible.
+- Fingerprinting protection gives every site a slightly different picture of your PC: canvas, WebGL, audio, processor and memory. It changes each time you start the browser, and follows the Shields switch for each site. It works inside pages, not in the browser engine as in Brave, so it does not cover web workers, fonts or screen size.
 - Private windows write nothing to the history database, and their cookies and cache are discarded on close.
 
 **Everything else**
-- Light, dark and system themes, five accent colours, and new tab backgrounds including your own image.
+- Light, dark and system themes, six accent colours, and new tab backgrounds including your own image.
+- A bookmarks bar on every page, which you can turn off.
 - Bookmarks, history, downloads, zoom, printing, full screen and developer tools.
 - Unpacked Manifest V3 extensions, plus four built-in page tweaks.
 - Google, Brave Search, DuckDuckGo or any search address you enter.
 
-<img src="docs/screenshots/new-tab.png" width="49%" alt="New tab page, dark theme" /> <img src="docs/screenshots/top-tabs-light.png" width="49%" alt="Light theme with tabs across the top" />
-<img src="docs/screenshots/settings.png" width="49%" alt="Settings panel beside a page" /> <img src="docs/screenshots/private-window.png" width="49%" alt="Private window" />
+<img src="docs/screenshots/new-tab.png" width="49%" alt="New tab page, dark theme" /> <img src="docs/screenshots/side-tabs-light.png" width="49%" alt="Settings in the light theme with tabs down the side" />
+<img src="docs/screenshots/settings.png" width="49%" alt="Password settings" /> <img src="docs/screenshots/private-window.png" width="49%" alt="Private window" />
 
 ## Speed
 
-0.3.0 against 0.2.0 on the same Windows 11 PC, with the full filter lists loaded and one new tab open. Figures are medians of six starts each, run alternately.
+Measured on one Windows 11 PC.
 
-| | 0.2.0 | 0.3.0 |
-|---|---:|---:|
-| Start to first paint | 861 ms | 461 ms |
-| Private memory, whole process tree | 335 MB | 209 MB |
+| Median | 0.2.0 | 0.3.0 | 0.4.0 |
+|---|---:|---:|---:|
+| Start to first paint | 861 ms | 457 ms | 476 ms |
+| Link in a new tab to first paint (local page) | not measured | 86 ms | 44 ms |
+| Private memory, one new tab open | 335 MB | 202 MB | 240 MB |
 
-The program file grew by about a third, because the filter engine is now compiled for speed instead of size.
+New tabs are faster because one empty page is kept ready, which accounts for the extra memory.
+
+Against an installed copy of Brave, opening the same six sites from cache, the first content showed after 278 ms on average here and 385 ms in Brave. That is two rounds over a normal connection, so treat it as an indication rather than a benchmark.
 
 ## Keyboard shortcuts
 
@@ -117,6 +127,7 @@ One WebView draws the whole interface, including the new tab page. Each open pag
 | Path | Contents |
 |---|---|
 | `src/app.rs` | Windows, tabs, layout, sessions and the event loop |
+| `src/app/logins.rs`, `src/passwords.rs` | Password manager: import, matching, encryption, filling |
 | `src/ui/` | The interface: plain HTML, CSS and JavaScript embedded in the program |
 | `src/webview/` | Page WebViews and the Windows WebView2 calls |
 | `src/shields/` | Filter engine and list updates |

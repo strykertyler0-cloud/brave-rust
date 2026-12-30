@@ -29,8 +29,8 @@ use crate::storage::Storage;
 use crate::types::{
     AppSettings, DownloadItem, ExtensionInfo, IpcCommand, MemoryInfo, OverlayRect, SessionTab,
     SessionWindow, ShieldStats, SidePanelKind, TabId, TabSleepState, TabSummary, UiEvent, WindowId,
-    NEWTAB_URL, PAGE_INSET, SIDEBAR_COLLAPSED_WIDTH, SIDEBAR_WIDTH, SIDE_PANEL_WIDTH,
-    TOOLBAR_HEIGHT, TOP_TABS_HEIGHT,
+    NEWTAB_URL, PAGE_INSET, SETTINGS_URL, SIDEBAR_COLLAPSED_WIDTH, SIDEBAR_WIDTH, SIDE_PANEL_WIDTH,
+    BOOKMARKS_BAR_HEIGHT, TOOLBAR_HEIGHT, TOP_TABS_HEIGHT,
 };
 use crate::ui;
 use crate::webview::{
@@ -38,7 +38,12 @@ use crate::webview::{
     WebViewExtension, WebViewProfilePool, ZOrder,
 };
 
+mod logins;
+
 const MEMORY_SAVER_TICK_INTERVAL: Duration = Duration::from_secs(15);
+/// Long enough for the page that used the spare to get going first.
+const SPARE_REFILL_DELAY: Duration = Duration::from_millis(1500);
+const FIRST_SPARE_DELAY: Duration = Duration::from_millis(400);
 const STATS_FLUSH_COALESCE_INTERVAL: Duration = Duration::from_millis(150);
 const DEFAULT_WINDOW_WIDTH: f64 = 1280.0;
 const DEFAULT_WINDOW_HEIGHT: f64 = 820.0;
@@ -55,6 +60,24 @@ const INSTANCE_IPC_MAX_BYTES: u64 = 64 * 1024;
 
 /// Internal events routed through `tao::event_loop::EventLoopProxy<AppEvent>`.
 pub enum AppEvent {
+    PrepareSpare {
+        window_id: WindowId,
+    },
+    LoginHint {
+        window_id: WindowId,
+        tab_id: TabId,
+        page: String,
+        hint: webview::LoginHint,
+    },
+    UserVerified {
+        window_id: WindowId,
+        action: logins::SecretAction,
+        ok: bool,
+    },
+    Notice {
+        window_id: WindowId,
+        message: String,
+    },
     IpcCommand {
         window_id: WindowId,
         raw: String,
@@ -219,6 +242,7 @@ impl TabState {
 /// The settings that decide where the page sits in the window.
 #[derive(Clone, Copy)]
 struct LayoutPrefs {
+    bookmarks_bar: bool,
     vertical_tabs: bool,
     sidebar_collapsed: bool,
 }
@@ -228,12 +252,21 @@ struct ClosedTab {
     index: usize,
 }
 
+/// The tab a page view reports to; a spare page gets its tab when it is used.
+type TabSlot = Rc<Cell<TabId>>;
+
+struct SparePage {
+    webview: ChildWebView,
+    tab: TabSlot,
+}
+
 struct BrowserWindow {
     tao_id: tao::window::WindowId,
     window: Window,
     is_private: bool,
     chrome: ChildWebView,
     tabs: Vec<TabState>,
+    spare: Option<SparePage>,
     active_tab: Option<TabId>,
     side_panel: SidePanelKind,
     overlays: Vec<OverlayRect>,
@@ -448,6 +481,9 @@ struct BrowserApp {
     downloads: Vec<DownloadItem>,
     unpacked_ext_paths: HashMap<String, String>,
     startup_extensions_restored: bool,
+    logins: logins::LoginState,
+    /// New for every run, so sites cannot link one session to the next.
+    fingerprint_salt: u64,
     instance_guard: Option<SingleInstanceGuard>,
     next_window_id: u64,
     next_tab_id: u64,
@@ -510,6 +546,8 @@ impl BrowserApp {
             downloads: Vec::new(),
             unpacked_ext_paths: HashMap::new(),
             startup_extensions_restored: false,
+            logins: logins::LoginState::default(),
+            fingerprint_salt: RandomState::new().build_hasher().finish(),
             instance_guard: None,
             next_window_id: 1,
             next_tab_id: 1,
@@ -547,6 +585,7 @@ impl BrowserApp {
 
     fn layout_prefs(&self) -> LayoutPrefs {
         LayoutPrefs {
+            bookmarks_bar: self.settings.show_bookmarks_bar,
             vertical_tabs: self.settings.uses_vertical_tabs(),
             sidebar_collapsed: self.settings.sidebar_collapsed,
         }
@@ -595,7 +634,7 @@ impl BrowserApp {
             win.chrome.set_theme(theme, win.is_private, look.frame_rgba());
             for tab in &win.tabs {
                 if let Some(wv) = &tab.webview {
-                    wv.set_theme(theme, win.is_private, look.page_rgba());
+                    wv.set_theme(theme, win.is_private, webview::PAGE_WHITE);
                 }
             }
         }
@@ -712,6 +751,7 @@ impl BrowserApp {
             chrome,
             tabs: Vec::new(),
             active_tab: None,
+            spare: None,
             side_panel: SidePanelKind::None,
             overlays: Vec::new(),
             closed_tabs: Vec::new(),
@@ -774,6 +814,7 @@ impl BrowserApp {
     ) -> Option<ChildWebView> {
         let prefs = self.layout_prefs();
         let zoom_percent = self.settings.zoom_percent;
+        let spare = self.windows.get_mut(&window_id)?.spare.take();
         let win = self.windows.get(&window_id)?;
         let (x, y, w, h) = win.content_bounds(prefs).unwrap_or_else(|| {
             compute_content_bounds(
@@ -787,7 +828,23 @@ impl BrowserApp {
         let bounds = webview::make_logical_rect(x, y, w, h);
         let appearance = self.appearance_of(&win.window, win.is_private);
 
-        let callbacks = self.make_content_callbacks(window_id, tab_id);
+        if let Some(spare) = spare {
+            spare.tab.set(tab_id);
+            let wv = spare.webview;
+            self.adopt_page(&wv, appearance);
+            let _ = wv.set_bounds(bounds);
+            wv.set_zoom(zoom_percent);
+            wv.set_memory_usage_low(!visible);
+            if wv.load_url(logical_url).is_ok() {
+                let _ = wv.set_visible(visible);
+                self.schedule_spare(window_id, SPARE_REFILL_DELAY);
+                return Some(wv);
+            }
+        }
+        self.schedule_spare(window_id, SPARE_REFILL_DELAY);
+
+        let callbacks = self.make_content_callbacks(window_id, Rc::new(Cell::new(tab_id)));
+        let start_script = self.start_script(appearance.is_private);
         let shields = self.shields.clone();
         let https_flag = self.https_upgrade_enabled.clone();
 
@@ -803,6 +860,7 @@ impl BrowserApp {
             shields,
             https_flag,
             callbacks,
+            &start_script,
         ) {
             Ok(wv) => Some(wv),
             Err(err) => {
@@ -812,115 +870,195 @@ impl BrowserApp {
         }
     }
 
-    fn make_content_callbacks(&self, window_id: WindowId, tab_id: TabId) -> ContentCallbacks {
-        let p_find = self.proxy.clone();
-        let p_full = self.proxy.clone();
-        let p_title = self.proxy.clone();
-        let p_load = self.proxy.clone();
-        let p_src = self.proxy.clone();
-        let p_hist = self.proxy.clone();
-        let p_aud = self.proxy.clone();
-        let p_fav = self.proxy.clone();
-        let p_zoom = self.proxy.clone();
-        let p_dl = self.proxy.clone();
-        let p_blk = self.proxy.clone();
-        let p_https = self.proxy.clone();
-        let p_new = self.proxy.clone();
-        let p_key = self.proxy.clone();
+    fn adopt_page(&self, webview: &ChildWebView, appearance: Appearance) {
+        webview.set_theme(
+            PageTheme::from_setting(&self.settings.theme),
+            appearance.is_private,
+            appearance.page_rgba(),
+        );
+    }
+
+    fn start_script(&self, is_private: bool) -> String {
+        let salt = if is_private {
+            !self.fingerprint_salt
+        } else {
+            self.fingerprint_salt
+        };
+        shields::fingerprint::script(&self.shields, self.settings.fingerprint_protection, salt)
+    }
+
+    /// Bring every page view in line with the Shields switches; loads use it next.
+    fn apply_start_scripts(&self) {
+        for win in self.windows.values() {
+            let script = self.start_script(win.is_private);
+            let spare = win.spare.iter().map(|s| &s.webview);
+            for page in win.tabs.iter().filter_map(|t| t.webview.as_ref()).chain(spare) {
+                page.set_start_script(&script);
+            }
+        }
+    }
+
+    /// Get a page ready ahead of time, once the window has had a moment to settle.
+    fn schedule_spare(&self, window_id: WindowId, delay: Duration) {
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(delay);
+            let _ = proxy.send_event(AppEvent::PrepareSpare { window_id });
+        });
+    }
+
+    /// Creating a page view and starting its process takes far longer than
+    /// navigating one, so each window keeps an empty one for its next tab.
+    fn prepare_spare(&mut self, window_id: WindowId) {
+        let Some(win) = self.windows.get(&window_id) else {
+            return;
+        };
+        if win.spare.is_some() || win.window.is_minimized() {
+            return;
+        }
+        let Some((x, y, w, h)) = win.content_bounds(self.layout_prefs()) else {
+            return;
+        };
+        let appearance = self.appearance_of(&win.window, win.is_private);
+        let tab: TabSlot = Rc::new(Cell::new(TabId(0)));
+        let callbacks = self.make_content_callbacks(window_id, Rc::clone(&tab));
+        let start_script = self.start_script(appearance.is_private);
+        let created = ChildWebView::create_content(
+            &self.windows[&window_id].window,
+            &mut self.pool,
+            appearance,
+            "",
+            webview::make_logical_rect(x, y, w, h),
+            false,
+            self.settings.zoom_percent,
+            self.shields.clone(),
+            self.https_upgrade_enabled.clone(),
+            callbacks,
+            &start_script,
+        );
+        if let (Ok(webview), Some(win)) = (created, self.windows.get_mut(&window_id)) {
+            win.spare = Some(SparePage { webview, tab });
+        }
+    }
+
+    fn make_content_callbacks(&self, window_id: WindowId, tab: TabSlot) -> ContentCallbacks {
+        let p_login = (self.proxy.clone(), Rc::clone(&tab));
+        let p_find = (self.proxy.clone(), Rc::clone(&tab));
+        let p_full = (self.proxy.clone(), Rc::clone(&tab));
+        let p_title = (self.proxy.clone(), Rc::clone(&tab));
+        let p_load = (self.proxy.clone(), Rc::clone(&tab));
+        let p_src = (self.proxy.clone(), Rc::clone(&tab));
+        let p_hist = (self.proxy.clone(), Rc::clone(&tab));
+        let p_aud = (self.proxy.clone(), Rc::clone(&tab));
+        let p_fav = (self.proxy.clone(), Rc::clone(&tab));
+        let p_zoom = (self.proxy.clone(), Rc::clone(&tab));
+        let p_dl = (self.proxy.clone(), Rc::clone(&tab));
+        let p_blk = (self.proxy.clone(), Rc::clone(&tab));
+        let p_https = (self.proxy.clone(), Rc::clone(&tab));
+        let p_new = (self.proxy.clone(), Rc::clone(&tab));
+        let p_key = (self.proxy.clone(), Rc::clone(&tab));
 
         ContentCallbacks {
             on_find_result: Rc::new(move |total, active| {
-                let _ = p_find.send_event(AppEvent::FindResult {
+                let _ = p_find.0.send_event(AppEvent::FindResult {
                     window_id,
-                    tab_id,
+                    tab_id: p_find.1.get(),
                     total,
                     active,
                 });
             }),
             on_page_fullscreen: Box::new(move |on| {
-                let _ = p_full.send_event(AppEvent::PageFullscreen {
+                let _ = p_full.0.send_event(AppEvent::PageFullscreen {
                     window_id,
-                    tab_id,
+                    tab_id: p_full.1.get(),
                     on,
                 });
             }),
             on_title_changed: Box::new(move |title| {
-                let _ = p_title.send_event(AppEvent::TabTitleChanged {
+                let _ = p_title.0.send_event(AppEvent::TabTitleChanged {
                     window_id,
-                    tab_id,
+                    tab_id: p_title.1.get(),
                     title,
                 });
             }),
             on_page_load: Box::new(move |event, url| {
-                let _ = p_load.send_event(AppEvent::TabPageLoad {
+                let _ = p_load.0.send_event(AppEvent::TabPageLoad {
                     window_id,
-                    tab_id,
+                    tab_id: p_load.1.get(),
                     event,
                     url,
                 });
             }),
             on_source_changed: Box::new(move |url| {
-                let _ = p_src.send_event(AppEvent::TabSourceChanged {
+                let _ = p_src.0.send_event(AppEvent::TabSourceChanged {
                     window_id,
-                    tab_id,
+                    tab_id: p_src.1.get(),
                     url,
                 });
             }),
             on_history_changed: Box::new(move |can_go_back, can_go_forward| {
-                let _ = p_hist.send_event(AppEvent::TabHistoryChanged {
+                let _ = p_hist.0.send_event(AppEvent::TabHistoryChanged {
                     window_id,
-                    tab_id,
+                    tab_id: p_hist.1.get(),
                     can_go_back,
                     can_go_forward,
                 });
             }),
             on_audio_changed: Box::new(move |is_audible| {
-                let _ = p_aud.send_event(AppEvent::TabAudioChanged {
+                let _ = p_aud.0.send_event(AppEvent::TabAudioChanged {
                     window_id,
-                    tab_id,
+                    tab_id: p_aud.1.get(),
                     is_audible,
                 });
             }),
             on_favicon_changed: Box::new(move |favicon| {
-                let _ = p_fav.send_event(AppEvent::FaviconChanged {
+                let _ = p_fav.0.send_event(AppEvent::FaviconChanged {
                     window_id,
-                    tab_id,
+                    tab_id: p_fav.1.get(),
                     favicon,
                 });
             }),
             on_zoom_changed: Box::new(move |zoom_percent| {
-                let _ = p_zoom.send_event(AppEvent::ZoomFactorChanged {
+                let _ = p_zoom.0.send_event(AppEvent::ZoomFactorChanged {
                     window_id,
-                    tab_id,
+                    tab_id: p_zoom.1.get(),
                     zoom_percent,
                 });
             }),
             on_download_update: Box::new(move |item| {
-                let _ = p_dl.send_event(AppEvent::DownloadUpdated { item });
+                let _ = p_dl.0.send_event(AppEvent::DownloadUpdated { item });
             }),
             on_shield_blocked: Box::new(move |kind| {
-                let _ = p_blk.send_event(AppEvent::ShieldBlocked {
+                let _ = p_blk.0.send_event(AppEvent::ShieldBlocked {
                     window_id,
-                    tab_id,
+                    tab_id: p_blk.1.get(),
                     kind,
                 });
             }),
             on_https_upgrade: Box::new(move |upgraded_url| {
-                let _ = p_https.send_event(AppEvent::HttpsUpgrade {
+                let _ = p_https.0.send_event(AppEvent::HttpsUpgrade {
                     window_id,
-                    tab_id,
+                    tab_id: p_https.1.get(),
                     upgraded_url,
                 });
             }),
             on_new_tab_requested: Box::new(move |url, background| {
-                let _ = p_new.send_event(AppEvent::OpenUrlInNewTab {
+                let _ = p_new.0.send_event(AppEvent::OpenUrlInNewTab {
                     window_id,
                     url,
                     background,
                 });
             }),
+            on_login_hint: Box::new(move |page, hint| {
+                let _ = p_login.0.send_event(AppEvent::LoginHint {
+                    window_id,
+                    tab_id: p_login.1.get(),
+                    page,
+                    hint,
+                });
+            }),
             on_shortcut: Box::new(move |shortcut| {
-                let _ = p_key.send_event(AppEvent::Shortcut {
+                let _ = p_key.0.send_event(AppEvent::Shortcut {
                     window_id,
                     shortcut,
                 });
@@ -988,11 +1126,11 @@ impl BrowserApp {
             _ => NEWTAB_URL.to_string(),
         };
 
-        let is_ntp = webview::is_newtab_url(&logical_url);
-        let default_title = if is_ntp {
-            "New Tab".to_string()
-        } else {
-            config::extract_domain(&logical_url).unwrap_or_else(|| logical_url.clone())
+        let builtin = webview::builtin_page_title(&logical_url);
+        let is_ntp = builtin.is_some();
+        let default_title = match builtin {
+            Some(title) => title.to_string(),
+            None => config::extract_domain(&logical_url).unwrap_or_else(|| logical_url.clone()),
         };
 
         let tab_id = self.alloc_tab_id();
@@ -1249,7 +1387,7 @@ impl BrowserApp {
         let Some((prev_id, is_ntp, needs_recreate, recreate_url, was_suspended)) =
             self.windows.get(&window_id).and_then(|win| {
                 let target = win.tabs.iter().find(|t| t.id == tab_id)?;
-                let ntp = webview::is_newtab_url(&target.url);
+                let ntp = webview::is_builtin_page(&target.url);
                 Some((
                     win.active_tab,
                     ntp,
@@ -1477,17 +1615,16 @@ impl BrowserApp {
             }
         }
 
-        let is_ntp = webview::is_newtab_url(&target_url);
         let prefs = self.layout_prefs();
         self.leave_page_fullscreen(window_id);
 
-        if is_ntp {
+        if let Some(title) = webview::builtin_page_title(&target_url) {
             if let Some(win) = self.windows.get_mut(&window_id) {
                 win.overlays.clear();
                 if let Some(tab) = win.tab_mut(active_id) {
                     drop(tab.webview.take());
-                    tab.url = NEWTAB_URL.to_string();
-                    tab.title = "New Tab".to_string();
+                    tab.url = target_url;
+                    tab.title = title.to_string();
                     tab.favicon = None;
                     tab.shields_blocked = 0;
                     tab.is_loading = false;
@@ -1734,23 +1871,46 @@ impl BrowserApp {
         }
     }
 
-    fn toggle_side_panel(&mut self, window_id: WindowId, panel: SidePanelKind) {
-        self.show_side_panel(window_id, panel, None);
+    /// Show the settings page, in the tab that already has it if there is one.
+    fn open_settings(&mut self, window_id: WindowId, section: &str) {
+        let url = if section.is_empty() {
+            SETTINGS_URL.to_string()
+        } else {
+            format!("{SETTINGS_URL}/{section}")
+        };
+        let Some(win) = self.windows.get(&window_id) else {
+            return;
+        };
+        let is_settings =
+            |t: &&TabState| webview::is_builtin_page(&t.url) && !webview::is_newtab_url(&t.url);
+        let open = win.tabs.iter().find(is_settings).map(|t| t.id);
+        let on_new_tab = win
+            .active_tab_ref()
+            .is_some_and(|t| webview::is_newtab_url(&t.url));
+        if let Some(id) = open {
+            self.select_tab(window_id, id);
+            self.navigate_active_tab(window_id, &url);
+        } else if on_new_tab {
+            self.navigate_active_tab(window_id, &url);
+        } else {
+            self.open_tab(window_id, Some(url), true);
+        }
     }
 
-    /// Toggle `panel`, or open it at `section` if one is given.
-    fn show_side_panel(
-        &mut self,
-        window_id: WindowId,
-        panel: SidePanelKind,
-        section: Option<&str>,
-    ) {
+    /// Bring everything the settings page shows up to date.
+    fn push_settings_page(&mut self, window_id: WindowId) {
+        self.flush_pending_stats();
+        self.request_extensions_list(Some(window_id), None);
+        self.push_passwords();
+        self.push_memory_info();
+    }
+
+    fn toggle_side_panel(&mut self, window_id: WindowId, panel: SidePanelKind) {
         self.flush_pending_stats();
 
-        let force_open = section.is_some();
         let prefs = self.layout_prefs();
         let new_panel = if let Some(win) = self.windows.get_mut(&window_id) {
-            win.side_panel = if !force_open && win.side_panel == panel {
+            win.side_panel = if win.side_panel == panel {
                 SidePanelKind::None
             } else {
                 panel
@@ -1758,7 +1918,6 @@ impl BrowserApp {
             win.sync_layout(prefs);
             win.emit_chrome(&UiEvent::SidePanelChanged {
                 panel: win.side_panel,
-                section: section.map(str::to_string),
             });
             win.side_panel
         } else {
@@ -1772,17 +1931,6 @@ impl BrowserApp {
                 if let Some(win) = self.windows.get(&window_id) {
                     win.emit_chrome(&UiEvent::DownloadsList {
                         downloads: self.downloads.clone(),
-                    });
-                }
-            }
-            SidePanelKind::Extensions => self.request_extensions_list(Some(window_id), None),
-            SidePanelKind::Settings => {
-                if let Some(win) = self.windows.get(&window_id) {
-                    win.emit_chrome(&UiEvent::SettingsUpdated {
-                        settings: self.settings.clone(),
-                    });
-                    win.emit_chrome(&UiEvent::MemoryUpdated {
-                        memory: self.compute_memory_info(),
                     });
                 }
             }
@@ -1912,10 +2060,11 @@ impl BrowserApp {
         dirty_windows
     }
 
-    fn any_settings_panel_open(&self) -> bool {
+    fn any_settings_page_shown(&self) -> bool {
         self.windows
             .values()
-            .any(|w| w.side_panel == SidePanelKind::Settings)
+            .filter_map(|w| w.active_tab_ref())
+            .any(|t| webview::builtin_page_title(&t.url) == Some("Settings"))
     }
 
     fn run_memory_saver_tick_inner(&mut self, flush_stats: bool) {
@@ -1940,7 +2089,7 @@ impl BrowserApp {
             }
         }
 
-        if memory_changed || (flush_stats && self.any_settings_panel_open()) {
+        if memory_changed || (flush_stats && self.any_settings_page_shown()) {
             self.push_memory_info();
         }
     }
@@ -2062,6 +2211,7 @@ impl BrowserApp {
             settings: self.settings.clone(),
             is_portable: self.config.portable,
             data_dir: self.config.data_dir.display().to_string(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
             is_current_bookmarked: self.is_url_bookmarked(active_url),
         };
         win.emit_chrome(&event);
@@ -2174,6 +2324,12 @@ impl BrowserApp {
             tab_blocked: tab.shields_blocked,
             stats: self.stats,
         });
+    }
+
+    fn push_bookmarks_to_all(&self) {
+        for id in self.windows.keys() {
+            self.push_bookmarks_list(*id);
+        }
     }
 
     fn push_bookmarks_list(&self, window_id: WindowId) {
@@ -2338,7 +2494,7 @@ impl BrowserApp {
                 }
             }
             BrowserShortcut::OpenClearBrowsingData => {
-                self.show_side_panel(window_id, SidePanelKind::Settings, Some("privacy"));
+                self.open_settings(window_id, "privacy");
             }
         }
     }
@@ -2358,7 +2514,7 @@ impl BrowserApp {
                 let _ = self.storage.add_bookmark(&title, &url, None);
             }
         }
-        self.push_bookmarks_list(window_id);
+        self.push_bookmarks_to_all();
         self.push_tabs_updated(window_id);
     }
 
@@ -2377,10 +2533,13 @@ impl BrowserApp {
             || new.wallpaper_dim != old.wallpaper_dim
             || new.custom_wallpaper_file != old.custom_wallpaper_file;
         let layout_changed = new.tab_layout != old.tab_layout
+            || new.show_bookmarks_bar != old.show_bookmarks_bar
             || new.sidebar_collapsed != old.sidebar_collapsed;
         let theme_changed = new.theme != old.theme;
         let zoom_changed = new.zoom_percent != old.zoom_percent;
         let extensions_changed = new.enabled_builtin_extensions != old.enabled_builtin_extensions;
+        let protection_changed = new.fingerprint_protection != old.fingerprint_protection
+            || new.shields_enabled_default != old.shields_enabled_default;
         let shields_changed = new.shields_enabled_default != old.shields_enabled_default;
 
         if let Ok(mut guard) = self.shared_wallpaper_file.write() {
@@ -2414,6 +2573,9 @@ impl BrowserApp {
         };
         for win in self.windows.values() {
             win.emit_chrome(&event);
+        }
+        if protection_changed {
+            self.apply_start_scripts();
         }
         if shields_changed {
             let ids: Vec<WindowId> = self.windows.keys().copied().collect();
@@ -2616,6 +2778,7 @@ impl BrowserApp {
                     .unwrap_or(false);
 
                 self.shields.set_site_shields(&domain, enabled);
+                self.apply_start_scripts();
                 if !is_private {
                     let _ = self.storage.set_site_shields(&domain, enabled);
                 }
@@ -2649,7 +2812,7 @@ impl BrowserApp {
                 if !is_private && !webview::is_internal_or_chrome_url(&url) {
                     let _ = self.storage.add_bookmark(&title, &url, folder.as_deref());
                 }
-                self.push_bookmarks_list(window_id);
+                self.push_bookmarks_to_all();
                 self.push_tabs_updated(window_id);
             }
             IpcCommand::RemoveBookmark { id } => {
@@ -2661,7 +2824,7 @@ impl BrowserApp {
                 if !is_private {
                     let _ = self.storage.remove_bookmark(id);
                 }
-                self.push_bookmarks_list(window_id);
+                self.push_bookmarks_to_all();
                 self.push_tabs_updated(window_id);
             }
             IpcCommand::ToggleCurrentBookmark => self.toggle_current_bookmark(window_id),
@@ -2862,6 +3025,37 @@ impl BrowserApp {
             IpcCommand::OpenDownloadFolder { path } => {
                 webview::open_download_folder(&path);
             }
+            IpcCommand::OpenSettings { section } => self.open_settings(window_id, &section),
+            IpcCommand::SettingsReady => self.push_settings_page(window_id),
+            IpcCommand::ListPasswords => self.push_passwords(),
+            IpcCommand::ImportPasswords => self.import_passwords(window_id),
+            IpcCommand::DeleteImportFile => self.delete_import_file(window_id),
+            IpcCommand::AddPassword {
+                url,
+                username,
+                password,
+            } => self.add_password(window_id, &url, username, &password),
+            IpcCommand::DeletePassword { id } => {
+                let _ = self.storage.delete_login(id);
+                self.push_passwords();
+            }
+            IpcCommand::DeleteAllPasswords => {
+                let _ = self.storage.delete_all_logins();
+                self.push_passwords();
+            }
+            IpcCommand::RevealPassword { id } => {
+                self.request_secret(window_id, logins::SecretAction::Reveal(id));
+            }
+            IpcCommand::CopyPassword { id } => {
+                self.request_secret(window_id, logins::SecretAction::Copy(id));
+            }
+            IpcCommand::FillPassword { id } => self.fill_password(window_id, id),
+            IpcCommand::ListPageLogins => self.push_page_logins(window_id),
+            IpcCommand::AnswerSavePassword { answer } => self.answer_save_offer(window_id, answer),
+            IpcCommand::AllowPasswordSite { origin } => {
+                let _ = self.storage.set_never_save(&origin, false);
+                self.push_passwords();
+            }
             IpcCommand::ListExtensions => {
                 self.request_extensions_list(Some(window_id), None);
             }
@@ -2943,6 +3137,10 @@ impl BrowserApp {
                             });
                             if let Some(err) = notice {
                                 eprintln!("[shell] toggle extension failed: {err}");
+                                let _ = proxy.send_event(AppEvent::Notice {
+                                    window_id,
+                                    message: "Windows could not change that extension".to_string(),
+                                });
                             }
                         });
                     }
@@ -2980,10 +3178,12 @@ impl BrowserApp {
             IpcCommand::UiReady => {
                 self.flush_pending_stats();
                 self.push_init_state(window_id);
+                self.push_bookmarks_list(window_id);
             }
             IpcCommand::NtpReady => {
                 self.flush_pending_stats();
                 self.push_ntp_data(window_id);
+                self.schedule_spare(window_id, FIRST_SPARE_DELAY);
             }
         }
     }
@@ -2995,6 +3195,23 @@ impl BrowserApp {
         control_flow: &mut ControlFlow,
     ) {
         match event {
+            AppEvent::PrepareSpare { window_id } => self.prepare_spare(window_id),
+            AppEvent::LoginHint {
+                window_id,
+                tab_id,
+                page,
+                hint,
+            } => self.handle_login_hint(window_id, tab_id, &page, hint),
+            AppEvent::Notice { window_id, message } => {
+                if let Some(win) = self.windows.get(&window_id) {
+                    win.emit_chrome(&UiEvent::Toast { message });
+                }
+            }
+            AppEvent::UserVerified {
+                window_id,
+                action,
+                ok,
+            } => self.user_verified(window_id, action, ok),
             AppEvent::IpcCommand { window_id, raw } => {
                 self.handle_ipc_command(window_id, &raw, target, control_flow);
             }
@@ -3062,7 +3279,7 @@ impl BrowserApp {
                                 if let Some(wv) = &tab.webview {
                                     wv.stop_find();
                                 }
-                                tab.is_loading = !webview::is_newtab_url(&url);
+                                tab.is_loading = !webview::is_builtin_page(&url);
                                 if domain_changed {
                                     tab.shields_blocked = 0;
                                     tab.favicon = None;
@@ -3078,6 +3295,7 @@ impl BrowserApp {
                                 tab.is_loading = false;
                                 tab.url = url.clone();
                                 if let Some(wv) = &tab.webview {
+                                    wv.use_white_background();
                                     if self.settings.zoom_percent != 100 {
                                         wv.set_zoom(self.settings.zoom_percent);
                                     }
@@ -3769,6 +3987,11 @@ fn compute_content_bounds(
         (true, true) => (SIDEBAR_COLLAPSED_WIDTH as f64, TOOLBAR_HEIGHT as f64),
         (false, _) => (inset, (TOOLBAR_HEIGHT + TOP_TABS_HEIGHT) as f64),
     };
+    let top = if prefs.bookmarks_bar {
+        top + f64::from(BOOKMARKS_BAR_HEIGHT)
+    } else {
+        top
+    };
     let right = if side_panel_open {
         SIDE_PANEL_WIDTH as f64
     } else {
@@ -3790,6 +4013,7 @@ mod tests {
     fn content_bounds_follow_layout_panel_and_window_state() {
         let bounds = |vertical_tabs, sidebar_collapsed, panel, maximized| {
             let prefs = LayoutPrefs {
+                bookmarks_bar: false,
                 vertical_tabs,
                 sidebar_collapsed,
             };
@@ -3805,8 +4029,20 @@ mod tests {
         // Maximized: the page runs to the screen edges.
         assert_eq!(bounds(false, false, false, true), (0.0, 82.0, 1280.0, 738.0));
 
+        // The bookmarks bar takes its height off the top.
+        let prefs = LayoutPrefs {
+            bookmarks_bar: true,
+            vertical_tabs: false,
+            sidebar_collapsed: false,
+        };
+        assert_eq!(
+            compute_content_bounds(1280.0, 820.0, prefs, false, false),
+            (6.0, 114.0, 1268.0, 700.0)
+        );
+
         // A tiny window clamps instead of going negative.
         let prefs = LayoutPrefs {
+            bookmarks_bar: false,
             vertical_tabs: true,
             sidebar_collapsed: false,
         };

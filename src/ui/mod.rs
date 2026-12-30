@@ -12,11 +12,12 @@ const CHROME_JS: &str = include_str!("chrome.js");
 pub fn render_chrome_page(settings: &AppSettings, is_private: bool) -> String {
     // The interpolated settings are all `sanitize()`d to fixed keywords.
     let attributes = format!(
-        r#"<html lang="en" data-theme="{}" data-accent="{}" data-layout="{}" data-private="{is_private}" data-collapsed="{}""#,
+        r#"<html lang="en" data-theme="{}" data-accent="{}" data-layout="{}" data-private="{is_private}" data-collapsed="{}" data-bookmarks="{}""#,
         if is_private { "dark" } else { &settings.theme },
         settings.accent,
         settings.tab_layout,
         settings.sidebar_collapsed,
+        settings.show_bookmarks_bar,
     );
     CHROME_HTML
         .replacen(r#"<html lang="en""#, &attributes, 1)
@@ -64,7 +65,7 @@ mod tests {
     use super::*;
     use crate::types::{
         IpcCommand, PAGE_INSET, SIDEBAR_COLLAPSED_WIDTH, SIDEBAR_WIDTH, SIDE_PANEL_WIDTH,
-        TOOLBAR_HEIGHT, TOP_TABS_HEIGHT,
+        BOOKMARKS_BAR_HEIGHT, TOOLBAR_HEIGHT, TOP_TABS_HEIGHT,
     };
     use std::collections::BTreeSet;
 
@@ -133,6 +134,7 @@ mod tests {
         for (name, value) in [
             ("--toolbar-h", TOOLBAR_HEIGHT),
             ("--tabs-h", TOP_TABS_HEIGHT),
+            ("--bookmarks-h", BOOKMARKS_BAR_HEIGHT),
             ("--sidebar-w", SIDEBAR_WIDTH),
             ("--sidebar-w-collapsed", SIDEBAR_COLLAPSED_WIDTH),
             ("--panel-w", SIDE_PANEL_WIDTH),

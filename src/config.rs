@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use url::{form_urlencoded, Url};
 
-use crate::types::{SearchEngine, NEWTAB_URL};
+use crate::types::{SearchEngine, NEWTAB_URL, SETTINGS_URL};
 
 const APP_DIR_NAME: &str = "brave-rust";
 pub const MAX_WALLPAPER_BYTES: usize = 8 * 1024 * 1024; // 8 MiB
@@ -350,6 +350,15 @@ pub fn normalize_omnibox_input(input: &str, engine: &SearchEngine) -> String {
     }
 
     let lower = trimmed.to_ascii_lowercase();
+
+    // Brave's own addresses for things that live in the settings page here.
+    match lower.trim_end_matches('/') {
+        "brave://extensions" => return format!("{SETTINGS_URL}/extensions"),
+        "brave://password-manager" | "brave://passwords" => {
+            return format!("{SETTINGS_URL}/passwords")
+        }
+        _ => {}
+    }
 
     // Internal or explicit special schemes pass through as-is.
     if lower.starts_with("brave://")

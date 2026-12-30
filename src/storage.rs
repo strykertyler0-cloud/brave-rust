@@ -6,8 +6,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rusqlite::{params, Connection, OptionalExtension, Result};
 
 use crate::types::{
-    AppSettings, AutocompleteSource, AutocompleteSuggestion, Bookmark, HistoryEntry, SessionWindow,
-    ShieldStats,
+    AppSettings, AutocompleteSource, AutocompleteSuggestion, Bookmark, HistoryEntry, SavedLogin,
+    SessionWindow, ShieldStats,
 };
 
 const DEFAULT_BOOKMARK_FOLDER: &str = "Bookmarks Bar";
@@ -92,6 +92,18 @@ impl Storage {
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS passwords (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                origin TEXT NOT NULL,
+                username TEXT NOT NULL,
+                sealed BLOB NOT NULL,
+                updated_at INTEGER NOT NULL,
+                UNIQUE (origin, username)
+            );
+            CREATE TABLE IF NOT EXISTS password_never (
+                origin TEXT PRIMARY KEY
             );
 
             CREATE TABLE IF NOT EXISTS unpacked_extensions (
@@ -182,6 +194,88 @@ impl Storage {
             })
         })?;
         rows.collect()
+    }
+
+    // -------------------------------------------------------------------------
+    // Passwords (sealed by `crate::passwords`; this layer never sees the secret)
+    // -------------------------------------------------------------------------
+
+    pub fn list_logins(&self) -> Result<Vec<SavedLogin>> {
+        self.conn
+            .prepare_cached(
+                "SELECT id, origin, username FROM passwords ORDER BY origin, username",
+            )?
+            .query_map([], |row| {
+                Ok(SavedLogin {
+                    id: row.get(0)?,
+                    origin: row.get(1)?,
+                    username: row.get(2)?,
+                })
+            })?
+            .collect()
+    }
+
+    pub fn get_login(&self, id: i64) -> Result<Option<(SavedLogin, Vec<u8>)>> {
+        self.conn
+            .prepare_cached("SELECT origin, username, sealed FROM passwords WHERE id = ?1")?
+            .query_row([id], |row| {
+                let login = SavedLogin {
+                    id,
+                    origin: row.get(0)?,
+                    username: row.get(1)?,
+                };
+                Ok((login, row.get(2)?))
+            })
+            .optional()
+    }
+
+    pub fn find_login(&self, origin: &str, username: &str) -> Result<Option<Vec<u8>>> {
+        self.conn
+            .prepare_cached("SELECT sealed FROM passwords WHERE origin = ?1 AND username = ?2")?
+            .query_row(params![origin, username], |row| row.get(0))
+            .optional()
+    }
+
+    /// Add logins, replacing the password where the site and username exist.
+    pub fn save_logins(&self, logins: &[(String, String, Vec<u8>)]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        for (origin, username, sealed) in logins {
+            tx.prepare_cached(
+                "INSERT INTO passwords (origin, username, sealed, updated_at)
+                 VALUES (?1, ?2, ?3, unixepoch())
+                 ON CONFLICT (origin, username)
+                 DO UPDATE SET sealed = excluded.sealed, updated_at = excluded.updated_at",
+            )?
+            .execute(params![origin, username, sealed])?;
+        }
+        tx.commit()
+    }
+
+    pub fn delete_login(&self, id: i64) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM passwords WHERE id = ?1", [id])
+            .map(drop)
+    }
+
+    pub fn delete_all_logins(&self) -> Result<()> {
+        self.conn.execute("DELETE FROM passwords", []).map(drop)
+    }
+
+    /// Sites the user asked never to save a password for.
+    pub fn list_never_save(&self) -> Result<Vec<String>> {
+        self.conn
+            .prepare_cached("SELECT origin FROM password_never ORDER BY origin")?
+            .query_map([], |row| row.get(0))?
+            .collect()
+    }
+
+    pub fn set_never_save(&self, origin: &str, never: bool) -> Result<()> {
+        let sql = if never {
+            "INSERT OR IGNORE INTO password_never (origin) VALUES (?1)"
+        } else {
+            "DELETE FROM password_never WHERE origin = ?1"
+        };
+        self.conn.execute(sql, [origin]).map(drop)
     }
 
     // -------------------------------------------------------------------------
@@ -691,6 +785,27 @@ mod tests {
     use crate::types::SearchEngine;
 
     #[test]
+    fn saving_a_login_again_replaces_its_password() {
+        let db = Storage::open_in_memory().unwrap();
+        let login = |user: &str, sealed: &[u8]| {
+            ("https://a.com".to_string(), user.to_string(), sealed.to_vec())
+        };
+        db.save_logins(&[login("ada", b"1"), login("eve", b"2")]).unwrap();
+        db.save_logins(&[login("ada", b"3")]).unwrap();
+        let all = db.list_logins().unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(db.find_login("https://a.com", "ada").unwrap().unwrap(), b"3");
+        db.delete_login(all[0].id).unwrap();
+        assert!(db.get_login(all[0].id).unwrap().is_none());
+
+        db.set_never_save("https://b.com", true).unwrap();
+        db.set_never_save("https://b.com", true).unwrap();
+        assert_eq!(db.list_never_save().unwrap(), ["https://b.com"]);
+        db.set_never_save("https://b.com", false).unwrap();
+        assert!(db.list_never_save().unwrap().is_empty());
+    }
+
+    #[test]
     fn bookmarks_crud_works() {
         let db = Storage::open_in_memory().unwrap();
         assert!(!db.is_bookmarked("https://rust-lang.org").unwrap());
@@ -914,11 +1029,13 @@ mod tests {
 
         let loaded = db.get_settings().unwrap();
         assert_eq!(loaded.search_engine, SearchEngine::Brave);
-        assert_eq!(loaded.wallpaper_preset, "none");
+        // Settings from before 0.4 move to its look once.
+        assert_eq!(loaded.wallpaper_preset, "dusk");
         assert_eq!(loaded.custom_wallpaper_file, None);
         assert_eq!(loaded.wallpaper_dim, 30);
         assert_eq!(loaded.theme, "system");
-        assert_eq!(loaded.tab_layout, "vertical");
+        assert_eq!(loaded.tab_layout, "top");
+        assert_eq!(loaded.max_loaded_tabs, 12);
         assert_eq!(loaded.startup_mode, "newtab");
         assert_eq!(loaded.zoom_percent, 100);
         assert_eq!(loaded.enabled_builtin_extensions, vec!["cookie-blocker"]);

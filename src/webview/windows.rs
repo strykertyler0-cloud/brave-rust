@@ -41,7 +41,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
 };
 use webview2_com::{
-    take_pwstr, AcceleratorKeyPressedEventHandler, BrowserExtensionEnableCompletedHandler,
+    take_pwstr, AcceleratorKeyPressedEventHandler,
+    AddScriptToExecuteOnDocumentCreatedCompletedHandler, BrowserExtensionEnableCompletedHandler,
     BrowserExtensionRemoveCompletedHandler, BytesReceivedChangedEventHandler,
     CallDevToolsProtocolMethodCompletedHandler, ClearBrowsingDataCompletedHandler,
     ContainsFullScreenElementChangedEventHandler, DownloadStartingEventHandler,
@@ -474,6 +475,126 @@ pub fn pick_extension_folder(owner: &Window) -> Option<String> {
         } else {
             Some(path)
         }
+    }
+}
+
+#[derive(Default)]
+pub struct StartScriptState {
+    /// Counts replacements, so that a slow registration can tell it is outdated.
+    version: u32,
+    id: Option<HSTRING>,
+}
+
+pub type StartScript = Rc<RefCell<StartScriptState>>;
+
+/// Swap the script WebView2 runs at the start of every document.
+pub fn set_start_script(webview: &WebView, state: &StartScript, script: &str) {
+    let core = webview.webview();
+    let version = {
+        let mut s = state.borrow_mut();
+        s.version += 1;
+        if let Some(id) = s.id.take() {
+            let _ = unsafe { core.RemoveScriptToExecuteOnDocumentCreated(&id) };
+        }
+        s.version
+    };
+    if script.is_empty() {
+        return;
+    }
+    let state = Rc::clone(state);
+    let owner = core.clone();
+    let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(
+        move |result, id: String| {
+            result?;
+            let id = HSTRING::from(id);
+            let mut s = state.borrow_mut();
+            if s.version == version {
+                s.id = Some(id);
+            } else {
+                let _ = unsafe { owner.RemoveScriptToExecuteOnDocumentCreated(&id) };
+            }
+            Ok(())
+        },
+    ));
+    let _ = unsafe { core.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(script), &handler) };
+}
+
+/// Let the user choose the CSV file another browser exported.
+pub fn pick_password_file(owner: &Window) -> Option<String> {
+    let hwnd = HWND(owner.hwnd() as *mut c_void);
+    unsafe {
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        dialog
+            .SetFileTypes(&[windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC {
+                pszName: windows_core::w!("Password export (*.csv)"),
+                pszSpec: windows_core::w!("*.csv"),
+            }])
+            .ok()?;
+        let _ = dialog.SetTitle(windows_core::w!("Import passwords"));
+        dialog.Show(Some(hwnd)).ok()?;
+        let name = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        Some(take_pwstr(name)).filter(|p| !p.is_empty())
+    }
+}
+
+/// Ask Windows to confirm who is at the PC (Hello, PIN). `on_done` runs on another
+/// thread. PCs without Windows Hello have nothing to ask with, which counts as yes.
+pub fn verify_user(owner: &Window, message: &str, on_done: impl FnOnce(bool) + Send + 'static) {
+    use windows::Security::Credentials::UI::{UserConsentVerificationResult, UserConsentVerifier};
+    use windows::Win32::System::WinRT::IUserConsentVerifierInterop;
+
+    let hwnd = HWND(owner.hwnd() as *mut c_void);
+    let request: windows_core::Result<
+        windows_future::IAsyncOperation<UserConsentVerificationResult>,
+    > = windows_core::factory::<UserConsentVerifier, IUserConsentVerifierInterop>()
+        .and_then(|f| unsafe { f.RequestVerificationForWindowAsync(hwnd, &HSTRING::from(message)) });
+    std::thread::spawn(move || {
+        let result = request.and_then(|r| r.join());
+        on_done(matches!(
+            result,
+            Ok(UserConsentVerificationResult::Verified
+                | UserConsentVerificationResult::DeviceNotPresent
+                | UserConsentVerificationResult::NotConfiguredForUser
+                | UserConsentVerificationResult::DisabledByPolicy)
+        ));
+    });
+}
+
+/// Copy a password, asking Windows to keep it out of clipboard history and sync.
+pub fn copy_secret(owner: &Window, text: &str) -> bool {
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    };
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    const CF_UNICODETEXT: u32 = 13;
+
+    unsafe fn put(format: u32, data: &[u16]) -> bool {
+        let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, data.len() * 2) else {
+            return false;
+        };
+        let to = GlobalLock(mem).cast::<u16>();
+        if to.is_null() {
+            return false;
+        }
+        std::ptr::copy_nonoverlapping(data.as_ptr(), to, data.len());
+        let _ = GlobalUnlock(mem);
+        SetClipboardData(format, Some(windows::Win32::Foundation::HANDLE(mem.0))).is_ok()
+    }
+
+    let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    unsafe {
+        if OpenClipboard(Some(HWND(owner.hwnd() as *mut c_void))).is_err() {
+            return false;
+        }
+        let _ = EmptyClipboard();
+        let private = RegisterClipboardFormatW(windows_core::w!(
+            "ExcludeClipboardContentFromMonitorProcessing"
+        ));
+        put(private, &[0, 0]);
+        let ok = put(CF_UNICODETEXT, &wide);
+        let _ = CloseClipboard();
+        ok
     }
 }
 

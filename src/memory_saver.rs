@@ -6,10 +6,10 @@
 //!   never slept.
 //! - Internal (`brave://newtab`, etc.) tabs hold zero Content WebViews and do
 //!   not count against the live content WebView cap.
-//! - Background tabs idle for > 60 seconds transition `Active -> Suspended`
+//! - Background tabs idle for > 5 minutes transition `Active -> Suspended`
 //!   (corresponding to WebView2 `TrySuspend`, preserving DOM/scroll state).
-//! - Background tabs idle for > 5 minutes (300s), OR least-recently-used
-//!   background tabs when total live content tabs exceed 4, transition to
+//! - Background tabs idle for > 1 hour, OR least-recently-used
+//!   background tabs when total live content tabs exceed 12, transition to
 //!   `Unloaded` (full WebView teardown = 0 MB while retaining URL/title metadata).
 //! - [`MemorySaver::force_unload_inactive`] enables one-click "Free RAM Now".
 
@@ -17,14 +17,14 @@ use std::time::{Duration, Instant};
 
 use crate::types::{AppSettings, TabId, TabSleepState};
 
-/// Default idle duration before suspending a background tab (60 seconds).
-pub const DEFAULT_SUSPEND_AFTER: Duration = Duration::from_secs(60);
+/// Default idle duration before suspending a background tab.
+pub const DEFAULT_SUSPEND_AFTER: Duration = Duration::from_secs(5 * 60);
 
-/// Default idle duration before fully unloading a background tab (5 minutes).
-pub const DEFAULT_UNLOAD_AFTER: Duration = Duration::from_secs(5 * 60);
+/// Default idle duration before fully unloading a background tab.
+pub const DEFAULT_UNLOAD_AFTER: Duration = Duration::from_secs(60 * 60);
 
 /// Default maximum number of live (non-unloaded) content WebView tabs before LRU eviction kicks in.
-pub const DEFAULT_MAX_LIVE_TABS: usize = 4;
+pub const DEFAULT_MAX_LIVE_TABS: usize = 12;
 
 /// Configuration thresholds for [`MemorySaver`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -289,6 +289,16 @@ fn starts_with_ignore_ascii_case(haystack: &str, prefix: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// Short, round limits, so the cases below stay easy to follow.
+    fn strict_saver() -> MemorySaver {
+        MemorySaver::from_settings(&AppSettings {
+            suspend_after_secs: 60,
+            unload_after_secs: 300,
+            max_loaded_tabs: 4,
+            ..AppSettings::default()
+        })
+    }
+
     fn make_tab(
         id: u64,
         url: &str,
@@ -311,7 +321,7 @@ mod tests {
 
     #[test]
     fn active_audible_pinned_and_internal_tabs_are_never_slept() {
-        let mut saver = MemorySaver::new();
+        let mut saver = strict_saver();
         let t0 = Instant::now();
         let now = t0 + Duration::from_secs(60 * 60); // 1 hour idle
 
@@ -330,7 +340,7 @@ mod tests {
 
     #[test]
     fn suspends_after_sixty_seconds_idle() {
-        let mut saver = MemorySaver::new();
+        let mut saver = strict_saver();
         let t0 = Instant::now();
 
         let tabs = vec![
@@ -355,7 +365,7 @@ mod tests {
 
     #[test]
     fn unloads_after_five_minutes_idle() {
-        let mut saver = MemorySaver::new();
+        let mut saver = strict_saver();
         let t0 = Instant::now();
 
         let tabs = vec![
@@ -379,7 +389,7 @@ mod tests {
 
     #[test]
     fn evicts_lru_background_tabs_when_live_content_tabs_exceed_four() {
-        let mut saver = MemorySaver::new();
+        let mut saver = strict_saver();
         let base = Instant::now();
         let now = base + Duration::from_secs(30); // All < 60s idle
 
@@ -417,7 +427,7 @@ mod tests {
 
     #[test]
     fn lru_eviction_upgrades_pending_suspend_to_unload_without_duplicates() {
-        let mut saver = MemorySaver::new();
+        let mut saver = strict_saver();
         let base = Instant::now();
         // Tab 2 is idle 90s (would suspend), others idle 10s; total 5 live content tabs -> excess 1.
         let now = base + Duration::from_secs(90);
@@ -444,7 +454,7 @@ mod tests {
 
     #[test]
     fn force_unload_inactive_and_count_states_work() {
-        let mut saver = MemorySaver::new();
+        let mut saver = strict_saver();
         // Even when auto-sleep is disabled, manual "Free RAM Now" unloads inactive background tabs.
         saver.set_enabled(false);
         let now = Instant::now();
@@ -474,7 +484,7 @@ mod tests {
 
     #[test]
     fn disabled_memory_saver_emits_no_actions() {
-        let mut saver = MemorySaver::new();
+        let mut saver = strict_saver();
         saver.set_enabled(false);
         let t0 = Instant::now();
         let tabs = vec![make_tab(
@@ -491,7 +501,7 @@ mod tests {
 
     #[test]
     fn from_and_apply_settings_updates_thresholds() {
-        // Default AppSettings and MemorySaverConfig stay locked in sync (60s / 300s / 4 live).
+        // Default AppSettings and MemorySaverConfig stay locked in sync .
         assert_eq!(
             MemorySaver::from_settings(&AppSettings::default()).config(),
             MemorySaverConfig::default()
@@ -527,7 +537,7 @@ mod tests {
 
     #[test]
     fn no_op_tick_returns_unallocated_empty_vec() {
-        let mut saver = MemorySaver::new();
+        let mut saver = strict_saver();
         let now = Instant::now();
         let tabs: Vec<TabActivity> = (1..=4u64)
             .map(|id| {

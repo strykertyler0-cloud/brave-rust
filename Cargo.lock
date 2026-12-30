@@ -153,10 +153,11 @@ dependencies = [
 
 [[package]]
 name = "brave-rust"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "adblock",
  "dirs",
+ "psl",
  "rusqlite",
  "serde",
  "serde_json",
@@ -166,6 +167,7 @@ dependencies = [
  "webview2-com",
  "windows",
  "windows-core",
+ "windows-future",
  "wry",
 ]
 

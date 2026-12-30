@@ -27,7 +27,9 @@ use wry::{NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBu
 use wry::{Theme, WebViewBuilderExtWindows, WebViewExtWindows};
 
 use crate::shields::{self, BlockKind, ShieldsEngine};
-use crate::types::{DownloadItem, ExtensionInfo, OverlayRect, CHROME_UI_ORIGIN, NEWTAB_URL};
+use crate::types::{
+    DownloadItem, ExtensionInfo, FieldRect, OverlayRect, CHROME_UI_ORIGIN, NEWTAB_URL, SETTINGS_URL,
+};
 use crate::ui;
 
 /// Appearance shared by the native window frame and every WebView in it.
@@ -41,27 +43,26 @@ impl Appearance {
     /// Window frame colour; matches `--frame` in `chrome.css`.
     pub fn frame_rgba(self) -> (u8, u8, u8, u8) {
         match self {
-            Self { is_private: true, .. } => (0x1b, 0x16, 0x20, 255),
-            Self { dark: true, .. } => (0x14, 0x17, 0x1a, 255),
-            Self { dark: false, .. } => (0xe3, 0xe7, 0xea, 255),
+            Self { is_private: true, .. } => (0x28, 0x1c, 0x39, 255),
+            Self { dark: true, .. } => (0x20, 0x20, 0x2b, 255),
+            Self { dark: false, .. } => (0xec, 0xee, 0xf5, 255),
         }
     }
 
     /// Hairline colour around the window; matches `--line` in `chrome.css`.
     pub fn border_rgb(self) -> (u8, u8, u8) {
         match self {
-            Self { is_private: true, .. } => (0x3d, 0x33, 0x48),
-            Self { dark: true, .. } => (0x33, 0x3a, 0x40),
-            Self { dark: false, .. } => (0xb9, 0xc1, 0xc7),
+            Self { is_private: true, .. } => (0x45, 0x35, 0x60),
+            Self { dark: true, .. } => (0x37, 0x37, 0x48),
+            Self { dark: false, .. } => (0xb8, 0xbb, 0xcc),
         }
     }
 
-    /// Colour behind a page until it paints its own background. Pages that never
-    /// set one expect white, unless the user browses in dark mode.
+    /// Colour behind a page until its first load finishes.
     pub fn page_rgba(self) -> (u8, u8, u8, u8) {
         match self {
-            Self { is_private: true, .. } => (0x24, 0x1d, 0x2b, 255),
-            Self { dark: true, .. } => (0x1b, 0x1f, 0x23, 255),
+            Self { is_private: true, .. } => (0x1f, 0x16, 0x30, 255),
+            Self { dark: true, .. } => (0x1a, 0x1a, 0x23, 255),
             Self { dark: false, .. } => (255, 255, 255, 255),
         }
     }
@@ -70,7 +71,7 @@ impl Appearance {
 /// Chromium flags for the single shared `ICoreWebView2Environment`:
 /// - no crash reporter, telemetry upload, sync or first-run work
 /// - one renderer per site, and hard timer throttling in background tabs
-/// - a bounded 128 MB disk cache
+/// - a bounded 512 MB disk cache, so revisits stay fast
 /// - no prerendering, spare renderer, casting or Edge-only overlays
 ///
 /// Component updates stay on (WebView2 needs them to fetch Widevine for DRM
@@ -83,7 +84,7 @@ const BROWSER_ARGS: &str = concat!(
     "--metrics-recording-only ",
     "--no-first-run ",
     "--process-per-site ",
-    "--disk-cache-size=134217728 ",
+    "--disk-cache-size=536870912 ",
     "--enable-features=IntensiveWakeUpThrottling ",
     "--disable-features=SpareRendererForSitePerProcess,Prerender2,OptimizationHints,MediaRouter,DialMediaRouteProvider,msEdgeMouseGestureSupported,msEdgeMiniMenu,msWebOOUI,msPdfOOUI,Translate"
 );
@@ -92,7 +93,23 @@ const BROWSER_ARGS: &str = concat!(
 /// does not say which button was used. This tells the host just before it happens.
 const MIDDLE_CLICK_SCRIPT: &str = "addEventListener('mousedown',e=>{if(e.button===1&&window.ipc)window.ipc.postMessage('middle-click')},true);";
 const MIDDLE_CLICK_MESSAGE: &str = "middle-click";
+const MAX_LOGIN_HINT: usize = 8 * 1024;
+
+/// What a page says about its login form. Not `Debug`: it can hold a password.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+pub enum LoginHint {
+    Sent { username: String, password: String },
+    Field { field: Option<FieldRect> },
+}
+
+#[derive(serde::Deserialize)]
+struct LoginMessage {
+    login: LoginHint,
+}
 const MIDDLE_CLICK_WINDOW: Duration = Duration::from_millis(1500);
+pub const PAGE_WHITE: (u8, u8, u8, u8) = (255, 255, 255, 255);
+const FILL_SCRIPT: &str = include_str!("fill.js");
 
 /// Metadata for a real Chromium extension registered inside WebView2.
 #[derive(Debug, Clone)]
@@ -272,6 +289,42 @@ pub fn pick_extension_folder(owner: &Window) -> Option<String> {
     }
 }
 
+/// Ask for the password file another browser exported.
+pub fn pick_password_file(owner: &Window) -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::pick_password_file(owner)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = owner;
+        None
+    }
+}
+
+/// Have the operating system confirm who is at the PC before showing a password.
+pub fn verify_user(owner: &Window, message: &str, on_done: impl FnOnce(bool) + Send + 'static) {
+    #[cfg(target_os = "windows")]
+    windows::verify_user(owner, message, on_done);
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (owner, message);
+        on_done(false);
+    }
+}
+
+pub fn copy_secret(owner: &Window, text: &str) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        windows::copy_secret(owner, text)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (owner, text);
+        false
+    }
+}
+
 /// Reveal a downloaded file in the OS file manager (`explorer.exe /select,<path>` on Windows).
 pub fn open_download_folder(path: &str) {
     #[cfg(target_os = "windows")]
@@ -423,6 +476,8 @@ pub struct ContentCallbacks {
     /// `(url, open_in_background)`
     pub on_new_tab_requested: Box<dyn Fn(String, bool) + 'static>,
     pub on_shortcut: Box<dyn Fn(BrowserShortcut) + 'static>,
+    /// `(page address, hint)`
+    pub on_login_hint: Box<dyn Fn(String, LoginHint) + 'static>,
 }
 
 /// Thin wrapper over a child `wry::WebView` with platform-isolated browser hooks.
@@ -430,6 +485,8 @@ pub struct ChildWebView {
     inner: WebView,
     #[cfg(target_os = "windows")]
     find: windows::FindSession,
+    #[cfg(target_os = "windows")]
+    start_script: windows::StartScript,
 }
 
 impl ChildWebView {
@@ -507,6 +564,8 @@ impl ChildWebView {
             inner: webview,
             #[cfg(target_os = "windows")]
             find: windows::FindSession::default(),
+            #[cfg(target_os = "windows")]
+            start_script: Rc::default(),
         })
     }
 
@@ -524,6 +583,7 @@ impl ChildWebView {
         shields: ShieldsEngine,
         https_upgrade_enabled: Arc<AtomicBool>,
         callbacks: ContentCallbacks,
+        start_script: &str,
     ) -> wry::Result<Self> {
         let shields_for_nav = shields.clone();
         let on_https_upgrade = callbacks.on_https_upgrade;
@@ -532,6 +592,7 @@ impl ChildWebView {
         let on_title_changed = callbacks.on_title_changed;
         let on_page_load = callbacks.on_page_load;
         let on_new_tab_requested = callbacks.on_new_tab_requested;
+        let on_login_hint = callbacks.on_login_hint;
 
         let builder = pool
             .builder(appearance.is_private, appearance.page_rgba())
@@ -540,12 +601,18 @@ impl ChildWebView {
             .with_focused(visible)
             .with_clipboard(true)
             .with_hotkeys_zoom(true)
-            .with_url(initial_url)
             .with_initialization_script(MIDDLE_CLICK_SCRIPT)
+            .with_initialization_script(include_str!("login.js"))
             .with_ipc_handler(move |request| {
-                // Pages are untrusted: this hint is the only message they can send.
-                if request.body() == MIDDLE_CLICK_MESSAGE {
+                // Pages are untrusted: these two hints are all they can send, and
+                // the page's address comes from WebView2, not from the message.
+                let body = request.body();
+                if body == MIDDLE_CLICK_MESSAGE {
                     last_middle_click.set(Some(Instant::now()));
+                } else if body.len() <= MAX_LOGIN_HINT {
+                    if let Ok(hint) = serde_json::from_str::<LoginMessage>(body) {
+                        on_login_hint(request.uri().to_string(), hint.login);
+                    }
                 }
             })
             .with_document_title_changed_handler(move |title| {
@@ -577,6 +644,8 @@ impl ChildWebView {
                 NewWindowResponse::Deny
             });
 
+        // Built empty: the scripts and hooks below must be in place before the
+        // first page loads.
         let webview = builder.build_as_child(window)?;
         pool.capture_shared_env(&webview);
 
@@ -624,11 +693,26 @@ impl ChildWebView {
             );
         }
 
-        Ok(Self {
+        let page = Self {
             inner: webview,
             #[cfg(target_os = "windows")]
             find: windows::FindSession::new(callbacks.on_find_result),
-        })
+            #[cfg(target_os = "windows")]
+            start_script: Rc::default(),
+        };
+        page.set_start_script(start_script);
+        if !initial_url.is_empty() {
+            page.load_url(initial_url)?;
+        }
+        Ok(page)
+    }
+
+    /// Replace the script that runs before every page's own, from the next load on.
+    pub fn set_start_script(&self, script: &str) {
+        #[cfg(target_os = "windows")]
+        windows::set_start_script(&self.inner, &self.start_script, script);
+        #[cfg(not(target_os = "windows"))]
+        let _ = script;
     }
 
     /// Cut the page's corners and open `holes` in it, through which the browser UI
@@ -650,6 +734,20 @@ impl ChildWebView {
         #[cfg(not(target_os = "windows"))]
         let _ = (theme, is_private);
         let _ = self.inner.set_background_color(background);
+    }
+
+    /// Pages without a background of their own are written for white. Until the
+    /// first one has loaded the view keeps the theme's colour, to avoid a flash.
+    pub fn use_white_background(&self) {
+        let _ = self.inner.set_background_color(PAGE_WHITE);
+    }
+
+    /// Put a login into the page's form, but only if it is still on `origin`.
+    pub fn fill_login(&self, origin: &str, username: &str, password: &str) {
+        let args = [origin, username, password].map(|v| serde_json::Value::from(v).to_string());
+        let _ = self
+            .inner
+            .evaluate_script(&format!("{}({})", FILL_SCRIPT.trim(), args.join(",")));
     }
 
     /// Highlight `query` in the page and move to the next or previous match.
@@ -1142,6 +1240,26 @@ pub fn is_newtab_url(url: &str) -> bool {
         .eq_ignore_ascii_case(NEWTAB_URL)
 }
 
+/// Title of a page the browser UI draws itself, or `None` for web pages.
+pub fn builtin_page_title(url: &str) -> Option<&'static str> {
+    let url = url.trim();
+    let is_settings = url
+        .get(..SETTINGS_URL.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(SETTINGS_URL))
+        && matches!(url.as_bytes().get(SETTINGS_URL.len()), None | Some(b'/'));
+    if is_newtab_url(url) {
+        Some("New Tab")
+    } else if is_settings {
+        Some("Settings")
+    } else {
+        None
+    }
+}
+
+pub fn is_builtin_page(url: &str) -> bool {
+    builtin_page_title(url).is_some()
+}
+
 /// Returns `true` for internal UI, New Tab Page, or non-network schemes that
 /// Shields/HTTPS-upgrade/History must never touch.
 pub fn is_internal_or_chrome_url(url: &str) -> bool {
@@ -1185,6 +1303,10 @@ mod tests {
         assert!(is_newtab_url(" BRAVE://newtab/ "));
         assert!(!is_newtab_url("https://brave.com"));
         assert!(!is_newtab_url("brave://newtab.evil.com"));
+        assert!(is_builtin_page("brave://settings"));
+        assert!(is_builtin_page("Brave://settings/passwords"));
+        assert!(!is_builtin_page("brave://settings.evil.com"));
+        assert!(!is_builtin_page("https://brave.com/settings"));
 
         assert!(is_internal_or_chrome_url("http://chrome-ui.app/index.html"));
         assert!(is_internal_or_chrome_url("about:blank"));

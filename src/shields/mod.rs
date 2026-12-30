@@ -2,6 +2,7 @@
 //! exceptions, HTTPS auto-upgrade, and cached `.dat` filter updater.
 
 pub mod bundled_rules;
+pub mod fingerprint;
 pub mod updater;
 
 use std::borrow::Cow;

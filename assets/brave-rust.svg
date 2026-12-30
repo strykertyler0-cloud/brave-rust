@@ -1,5 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="256" height="256">
-  <path fill="#d6582a" d="M100 8 68 23 24 33v61c0 48 30 82 76 99z"/>
-  <path fill="#b8431a" d="M100 8l32 15 44 10v61c0 48-30 82-76 99z"/>
-  <path fill="#fff7f0" d="M76 53h22l39 45-39 45H76l39-45z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Brave Rust">
+  <path fill="#b02a1c" d="M26 58 3 62 10 68 28 70z"/>
+  <path fill="#8c1c1a" d="M74 58 97 62 90 68 72 70z"/>
+  <path fill="#b02a1c" d="M30 68 10 80 19 83 38 80z"/>
+  <path fill="#8c1c1a" d="M70 68 90 80 81 83 62 80z"/>
+  <path fill="#c8381e" d="M34 50 24 34 11 36 18 58z"/>
+  <path fill="#a4261c" d="M66 50 76 34 89 36 82 58z"/>
+  <path fill="#ff8030" d="M26 40 17 25 9 3 1 19 2 33 11 43z"/>
+  <path fill="#f05c26" d="M74 40 83 25 91 3 99 19 98 33 89 43z"/>
+  <path fill="#f05c26" d="M26 40 35 28 34 13 25 4 26 18 17 25z"/>
+  <path fill="#ce3e20" d="M74 40 65 28 66 13 75 4 74 18 83 25z"/>
+  <path fill="#ff8030" d="M50 40 36 36 22 45 20 58 50 62z"/>
+  <path fill="#f05c26" d="M50 40 64 36 78 45 80 58 50 62z"/>
+  <path fill="#f05c26" d="M50 58 20 56 26 74 50 84z"/>
+  <path fill="#ce3e20" d="M50 58 80 56 74 74 50 84z"/>
+  <path fill="#c8381e" d="M50 76 26 72 37 87 50 95z"/>
+  <path fill="#a4261c" d="M50 76 74 72 63 87 50 95z"/>
+  <path fill="#2c0e18" d="M46 60 27 49 28 62 39 67z"/>
+  <path fill="#2c0e18" d="M54 60 73 49 72 62 61 67z"/>
+  <path fill="#fff0d6" d="M40 60 30 54 31 61 37 63.5z"/>
+  <path fill="#fff0d6" d="M60 60 70 54 69 61 63 63.5z"/>
 </svg>

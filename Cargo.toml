@@ -1,6 +1,6 @@
 [package]
 name = "brave-rust"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "Lightweight Windows-first browser built with Rust, WebView2, and Brave Shields (adblock-rust)"
 
@@ -12,23 +12,30 @@ rusqlite = { version = "0.44", default-features = false, features = ["bundled", 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
+psl = "2"
 dirs = "7"
 ureq = { version = "3", default-features = false, features = ["native-tls-no-default", "gzip"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 webview2-com = "0.39"
 windows-core = "0.62"
+windows-future = "0.3"
 windows = { version = "0.62", features = [
+    "Security_Credentials_UI",
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
+    "Win32_Security_Cryptography",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_DataExchange",
     "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
     "Win32_System_Ole",
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",
+    "Win32_System_WinRT",
     "Win32_UI_Controls",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",

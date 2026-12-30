@@ -7,6 +7,9 @@
   const MAX_ICONS = 120;
   const MAX_WALLPAPER_BYTES = 8 * 1024 * 1024;
   const NEWTAB = 'brave://newtab';
+  const SETTINGS = 'brave://settings';
+  /** Rough cost of one blocked request, the figure Brave uses for its estimate. */
+  const MS_PER_BLOCKED = 50;
   const DEFAULT_SHORTCUTS = [
     { name: 'YouTube', url: 'https://www.youtube.com' },
     { name: 'GitHub', url: 'https://github.com' },
@@ -15,7 +18,7 @@
     { name: 'Rust docs', url: 'https://doc.rust-lang.org' },
   ];
   const ENGINES = { google: 'Google', brave: 'Brave Search', duck_duck_go: 'DuckDuckGo', custom: 'your search engine' };
-  const PANELS = { bookmarks: 'Bookmarks', history: 'History', downloads: 'Downloads', extensions: 'Extensions', settings: 'Settings' };
+  const PANELS = { bookmarks: 'Bookmarks', history: 'History', downloads: 'Downloads' };
 
   const S = {
     isPrivate: false,
@@ -34,6 +37,10 @@
     downloads: [],
     frequent: [],
     restorable: 0,
+    passwords: [],
+    never: [],
+    revealed: new Map(),
+    pageLogins: [],
     wallpaperUrl: null,
     shortcuts: [],
     icons: {},
@@ -50,6 +57,7 @@
   function h(tag, props, ...children) {
     const el = document.createElement(tag);
     for (const [key, value] of Object.entries(props || {})) {
+      if (key.startsWith('aria-') && value != null) { el.setAttribute(key, String(value)); continue; }
       if (value === undefined || value === null || value === false) continue;
       if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
       else if (key === 'class') el.className = value;
@@ -73,6 +81,7 @@
   const hostOf = (url) => (parseUrl(url)?.hostname || '').replace(/^www\./, '');
   const isWeb = (url) => /^https?:\/\//i.test(url || '');
   const isNewTab = (url) => !url || url === NEWTAB;
+  const isSettings = (url) => /^brave:\/\/settings(\/|$)/i.test(url || '');
   const shortUrl = (url) => url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '');
 
   function bytes(n) {
@@ -105,12 +114,12 @@
     try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
   }
   function store(key, value) {
-    if (S.isPrivate) return;
+    if (S.isPrivate) return false;
     try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage full or blocked */ }
   }
 
   function rememberIcons() {
-    if (S.isPrivate) return;
+    if (S.isPrivate) return false;
     let changed = false;
     for (const tab of S.tabs) {
       const host = hostOf(tab.url);
@@ -120,10 +129,11 @@
       S.icons[host] = tab.favicon;
       changed = true;
     }
-    if (!changed) return;
+    if (!changed) return false;
     const hosts = Object.keys(S.icons);
     for (const host of hosts.slice(0, Math.max(0, hosts.length - MAX_ICONS))) delete S.icons[host];
     store(ICONS_KEY, S.icons);
+    return true;
   }
 
   /** Remembered icons name the sites they came from, so they go with history. */
@@ -133,7 +143,7 @@
   }
 
   const activeTab = () => S.tabs.find((t) => t.id === S.activeId);
-  const onPage = () => { const t = activeTab(); return !!t && !isNewTab(t.url); };
+  const onPage = () => { const t = activeTab(); return !!t && !isNewTab(t.url) && !isSettings(t.url); };
   const engineName = () => ENGINES[S.settings.search_engine?.kind] || 'Google';
 
   /** Follow a link: plain click here, Ctrl or middle click in a background tab. */
@@ -156,11 +166,15 @@
     find: $('pop-find'),
     zoom: $('pop-zoom'),
     palette: $('pop-palette'),
+    logins: $('pop-logins'),
+    save: $('pop-save'),
     toast: $('pop-toast'),
   };
   // These stay when focus moves to the page; the rest close like menus do.
-  const STICKY = new Set(['find', 'toast']);
-  const anchors = { shields: $('btn-shields'), menu: $('btn-menu'), zoom: $('btn-zoom') };
+  const STICKY = new Set(['find', 'save', 'toast']);
+  const anchors = { shields: $('btn-shields'), menu: $('btn-menu'), zoom: $('btn-zoom'), logins: $('btn-passwords') };
+  /** The login field of the page the logins popover hangs from, if any. */
+  let loginField = null;
   let overlayFrame = 0;
 
   /** Tell the host which boxes must show above the page. */
@@ -196,11 +210,18 @@
     if (name === 'suggest') {
       const box = $('omnibox-wrap').getBoundingClientRect();
       style.width = `${Math.round(box.width)}px`;
-      put(box.left, page.top - 2);
+      put(box.left, box.bottom + 3);
+    } else if (name === 'logins' && loginField) {
+      const zoom = S.zoom / 100;
+      const below = page.top + (loginField.y + loginField.h) * zoom + 4;
+      const above = page.top + loginField.y * zoom - el.offsetHeight - 4;
+      put(page.left + loginField.x * zoom, below + el.offsetHeight > page.bottom ? above : below);
+    } else if (name === 'save') {
+      put(page.right - el.offsetWidth - 16, page.top + 8);
     } else if (anchors[name]) {
       const a = anchors[name].getBoundingClientRect();
       style.maxHeight = `${Math.round(innerHeight - page.top - 12)}px`;
-      put(a.right - el.offsetWidth, page.top + 4);
+      put(a.right - el.offsetWidth, a.bottom + 5);
     } else if (name === 'find') {
       put(page.right - el.offsetWidth - 16, page.top + 8);
     } else if (name === 'palette') {
@@ -215,7 +236,7 @@
     if (S.fullscreen && onPage()) return new DOMRect(0, 0, innerWidth, innerHeight);
     const css = getComputedStyle(root);
     const px = (v) => parseFloat(css.getPropertyValue(v));
-    const top = $('toolbar').getBoundingClientRect().bottom;
+    const top = $('toolbar').getBoundingClientRect().bottom + $('bookmarks-bar').offsetHeight;
     const inset = S.maximized ? 0 : px('--inset');
     const left = root.dataset.layout === 'vertical' ? $('tabbar').offsetWidth : inset;
     const right = S.panel !== 'none' ? px('--panel-w') : inset;
@@ -389,6 +410,7 @@
       let icon;
       if (tab.is_loading) icon = h('span', { class: 'icon spin' });
       else if (isNewTab(tab.url)) icon = h('span', { class: 'icon' }, svg('i-window'));
+      else if (isSettings(tab.url)) icon = h('span', { class: 'icon' }, svg('i-settings'));
       else icon = siteIcon(tab.url, tab.favicon);
       node.el.firstChild.replaceWith(icon);
     }
@@ -505,7 +527,8 @@
       ['i-bookmarks', 'Bookmarks', () => togglePanel('bookmarks'), 'Ctrl+Shift+O'],
       ['i-history', 'History', () => togglePanel('history'), 'Ctrl+H'],
       ['i-download', 'Downloads', () => togglePanel('downloads'), 'Ctrl+J'],
-      ['i-puzzle', 'Extensions', () => togglePanel('extensions')],
+      ['i-key', 'Passwords', () => openSettings('passwords')],
+      ['i-puzzle', 'Extensions', () => openSettings('extensions')],
       '-',
       h('div', { class: 'zoom' },
         h('span', null, 'Zoom'),
@@ -518,7 +541,7 @@
       ['i-sleep', 'Put background tabs to sleep', () => send('sleep_inactive_tabs')],
       '-',
       ['i-search', 'Commands', openPalette, 'Ctrl+Shift+P'],
-      ['i-settings', 'Settings', () => togglePanel('settings')],
+      ['i-settings', 'Settings', () => openSettings()],
       ['i-exit', 'Exit', () => send('exit_app')],
     ];
   }
@@ -546,6 +569,7 @@
 
     if (document.activeElement !== omni) showAddress();
     renderShields();
+    askPageLogins(tab);
     document.title = tab ? `${tab.title} – Brave Rust` : 'Brave Rust';
   }
 
@@ -577,11 +601,12 @@
     $('btn-zoom').hidden = S.zoom === 100 && pops.zoom.hidden;
     setText($('btn-zoom'), label);
     setText($('zoom-value'), label);
+    setText($('set-zoom'), label);
     const inMenu = document.getElementById('menu-zoom-value');
     if (inMenu) setText(inMenu, label);
   }
-  $('zoom-out').onclick = () => send('set_zoom', { delta: -10 });
-  $('zoom-in').onclick = () => send('set_zoom', { delta: 10 });
+  for (const id of ['zoom-out', 'set-zoom-out']) document.getElementById(id).onclick = () => send('set_zoom', { delta: -10 });
+  for (const id of ['zoom-in', 'set-zoom-in']) document.getElementById(id).onclick = () => send('set_zoom', { delta: 10 });
   $('zoom-reset').onclick = () => { send('set_zoom', { delta: 0 }); closePop('zoom'); };
 
   // ---------------------------------------------------------------- pick lists (address bar, palette)
@@ -644,7 +669,7 @@
       return;
     }
     omni.value = url;
-    const u = parseUrl(url);
+    const u = isSettings(url) ? null : parseUrl(url);
     if (!u || !u.host) { display.replaceChildren(h('b', null, url)); return; }
     const rest = url.slice(url.indexOf(u.host) + u.host.length).replace(/^\/$/, '');
     let tail = rest;
@@ -766,8 +791,9 @@
       ['i-bookmarks', 'Bookmarks', () => togglePanel('bookmarks'), 'Ctrl+Shift+O'],
       ['i-history', 'History', () => togglePanel('history'), 'Ctrl+H'],
       ['i-download', 'Downloads', () => togglePanel('downloads'), 'Ctrl+J'],
-      ['i-puzzle', 'Extensions', () => togglePanel('extensions')],
-      ['i-settings', 'Settings', () => togglePanel('settings')],
+      ['i-key', 'Passwords', () => openSettings('passwords')],
+      ['i-puzzle', 'Extensions', () => openSettings('extensions')],
+      ['i-settings', 'Settings', () => openSettings()],
       ['i-tabs-side', vertical ? 'Move tabs to the top' : 'Move tabs to the side', () => pushSettings({ tab_layout: vertical ? 'top' : 'vertical' })],
       vertical && ['i-sidebar', S.settings.sidebar_collapsed ? 'Expand sidebar' : 'Collapse sidebar', () => pushSettings({ sidebar_collapsed: !S.settings.sidebar_collapsed }), 'Ctrl+Shift+B'],
       ['i-settings', 'Use light theme', theme('light')],
@@ -877,7 +903,10 @@
   for (const btn of document.querySelectorAll('.foot [data-panel]')) btn.onclick = () => togglePanel(btn.dataset.panel);
   $('btn-panel-close').onclick = () => { if (S.panel !== 'none') togglePanel(S.panel); };
 
-  function renderPanel(section) {
+  const openSettings = (section = '') => { closeMenus(); send('open_settings', { section }); };
+  for (const btn of document.querySelectorAll('[data-open]')) btn.onclick = () => openSettings(btn.dataset.open);
+
+  function renderPanel() {
     const open = S.panel !== 'none';
     $('panel').hidden = !open;
     document.body.classList.toggle('panel-open', open);
@@ -885,7 +914,6 @@
     for (const view of document.querySelectorAll('.view')) view.hidden = view.dataset.view !== S.panel;
     if (!open) return;
     setText($('panel-title'), PANELS[S.panel]);
-    if (section) document.getElementById(`section-${section}`)?.scrollIntoView();
     for (const name of STICKY) if (!pops[name].hidden) { place(name); syncOverlays(); }
   }
 
@@ -990,9 +1018,13 @@
   function renderExtensions({ extensions, webview_extensions_supported: supported, error }) {
     const row = (x) => {
       const toggle = h('button', { class: 'switch', type: 'button', role: 'switch', 'aria-checked': x.enabled, 'aria-label': x.name });
-      toggle.onclick = () => send('toggle_extension', { id: x.id, enabled: !x.enabled });
+      toggle.onclick = () => {
+        x.enabled = !x.enabled;
+        toggle.setAttribute('aria-checked', x.enabled);
+        send('toggle_extension', { id: x.id, enabled: x.enabled });
+      };
       return h('li', null,
-        h('span', { class: 'entry' }, h('span', { class: 'text' }, h('span', null, x.name), h('small', { class: 'wrap' }, x.is_builtin ? x.description : x.path || ''))),
+        h('span', { class: 'entry' }, h('span', { class: 'text' }, h('span', null, x.name), h('small', { class: 'wrap' }, x.description || x.path || ''))),
         !x.is_builtin && removeButton('Remove extension', () => send('remove_extension', { id: x.id })), toggle);
     };
     $('ext-builtin').replaceChildren(...extensions.filter((x) => x.is_builtin).map(row));
@@ -1018,6 +1050,7 @@
     root.dataset.accent = s.accent;
     root.dataset.layout = s.tab_layout;
     root.dataset.collapsed = s.sidebar_collapsed;
+    root.dataset.bookmarks = s.show_bookmarks_bar;
     const label = s.sidebar_collapsed ? 'Expand sidebar' : 'Collapse sidebar';
     $('btn-sidebar').title = `${label} (Ctrl+Shift+B)`;
     $('btn-sidebar').setAttribute('aria-label', label);
@@ -1073,6 +1106,153 @@
     setText($('mem-asleep'), number(m.suspended_tabs + m.unloaded_tabs));
   }
 
+  // The settings page: one section at a time, or every match while searching.
+  let settingsShown = false;
+
+  function renderSettingsPage() {
+    const url = activeTab()?.url;
+    const show = isSettings(url);
+    $('settings').hidden = !show;
+    if (show && !settingsShown) { $('settings-filter').value = ''; send('settings_ready'); }
+    if (!show && settingsShown) { S.revealed.clear(); $('import-done').hidden = true; renderPasswords(); }
+    settingsShown = show;
+    if (!show) return;
+
+    const known = [...$('settings-nav').querySelectorAll('[data-section]')];
+    const wanted = url.slice(SETTINGS.length + 1).toLowerCase();
+    const current = known.some((b) => b.dataset.section === wanted) ? wanted : 'appearance';
+    const words = $('settings-filter').value.toLowerCase().split(/\s+/).filter(Boolean);
+    for (const b of known) {
+      if (!words.length && b.dataset.section === current) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+    }
+    let shown = 0;
+    for (const block of $('settings-body').querySelectorAll('.block')) {
+      const text = block.textContent.toLowerCase();
+      block.hidden = words.length ? !words.every((w) => text.includes(w)) : block.dataset.section !== current;
+      if (!block.hidden) shown++;
+    }
+    $('settings-none').hidden = shown > 0;
+  }
+  $('settings-filter').addEventListener('input', renderSettingsPage);
+  $('settings-nav').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-section]');
+    if (!btn) return;
+    $('settings-filter').value = '';
+    $('settings-body').scrollTop = 0;
+    send('navigate', { input: `${SETTINGS}/${btn.dataset.section}` });
+    renderSettingsPage();
+  });
+
+  // ---------------------------------------------------------------- passwords
+
+  const iconButton = (icon, label, onclick) => h('button', { class: 'tool small', type: 'button', title: label, 'aria-label': label, onclick }, svg(icon));
+
+  function renderPasswords() {
+    const words = $('passwords-filter').value.toLowerCase().split(/\s+/).filter(Boolean);
+    const list = S.passwords.filter((p) => words.every((w) => `${p.origin} ${p.username}`.toLowerCase().includes(w)));
+    $('passwords-list').replaceChildren(...list.map((p) => {
+      const secret = S.revealed.get(p.id);
+      const remove = iconButton('i-trash', 'Delete', () => {
+        if (remove.classList.contains('sure')) { send('delete_password', { id: p.id }); return; }
+        remove.classList.add('sure');
+        remove.title = 'Press again to delete';
+        remove.setAttribute('aria-label', remove.title);
+      });
+      remove.addEventListener('blur', () => { remove.classList.remove('sure'); remove.title = 'Delete'; });
+      return h('li', null,
+        h('span', { class: 'entry' }, siteIcon(p.origin), h('span', { class: 'text' }, h('span', null, shortUrl(p.origin)), h('small', null, p.username || 'No username'))),
+        h('code', { class: 'secret' }, secret ?? '••••••••'),
+        iconButton('i-eye', secret === undefined ? 'Show password' : 'Hide password', () => {
+          if (secret === undefined) { send('reveal_password', { id: p.id }); return; }
+          S.revealed.delete(p.id);
+          renderPasswords();
+        }),
+        iconButton('i-copy', 'Copy password', () => send('copy_password', { id: p.id })),
+        remove);
+    }));
+    $('passwords-empty').hidden = list.length > 0;
+    setText($('passwords-empty'), S.passwords.length ? 'No password matches that.' : 'No passwords yet. Import them from Brave or add one.');
+    $('passwords-foot').hidden = !S.passwords.length;
+    setText($('passwords-count'), S.passwords.length === 1 ? '1 password' : `${number(S.passwords.length)} passwords`);
+    $('never-card').hidden = !S.never.length;
+    $('never-list').replaceChildren(...S.never.map((origin) => h('li', null,
+      h('span', { class: 'entry' }, siteIcon(origin), h('span', { class: 'text' }, h('span', null, shortUrl(origin)))),
+      iconButton('i-close', 'Offer to save here again', () => send('allow_password_site', { origin })))));
+  }
+  $('passwords-filter').addEventListener('input', renderPasswords);
+  $('btn-import').onclick = () => { $('import-done').hidden = true; send('import_passwords'); };
+  $('btn-import-delete').onclick = () => { $('import-done').hidden = true; send('delete_import_file'); };
+  confirmTwice($('btn-passwords-clear'), 'Delete every password?', () => send('delete_all_passwords'));
+  $('btn-password-add').onclick = () => { $('password-form').reset(); $('password-dialog').showModal(); $('password-url').focus(); };
+  $('password-cancel').onclick = () => $('password-dialog').close();
+  $('password-form').onsubmit = () => {
+    send('add_password', { url: $('password-url').value.trim(), username: $('password-user').value.trim(), password: $('password-value').value });
+    $('password-form').reset();
+  };
+
+  function showImport(e) {
+    const parts = [e.added && `${number(e.added)} added`, e.updated && `${number(e.updated)} updated`, e.unchanged && `${number(e.unchanged)} already here`, e.skipped && `${number(e.skipped)} skipped (apps and empty entries)`].filter(Boolean);
+    setText($('import-result'), parts.length ? `Passwords imported: ${parts.join(', ')}.` : 'That file had no passwords in it.');
+    $('btn-import-delete').title = e.file;
+    $('import-done').hidden = false;
+  }
+
+  // Which logins fit the page: asked once per tab and site.
+  let askedFor = '';
+  function askPageLogins(tab, again = false) {
+    const key = `${tab?.id} ${isWeb(tab?.url) ? parseUrl(tab.url)?.origin : ''}`;
+    if (key === askedFor && !again) return;
+    askedFor = key;
+    if (isWeb(tab?.url)) send('list_page_logins');
+    else { S.pageLogins = []; $('btn-passwords').hidden = true; }
+  }
+
+  function fillLogins(logins) {
+    const here = hostOf(activeTab()?.url);
+    $('logins-list').replaceChildren(...logins.map((p) => {
+      const host = hostOf(p.origin);
+      // Pressing already moves focus out of the page's field, so act on the press.
+      const pick = (e) => { e.preventDefault(); quietUntil = Date.now() + 1000; closePop('logins'); send('fill_password', { id: p.id }); };
+      return h('li', null, h('button', { class: 'entry', type: 'button', onmousedown: (e) => { if (e.button === 0) pick(e); }, onkeydown: (e) => { if (e.key === 'Enter') pick(e); } },
+        siteIcon(p.origin), h('span', { class: 'text' }, h('span', null, p.username || 'No username'), h('small', null, host === here ? '••••••••' : `Saved for ${host}`))));
+    }));
+  }
+
+  let quietUntil = 0;
+  let fieldTimer = 0;
+  function showLoginField(e) {
+    clearTimeout(fieldTimer);
+    if (!e.field) {
+      if (loginField) fieldTimer = setTimeout(() => { loginField = null; closePop('logins'); }, 200);
+      return;
+    }
+    if (e.tab_id !== S.activeId || !e.logins.length || Date.now() < quietUntil) return;
+    loginField = e.field;
+    fillLogins(e.logins);
+    openPop('logins');
+  }
+  $('btn-passwords').onclick = () => {
+    loginField = null;
+    if (!pops.logins.hidden) { closePop('logins'); return; }
+    fillLogins(S.pageLogins);
+    openPop('logins');
+    $('logins-list').querySelector('button')?.focus({ preventScroll: true });
+  };
+  $('logins-manage').onmousedown = (e) => { e.preventDefault(); openSettings('passwords'); };
+  $('logins-manage').onclick = () => openSettings('passwords');
+
+  function askSave(e) {
+    setText($('save-title'), `${e.update ? 'Update' : 'Save'} password for ${hostOf(e.origin)}?`);
+    setText($('save-user'), e.username || 'No username');
+    setText($('save-yes'), e.update ? 'Update' : 'Save');
+    openPopQuietly('save');
+  }
+  const answerSave = (answer) => () => { closePop('save'); send('answer_save_password', { answer }); };
+  $('save-yes').onclick = answerSave('save');
+  $('save-never').onclick = answerSave('never');
+  $('save-later').onclick = answerSave('not_now');
+
   // ---------------------------------------------------------------- wallpaper
 
   for (const btn of $('wallpapers').children) {
@@ -1111,7 +1291,7 @@
       ? `linear-gradient(rgb(12 16 20 / ${dim}), rgb(12 16 20 / ${dim})), url("${S.wallpaperUrl}")` : '';
     for (const btn of $('wallpapers').children) btn.setAttribute('aria-checked', btn.dataset.value === preset);
     $('dim-row').hidden = preset !== 'custom';
-    $('btn-wallpaper-replace').hidden = !S.settings.custom_wallpaper_file;
+    $('replace-row').hidden = !S.settings.custom_wallpaper_file;
     $('wallpaper-dim').value = S.settings.wallpaper_dim ?? 30;
   }
 
@@ -1120,14 +1300,14 @@
   let ntpShown = false;
 
   function renderNtp() {
-    const show = !!activeTab() && !onPage();
+    const show = !!activeTab() && isNewTab(activeTab().url);
     $('ntp').hidden = !show;
     if (show && !ntpShown) {
       $('ntp-input').value = '';
       renderShortcuts();
       send('ntp_ready');
     }
-    if (show && !S.panel.startsWith('settings') && document.activeElement === document.body) $('ntp-input').focus({ preventScroll: true });
+    if (show && document.activeElement === document.body) $('ntp-input').focus({ preventScroll: true });
     ntpShown = show;
     $('ntp-private').hidden = !S.isPrivate;
     renderNtpStats();
@@ -1135,7 +1315,30 @@
 
   function renderNtpStats() {
     const n = S.stats.total_blocked || 0;
-    setText($('ntp-blocked'), n ? `${number(n)} ads and trackers blocked so far` : '');
+    setText($('stat-blocked'), number(n));
+    setText($('stat-https'), number(S.stats.https_upgrades));
+    setText($('stat-time'), duration(n * MS_PER_BLOCKED / 1000));
+    $('ntp-stats').hidden = S.isPrivate;
+  }
+
+  function duration(seconds) {
+    if (seconds < 60) return `${Math.round(seconds)} s`;
+    if (seconds < 3600) return `${Math.round(seconds / 60)} min`;
+    return `${(seconds / 3600).toFixed(1)} h`;
+  }
+
+  function tickClock() {
+    const now = new Date();
+    setText($('ntp-clock'), now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]M$/i, ''));
+    setTimeout(tickClock, 60000 - (now % 60000) + 20);
+  }
+  tickClock();
+  $('bookmarks-bar-all').onclick = () => togglePanel('bookmarks');
+
+  function renderBookmarksBar() {
+    // Oldest first, so a new bookmark does not move the ones you are used to.
+    $('bookmarks-bar-empty').hidden = S.bookmarks.length > 0;
+    $('bookmarks-bar-list').replaceChildren(...S.bookmarks.slice().reverse().slice(0, 40).map((b) => h('button', { type: 'button', title: b.url, ...linkEvents(b.url) }, siteIcon(b.url), h('span', null, b.title))));
   }
 
   function renderNtpData() {
@@ -1187,7 +1390,7 @@
     $('ntp-input').focus();
   };
   $('ntp-restore').onclick = () => send('restore_session');
-  $('ntp-customize').onclick = () => { if (S.panel !== 'settings') togglePanel('settings'); };
+  $('ntp-customize').onclick = () => openSettings('newtab');
 
   // ---------------------------------------------------------------- events from the host
 
@@ -1205,7 +1408,8 @@
     renderTabs();
     renderToolbar();
     renderNtp();
-    rememberIcons();
+    renderSettingsPage();
+    if (rememberIcons()) renderBookmarksBar();
   }
 
   const handlers = {
@@ -1222,6 +1426,7 @@
         .slice(0, MAX_SHORTCUTS)
         .map((s) => ({ name: s.name, url: s.url }));
       setText($('data-dir'), e.data_dir);
+      setText($('app-version'), `Version ${e.version}`);
       renderWindowState();
       renderSettings();
       renderPanel();
@@ -1235,8 +1440,8 @@
       S.tabs[at] = named(tab);
       const node = nodes.get(tab.id);
       if (node) paintTab(node, S.tabs[at]);
-      if (tab.id === S.activeId) { renderToolbar(); renderNtp(); }
-      rememberIcons();
+      if (tab.id === S.activeId) { renderToolbar(); renderNtp(); renderSettingsPage(); }
+      if (rememberIcons()) renderBookmarksBar();
     },
     shields_updated(e) {
       S.stats = e.stats;
@@ -1254,11 +1459,11 @@
       completeInline(query, found);
       showSuggestions(query, found);
     },
-    bookmarks_list(e) { S.bookmarks = e.bookmarks; S.bookmarked = e.is_current_bookmarked; renderBookmarks(); renderToolbar(); },
+    bookmarks_list(e) { S.bookmarks = e.bookmarks; S.bookmarked = e.is_current_bookmarked; renderBookmarks(); renderBookmarksBar(); renderToolbar(); },
     history_list(e) { S.history = e.entries; renderHistory(); },
     side_panel_changed(e) {
       S.panel = e.panel;
-      renderPanel(e.section);
+      renderPanel();
       if (e.panel === 'history') { $('history-filter').value = ''; }
       if (e.panel === 'downloads') renderDownloads();
     },
@@ -1269,6 +1474,21 @@
     fullscreen_changed(e) { S.fullscreen = e.is_fullscreen; renderWindowState(); },
     downloads_list(e) { S.downloads = e.downloads; renderDownloads(); },
     extensions_list: renderExtensions,
+    passwords_list(e) {
+      S.passwords = e.logins;
+      S.never = e.never;
+      renderPasswords();
+      askPageLogins(activeTab(), true);
+    },
+    passwords_imported: showImport,
+    password_revealed(e) { S.revealed.set(e.id, e.password); renderPasswords(); },
+    page_logins(e) {
+      if (e.tab_id !== S.activeId) return;
+      S.pageLogins = e.logins;
+      $('btn-passwords').hidden = !e.logins.length;
+    },
+    login_field: showLoginField,
+    ask_save_password: askSave,
     wallpaper_updated(e) {
       S.settings.wallpaper_preset = e.preset;
       S.settings.wallpaper_dim = e.dim;

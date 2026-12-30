@@ -1,79 +1,77 @@
-//! The app mark: a shield with a forward chevron cut out of it. Shared by the
+//! The app mark: a crab with its claws up, cut from flat facets. Shared by the
 //! window icon and `build.rs`, which embeds it in the executable.
 
-const SHIELD: &[(f32, f32)] = &[
-    (0.500, 0.040),
-    (0.660, 0.115),
-    (0.880, 0.165),
-    (0.880, 0.470),
-    (0.862, 0.590),
-    (0.815, 0.700),
-    (0.735, 0.800),
-    (0.630, 0.890),
-    (0.500, 0.965),
-    (0.370, 0.890),
-    (0.265, 0.800),
-    (0.185, 0.700),
-    (0.138, 0.590),
-    (0.120, 0.470),
-    (0.120, 0.165),
-    (0.340, 0.115),
+type Rgb = [u8; 3];
+
+/// One facet: its colour on the lit (left) and shaded (right) side, and its
+/// outline on the right half of a 100 x 100 canvas. The left half mirrors it.
+pub struct Facet {
+    pub lit: Rgb,
+    pub shaded: Rgb,
+    pub points: &'static [(f32, f32)],
+}
+
+const fn facet(lit: Rgb, shaded: Rgb, points: &'static [(f32, f32)]) -> Facet {
+    Facet { lit, shaded, points }
+}
+
+/// Painted in order, later facets on top.
+pub const FACETS: &[Facet] = &[
+    // Legs
+    facet([176, 42, 28], [140, 28, 26], &[(74., 58.), (97., 62.), (90., 68.), (72., 70.)]),
+    facet([176, 42, 28], [140, 28, 26], &[(70., 68.), (90., 80.), (81., 83.), (62., 80.)]),
+    // Arm
+    facet([200, 56, 30], [164, 38, 28], &[(66., 50.), (76., 34.), (89., 36.), (82., 58.)]),
+    // Claw: outer and inner pincer
+    facet([255, 128, 48], [240, 92, 38], &[(74., 40.), (83., 25.), (91., 3.), (99., 19.), (98., 33.), (89., 43.)]),
+    facet([240, 92, 38], [206, 62, 32], &[(74., 40.), (65., 28.), (66., 13.), (75., 4.), (74., 18.), (83., 25.)]),
+    // Shell: brow, cheek and chin
+    facet([255, 128, 48], [240, 92, 38], &[(50., 40.), (64., 36.), (78., 45.), (80., 58.), (50., 62.)]),
+    facet([240, 92, 38], [206, 62, 32], &[(50., 58.), (80., 56.), (74., 74.), (50., 84.)]),
+    facet([200, 56, 30], [164, 38, 28], &[(50., 76.), (74., 72.), (63., 87.), (50., 95.)]),
+    // Eye
+    facet([44, 14, 24], [44, 14, 24], &[(54., 60.), (73., 49.), (72., 62.), (61., 67.)]),
+    facet([255, 240, 214], [255, 240, 214], &[(60., 60.), (70., 54.), (69., 61.), (63., 63.5)]),
 ];
 
-const CHEVRON: &[(f32, f32)] = &[
-    (0.380, 0.265),
-    (0.490, 0.265),
-    (0.685, 0.490),
-    (0.490, 0.715),
-    (0.380, 0.715),
-    (0.575, 0.490),
-];
-
-/// Rasterize the mark at `size` x `size` RGBA with 4x4 supersampling.
+/// Rasterize the mark at `size` x `size` RGBA with 8x8 supersampling.
 pub fn rasterize_mark(size: u32) -> Vec<u8> {
+    const GRID: u32 = 8;
     let mut rgba = vec![0u8; (size * size * 4) as usize];
-    let inv = 1.0 / size as f32;
-
-    for py in 0..size {
-        for px in 0..size {
-            let mut covered = 0u32;
-            let mut color = [0.0f32; 3];
-            for sample in 0..16u32 {
-                let x = (px as f32 + ((sample % 4) as f32 + 0.5) * 0.25) * inv;
-                let y = (py as f32 + ((sample / 4) as f32 + 0.5) * 0.25) * inv;
-                if !point_in_poly(x, y, SHIELD) {
-                    continue;
-                }
+    for (i, pixel) in rgba.chunks_exact_mut(4).enumerate() {
+        let (px, py) = (i as u32 % size, i as u32 / size);
+        let mut covered = 0u32;
+        let mut sum = [0u32; 3];
+        for sample in 0..GRID * GRID {
+            let at = |p: u32, s: u32| (p as f32 + (s as f32 + 0.5) / GRID as f32) * 100.0 / size as f32;
+            if let Some(color) = color_at(at(px, sample % GRID), at(py, sample / GRID)) {
                 covered += 1;
-                let c = if point_in_poly(x, y, CHEVRON) {
-                    [255.0, 247.0, 240.0]
-                } else if x < 0.5 {
-                    [214.0, 88.0, 42.0]
-                } else {
-                    [184.0, 67.0, 26.0]
-                };
-                for (acc, v) in color.iter_mut().zip(c) {
-                    *acc += v;
+                for (acc, v) in sum.iter_mut().zip(color) {
+                    *acc += u32::from(v);
                 }
-            }
-            if covered > 0 {
-                let idx = ((py * size + px) * 4) as usize;
-                for (i, acc) in color.iter().enumerate() {
-                    rgba[idx + i] = (acc / covered as f32).round() as u8;
-                }
-                rgba[idx + 3] = (covered * 255 / 16) as u8;
             }
         }
+        if covered > 0 {
+            for (out, acc) in pixel.iter_mut().zip(sum) {
+                *out = (acc / covered) as u8;
+            }
+            pixel[3] = (covered * 255 / (GRID * GRID)) as u8;
+        }
     }
-
     rgba
 }
 
-fn point_in_poly(x: f32, y: f32, poly: &[(f32, f32)]) -> bool {
+fn color_at(x: f32, y: f32) -> Option<Rgb> {
+    let left = x < 50.0;
+    let x = if left { 100.0 - x } else { x };
+    let top = FACETS.iter().rev().find(|f| contains(f.points, x, y))?;
+    Some(if left { top.lit } else { top.shaded })
+}
+
+fn contains(poly: &[(f32, f32)], x: f32, y: f32) -> bool {
     let mut inside = false;
     let mut j = poly.len() - 1;
-    for i in 0..poly.len() {
-        let (xi, yi) = poly[i];
+    for (i, &(xi, yi)) in poly.iter().enumerate() {
         let (xj, yj) = poly[j];
         if ((yi > y) != (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi) {
             inside = !inside;

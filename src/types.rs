@@ -4,12 +4,14 @@ use serde::{Deserialize, Serialize};
 /// the page WebView and the browser UI always line up.
 pub const TOOLBAR_HEIGHT: u32 = 44;
 pub const TOP_TABS_HEIGHT: u32 = 38;
+pub const BOOKMARKS_BAR_HEIGHT: u32 = 32;
 pub const SIDEBAR_WIDTH: u32 = 224;
 pub const SIDEBAR_COLLAPSED_WIDTH: u32 = 48;
 pub const SIDE_PANEL_WIDTH: u32 = 340;
 /// Frame left around the page in a restored window; doubles as the resize border.
 pub const PAGE_INSET: u32 = 6;
 pub const NEWTAB_URL: &str = "brave://newtab";
+pub const SETTINGS_URL: &str = "brave://settings";
 pub const CHROME_UI_ORIGIN: &str = "chrome-ui://app/index.html";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -100,7 +102,7 @@ impl SearchEngine {
 }
 
 fn default_wallpaper_preset() -> String {
-    "none".to_string()
+    "dusk".to_string()
 }
 
 fn default_wallpaper_dim() -> u8 {
@@ -112,11 +114,11 @@ fn default_theme() -> String {
 }
 
 fn default_accent() -> String {
-    "oxide".to_string()
+    "iris".to_string()
 }
 
 fn default_tab_layout() -> String {
-    "vertical".to_string()
+    "top".to_string()
 }
 
 fn default_startup_mode() -> String {
@@ -151,7 +153,7 @@ pub struct AppSettings {
     /// `system`, `light` or `dark`.
     #[serde(default = "default_theme")]
     pub theme: String,
-    /// `oxide`, `amber`, `fern`, `tide` or `plum`.
+    /// `iris`, `oxide`, `amber`, `fern`, `tide` or `plum`.
     #[serde(default = "default_accent")]
     pub accent: String,
     /// `vertical` (tabs in a left sidebar) or `top`.
@@ -166,6 +168,21 @@ pub struct AppSettings {
     pub zoom_percent: u16,
     #[serde(default = "default_builtin_extensions")]
     pub enabled_builtin_extensions: Vec<String>,
+    #[serde(default = "default_true")]
+    pub offer_to_save_passwords: bool,
+    #[serde(default = "default_true")]
+    pub show_bookmarks_bar: bool,
+    #[serde(default = "default_true")]
+    pub fingerprint_protection: bool,
+    /// Which release's defaults these settings were last brought up to.
+    #[serde(default)]
+    pub defaults_version: u8,
+}
+
+const DEFAULTS_VERSION: u8 = 4;
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for AppSettings {
@@ -175,9 +192,9 @@ impl Default for AppSettings {
             https_upgrade_enabled: true,
             shields_enabled_default: true,
             memory_saver_enabled: true,
-            suspend_after_secs: 60,
-            unload_after_secs: 300,
-            max_loaded_tabs: 4,
+            suspend_after_secs: 300,
+            unload_after_secs: 3600,
+            max_loaded_tabs: 12,
             wallpaper_preset: default_wallpaper_preset(),
             custom_wallpaper_file: None,
             wallpaper_dim: default_wallpaper_dim(),
@@ -188,6 +205,10 @@ impl Default for AppSettings {
             startup_mode: default_startup_mode(),
             zoom_percent: default_zoom_percent(),
             enabled_builtin_extensions: default_builtin_extensions(),
+            offer_to_save_passwords: true,
+            show_bookmarks_bar: true,
+            fingerprint_protection: true,
+            defaults_version: DEFAULTS_VERSION,
         }
     }
 }
@@ -198,6 +219,22 @@ impl AppSettings {
         self.wallpaper_dim = self.wallpaper_dim.min(80);
         self.zoom_percent = self.zoom_percent.clamp(50, 200);
         self.max_loaded_tabs = self.max_loaded_tabs.clamp(1, 50);
+        if self.defaults_version < DEFAULTS_VERSION {
+            // 0.4 has a new look and keeps tabs loaded for longer, so that going
+            // back to one does not load it again.
+            let new = Self::default();
+            self.tab_layout = new.tab_layout;
+            if self.accent == "oxide" {
+                self.accent = new.accent;
+            }
+            self.suspend_after_secs = new.suspend_after_secs;
+            self.unload_after_secs = new.unload_after_secs;
+            self.max_loaded_tabs = new.max_loaded_tabs;
+            if matches!(self.wallpaper_preset.as_str(), "none" | "aurora" | "minimal") {
+                self.wallpaper_preset = new.wallpaper_preset;
+            }
+            self.defaults_version = DEFAULTS_VERSION;
+        }
         // Presets were renamed in 0.3; map the old names so upgrades keep their look.
         let renamed = match self.wallpaper_preset.as_str() {
             "aurora" | "minimal" => Some("none"),
@@ -221,7 +258,7 @@ impl AppSettings {
         }
         if !matches!(
             self.accent.as_str(),
-            "oxide" | "amber" | "fern" | "tide" | "plum"
+            "iris" | "oxide" | "amber" | "fern" | "tide" | "plum"
         ) {
             self.accent = default_accent();
         }
@@ -267,6 +304,30 @@ pub struct SessionWindow {
     pub tabs: Vec<SessionTab>,
     #[serde(default)]
     pub active: usize,
+}
+
+/// A saved login without its password.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedLogin {
+    pub id: i64,
+    pub origin: String,
+    pub username: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SaveAnswer {
+    Save,
+    Never,
+    NotNow,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FieldRect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
 }
 
 /// Rectangle in physical px, relative to the browser window, that the browser UI
@@ -341,8 +402,6 @@ pub enum SidePanelKind {
     Bookmarks,
     History,
     Downloads,
-    Extensions,
-    Settings,
 }
 
 /// Commands sent from Chrome UI / New Tab Page to Rust via `window.ipc.postMessage(JSON.stringify(cmd))`.
@@ -504,6 +563,45 @@ pub enum IpcCommand {
         id: String,
     },
 
+    // Passwords
+    ListPasswords,
+    ImportPasswords,
+    /// Delete the unencrypted file the last import was read from.
+    DeleteImportFile,
+    AddPassword {
+        url: String,
+        username: String,
+        password: String,
+    },
+    DeletePassword {
+        id: i64,
+    },
+    DeleteAllPasswords,
+    RevealPassword {
+        id: i64,
+    },
+    CopyPassword {
+        id: i64,
+    },
+    FillPassword {
+        id: i64,
+    },
+    ListPageLogins,
+    AnswerSavePassword {
+        answer: SaveAnswer,
+    },
+    AllowPasswordSite {
+        origin: String,
+    },
+
+    /// Show the settings page at a section, reusing an open settings tab.
+    OpenSettings {
+        #[serde(default)]
+        section: String,
+    },
+    /// The settings page is on screen and wants its data.
+    SettingsReady,
+
     // Bootstrap / handshake
     UiReady,
     NtpReady,
@@ -524,6 +622,7 @@ pub enum UiEvent {
         settings: AppSettings,
         is_portable: bool,
         data_dir: String,
+        version: String,
         is_current_bookmarked: bool,
     },
     TabsUpdated {
@@ -557,8 +656,6 @@ pub enum UiEvent {
     },
     SidePanelChanged {
         panel: SidePanelKind,
-        /// Settings section to show, when opened by a specific command.
-        section: Option<String>,
     },
     SettingsUpdated {
         settings: AppSettings,
@@ -606,6 +703,37 @@ pub enum UiEvent {
     BrowsingDataCleared {
         message: String,
     },
+    PasswordsList {
+        logins: Vec<SavedLogin>,
+        never: Vec<String>,
+    },
+    PasswordsImported {
+        added: usize,
+        updated: usize,
+        unchanged: usize,
+        skipped: usize,
+        file: String,
+    },
+    PasswordRevealed {
+        id: i64,
+        password: String,
+    },
+    /// Saved logins that fit the active page.
+    PageLogins {
+        tab_id: TabId,
+        logins: Vec<SavedLogin>,
+    },
+    /// The user is in a login field of the page; `field` is in page CSS px.
+    LoginField {
+        tab_id: TabId,
+        field: Option<FieldRect>,
+        logins: Vec<SavedLogin>,
+    },
+    AskSavePassword {
+        origin: String,
+        username: String,
+        update: bool,
+    },
     FocusOmnibox,
 }
 
@@ -620,7 +748,7 @@ mod tests {
             serde_json::json!({"theme": "dark", "accent": "neon", "sidebar_collapsed": true});
         let merged = base.merged_with(&patch).unwrap();
         assert_eq!(merged.theme, "dark");
-        assert_eq!(merged.accent, "oxide", "unknown accents fall back");
+        assert_eq!(merged.accent, "iris", "unknown accents fall back");
         assert!(merged.sidebar_collapsed);
         assert_eq!(merged.max_loaded_tabs, base.max_loaded_tabs);
 
@@ -640,7 +768,7 @@ mod tests {
             ("emerald", "moss"),
             ("sakura", "clay"),
             ("custom", "custom"),
-            ("bogus", "none"),
+            ("bogus", "dusk"),
         ] {
             let mut s = AppSettings {
                 wallpaper_preset: old.to_string(),
