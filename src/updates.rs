@@ -59,7 +59,10 @@ impl State {
 
     pub fn save(&self, root: &Path) {
         let text = serde_json::to_vec(self).unwrap_or_default();
-        if let Err(e) = fs::write(root.join(STATE_FILE), text) {
+        // In one step, so that a power cut leaves the old or the new state.
+        let fresh = root.join("updates.json.new");
+        let saved = fs::write(&fresh, text).and_then(|()| fs::rename(&fresh, root.join(STATE_FILE)));
+        if let Err(e) = saved {
             crate::log_error!("the state of updates could not be saved: {e}");
         }
     }

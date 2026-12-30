@@ -60,6 +60,7 @@ const REGISTERED: &str = r"Software\RegisteredApplications";
 
 const RUNTIME_PAGE: &str = "https://developer.microsoft.com/microsoft-edge/webview2/consumer/";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub const SELF_CHECK: &str = "--self-check";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mode {
@@ -319,6 +320,10 @@ pub fn update_from(package: &Path) -> Result<(), String> {
             Err(e) => Err(format!("The installer could not be started: {e}")),
         };
     }
+    let starts = Command::new(package).arg(SELF_CHECK).status();
+    if !starts.is_ok_and(|status| status.success()) {
+        return Err("The new version does not start on this PC, so nothing was changed".to_string());
+    }
     trial::replace_program(package, &own).map_err(|e| match e.kind() {
         io::ErrorKind::PermissionDenied => {
             "Windows does not allow changing files in the folder of this copy".to_string()
@@ -356,6 +361,18 @@ pub fn tidy() {
     if let Some(folder) = std::env::current_exe().ok().as_deref().and_then(Path::parent) {
         remove_old_versions(folder);
         trial::clear(folder);
+    }
+}
+
+/// Windows lists the version that was installed last. After going back it is this one.
+pub fn correct_listing() {
+    let (Ok(own), Ok(places)) = (std::env::current_exe(), Places::find()) else {
+        return;
+    };
+    if places.exe == own && installed_version().is_some_and(|listed| listed != VERSION) {
+        if let Err(e) = write_registry(&places) {
+            crate::log_error!("{e}");
+        }
     }
 }
 

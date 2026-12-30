@@ -48,6 +48,7 @@ impl BrowserApp {
             }
             // This one is on screen, so it works.
             crate::setup::trial::passed();
+            crate::setup::correct_listing();
             updates::tidy(&root);
             // The version before this one may still have been closing at first.
             crate::setup::tidy();
