@@ -407,6 +407,23 @@ impl Storage {
         })
     }
 
+    /// Add what is not there yet, in the given order. Returns how many were new.
+    pub fn import_bookmarks(&self, found: &[crate::bookmarks::Found]) -> Result<usize> {
+        let tx = self.conn.unchecked_transaction()?;
+        let mut added = 0;
+        {
+            let mut insert = tx.prepare(
+                "INSERT OR IGNORE INTO bookmarks (title, url, folder, created_at) VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for b in found {
+                let title = if b.title.is_empty() { &b.url } else { &b.title };
+                added += insert.execute(params![title, b.url, b.folder, unix_timestamp()])?;
+            }
+        }
+        tx.commit()?;
+        Ok(added)
+    }
+
     pub fn remove_bookmark(&self, id: i64) -> Result<bool> {
         let mut stmt = self
             .conn

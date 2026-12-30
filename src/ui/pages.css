@@ -102,7 +102,7 @@ input[type="search"]::-webkit-search-cancel-button { appearance: none; width: 14
 .site-group > summary::-webkit-details-marker { display: none; }
 .site-group > summary:hover { background: var(--hover); }
 .site-group > summary b { font-weight: 600; }
-.site-group > summary svg { width: 14px; height: 14px; margin-left: auto; color: var(--muted); transition: transform 0.12s ease-out; }
+.site-group > summary svg { width: 14px; height: 14px; margin-left: auto; color: var(--muted); transition: transform var(--calm) var(--settle); }
 .site-group[open] > summary svg { transform: rotate(90deg); }
 .site-group .rows { padding: 0 0 6px; }
 .more-mark { height: 1px; }
@@ -178,3 +178,44 @@ input[type="search"]::-webkit-search-cancel-button { appearance: none; width: 14
 .gaming .text { flex: 1; }
 .gaming b { font-weight: 600; }
 .gaming[data-on="true"] .icon { background: var(--accent); color: var(--on-accent); }
+
+/* First start: the same picture as in the installer beside one question at a time */
+.welcome { flex-direction: row; }
+.art { position: relative; flex: none; width: clamp(0px, 34cqw, 440px); display: grid; place-items: center; overflow: hidden; background: radial-gradient(420px 420px at 104% -4%, #ff5a3570, transparent), radial-gradient(460px 460px at -22% 46%, #c2287f70, transparent), radial-gradient(420px 420px at 96% 108%, #5a2bd08c, transparent), linear-gradient(165deg, #2a0f3d, #1a0a2a 55%, #12071f); }
+.art-mark { width: 38%; height: auto; aspect-ratio: 1; margin-bottom: 12%; filter: drop-shadow(0 16px 30px rgb(10 0 25 / 0.5)); }
+.art-waves { position: absolute; left: 0; bottom: 0; width: 200%; height: 190px; stroke: none; }
+.art-waves path:nth-child(1) { fill: rgb(255 96 72 / 0.17); }
+.art-waves path:nth-child(2) { fill: rgb(196 42 126 / 0.24); }
+.art-waves path:nth-child(3) { fill: rgb(84 40 190 / 0.38); }
+.guide { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.guide-body { flex: 1; min-height: 0; display: grid; align-items: safe center; overflow: hidden auto; padding: 32px 48px; }
+.guide-body > section { width: 100%; max-width: 600px; margin: 0 auto; }
+.guide h1 { font: 600 30px/1.2 "Segoe UI Variable Display", "Segoe UI", sans-serif; letter-spacing: -0.022em; text-wrap: balance; }
+.guide h1 + p { margin: 8px 0 28px; color: var(--muted); font-size: 15px; }
+.guide .picks button { font-size: 14px; }
+.guide .mini { width: 150px; height: 94px; }
+.guide-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 52px; font-size: 14px; }
+.guide .picks + .guide-row { margin-top: 24px; }
+.guide .swatches button { width: 26px; height: 26px; }
+.guide .swatches [aria-checked="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text); }
+.guide .seg button { padding: 6px 16px; }
+.guide .setting { min-height: 64px; }
+.levels.tall { grid-template-columns: 1fr; }
+.levels.tall button { padding: 15px 18px; font-size: 14px; }
+.levels.tall small { font-size: 13px; }
+.sources { display: grid; gap: 10px; }
+.sources li { display: flex; align-items: center; gap: 14px; padding: 12px 16px; border-radius: var(--radius); background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }
+.sources .initial { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--press); font-weight: 600; }
+.sources .text { flex: 1; }
+.sources :is(b, small) { display: block; font-weight: 600; }
+.sources small { font-weight: 400; }
+.sources .btn:disabled { opacity: 0.55; }
+.guide footer { display: flex; align-items: center; gap: 10px; padding: 16px 48px 28px; }
+.guide footer .btn { min-width: 88px; padding-block: 8px; }
+.guide footer .quiet { min-width: 0; margin-left: -12px; }
+#guide-dots { display: flex; justify-content: center; gap: 8px; flex: 1; padding: 0; list-style: none; }
+#guide-dots li { width: 7px; height: 7px; border-radius: 4px; background: var(--control-line); }
+#guide-dots li[aria-current] { width: 20px; background: var(--accent); }
+#guide-dots[hidden] ~ #guide-next { margin-left: auto; }
+@container (max-width: 760px) { .art { display: none; } }
+.view .rows > li { content-visibility: auto; contain-intrinsic-height: auto 46px; }

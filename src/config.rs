@@ -15,6 +15,8 @@ pub struct AppConfig {
     pub new_private_window: bool,
     /// Bring the open tabs back, whatever the startup setting says.
     pub restore_session: bool,
+    /// Do not greet somebody who starts for the first time.
+    pub skip_welcome: bool,
     /// Process that must be gone before this one may start.
     pub wait_for: Option<u32>,
 }
@@ -35,6 +37,7 @@ impl AppConfig {
         let mut startup_urls = Vec::new();
         let mut new_private_window = false;
         let mut restore_session = false;
+        let mut skip_welcome = false;
         let mut wait_for = None;
         for arg in args {
             let value = arg.as_ref();
@@ -45,6 +48,7 @@ impl AppConfig {
                     "--portable" => portable = true,
                     "--private" => new_private_window = true,
                     "--restore" => restore_session = true,
+                    "--no-first-run" => skip_welcome = true,
                     // Unknown flags are ignored rather than searched for.
                     _ if value.starts_with('-') => {}
                     _ => startup_urls.extend(parse_startup_url(value)),
@@ -55,6 +59,7 @@ impl AppConfig {
             startup_urls,
             new_private_window,
             restore_session,
+            skip_welcome,
             wait_for,
             ..Self::with_portable(portable)
         }
@@ -77,6 +82,7 @@ impl AppConfig {
             startup_urls: Vec::new(),
             new_private_window: false,
             restore_session: false,
+            skip_welcome: false,
             wait_for: None,
         }
     }

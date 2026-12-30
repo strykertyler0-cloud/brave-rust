@@ -27,12 +27,19 @@
   function renderBookmarks() {
     const matches = wordsIn($('bookmarks-filter'));
     const list = S.bookmarks.filter((b) => matches(`${b.title} ${b.url}`));
-    $('bookmarks-list').replaceChildren(...list.map((b) => h('li', null,
-      entry(b.url, b.title, shortUrl(b.url)),
-      !S.isPrivate && removeButton('Remove bookmark', () => send('remove_bookmark', { id: b.id })))));
+    // Newest first, and the bar above the folders that came from elsewhere.
+    const folders = new Map([['Bookmarks Bar', []]]);
+    for (const b of list) folders.has(b.folder) ? folders.get(b.folder).push(b) : folders.set(b.folder, [b]);
+    $('bookmarks-list').replaceChildren(...[...folders].filter(([, items]) => items.length).flatMap(([name, items]) => [
+      folders.size > 1 && h('h3', null, name),
+      h('ul', { class: 'rows' }, ...items.map((b) => h('li', null,
+        entry(b.url, b.title, shortUrl(b.url)),
+        !S.isPrivate && removeButton('Remove bookmark', () => send('remove_bookmark', { id: b.id }))))),
+    ]).filter(Boolean));
     $('bookmarks-empty').hidden = list.length > 0;
     emptyNote($('bookmarks-empty'), 'i-star', S.bookmarks.length ? 'No bookmark matches that.' : `Press ${keyOf('bookmark') || 'the star'} on a page to bookmark it.`);
   }
+  $('btn-import-bookmarks').onclick = () => openBuiltin('welcome', 'bookmarks');
   $('bookmarks-filter').addEventListener('input', renderBookmarks);
 
   $('bookmarks-bar-all').onclick = () => togglePanel('bookmarks');

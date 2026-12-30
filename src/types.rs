@@ -489,6 +489,10 @@ pub enum IpcCommand {
     ListTabResources,
 
     DeleteFormerProfiles,
+    ListBookmarkSources,
+    ImportBookmarks {
+        source: String,
+    },
     SetGaming {
         on: bool,
     },
@@ -800,6 +804,15 @@ pub enum UiEvent {
         game: Option<String>,
         /// Memory given back when it began.
         freed_mb: Option<f32>,
+    },
+    BookmarkSources {
+        sources: Vec<crate::bookmarks::Source>,
+    },
+    BookmarksImported {
+        source: String,
+        added: usize,
+        /// Were bookmarks here before.
+        known: usize,
     },
     BlockedHosts {
         tab_id: TabId,

@@ -1,0 +1,57 @@
+<template id="tpl-welcome">
+  <main id="welcome" class="page welcome" aria-labelledby="welcome-title" hidden>
+    <aside class="art" aria-hidden="true">
+      <svg class="art-mark"><use href="#i-mark" /></svg>
+      <svg class="art-waves" viewBox="0 0 680 220" preserveAspectRatio="none">
+        <path d="M0 96C57 60 113 60 170 96S283 132 340 96 453 60 510 96 623 132 680 96V220H0Z" />
+        <path d="M0 132C57 164 113 164 170 132S283 100 340 132 453 164 510 132 623 100 680 132V220H0Z" />
+        <path d="M0 168C57 144 113 144 170 168S283 192 340 168 453 144 510 168 623 192 680 168V220H0Z" />
+      </svg>
+    </aside>
+    <div class="guide">
+      <div class="guide-body">
+        <section data-step="look">
+          <h1 id="welcome-title">Make it yours</h1>
+          <p>You can change all of this later in Settings.</p>
+          <div class="picks" role="radiogroup" aria-label="Theme" data-setting="theme">
+            <button type="button" role="radio" data-value="system"><i class="mini system"></i>Same as Windows</button>
+            <button type="button" role="radio" data-value="light"><i class="mini light"></i>Light</button>
+            <button type="button" role="radio" data-value="dark"><i class="mini dark"></i>Dark</button>
+          </div>
+          <div class="guide-row"><span id="lbl-w-accent">Accent color</span><div class="swatches" role="radiogroup" aria-labelledby="lbl-w-accent" data-setting="accent"></div></div>
+          <div class="guide-row"><span id="lbl-w-tabs">Tabs</span><div class="seg" role="radiogroup" aria-labelledby="lbl-w-tabs" data-setting="tab_layout"><button type="button" role="radio" data-value="top">At the top</button><button type="button" role="radio" data-value="vertical">At the side</button></div></div>
+        </section>
+        <section data-step="bookmarks" hidden>
+          <h1>Bring your bookmarks</h1>
+          <p>From browsers on this PC. They keep their own copy.</p>
+          <ul id="source-list" class="sources"></ul>
+          <p id="source-none" class="empty" hidden></p>
+        </section>
+        <section data-step="shields" hidden>
+          <h1>Choose how much to block</h1>
+          <p>The shield in the address bar changes it for a single site.</p>
+          <div class="levels tall" role="radiogroup" aria-label="Shields" data-setting="shields_level">
+            <button type="button" role="radio" data-value="standard"><b>Standard</b><small>Blocks ads and trackers. Sites look and work as they should.</small></button>
+            <button type="button" role="radio" data-value="strict"><b>Strict</b><small>Also stops reports to other sites and hides more about this PC. Some sites may break.</small></button>
+            <button type="button" role="radio" data-value="off"><b>Off</b><small>Nothing is blocked</small></button>
+          </div>
+        </section>
+        <section data-step="gaming" hidden>
+          <h1>More room for your games</h1>
+          <p>When a game fills the screen, the browser gives it processor time, memory and bandwidth.</p>
+          <div class="card">
+            <div class="setting"><span><b>Start with games</b><small>Background tabs sleep. Tabs that play sound keep playing.</small></span><button class="switch" type="button" role="switch" data-toggle="gaming_auto" aria-label="Start with games"></button></div>
+            <div class="setting"><span><b>Work quietly behind other programs</b><small>Uses less processor and power while you work elsewhere</small></span><button class="switch" type="button" role="switch" data-toggle="quiet_in_background" aria-label="Work quietly behind other programs"></button></div>
+            <div class="setting"><span><b>Memory Saver</b><small>Puts tabs to sleep that you have not used for a while</small></span><button class="switch" type="button" role="switch" data-toggle="memory_saver_enabled" aria-label="Memory Saver"></button></div>
+          </div>
+        </section>
+      </div>
+      <footer>
+        <button id="guide-skip" class="btn quiet" type="button">Skip</button>
+        <ol id="guide-dots" aria-label="Steps"></ol>
+        <button id="guide-back" class="btn" type="button">Back</button>
+        <button id="guide-next" class="btn primary" type="button">Next</button>
+      </footer>
+    </div>
+  </main>
+</template>

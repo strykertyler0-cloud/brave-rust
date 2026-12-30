@@ -10,6 +10,7 @@ const PAGES_HTML: &str = concat!(
     include_str!("pages/history.html"),
     include_str!("pages/downloads.html"),
     include_str!("pages/extensions.html"),
+    include_str!("pages/welcome.html"),
 );
 const PAGES_SLOT: &str = "<!--pages-->";
 /// The logo, drawn into the page's set of icons.
@@ -31,6 +32,7 @@ const CHROME_JS: &str = concat!(
     include_str!("js/settings.js"),
     include_str!("js/passwords.js"),
     include_str!("js/newtab.js"),
+    include_str!("js/welcome.js"),
     include_str!("js/events.js"),
 );
 
@@ -349,7 +351,7 @@ mod tests {
         const KNOWN: &str = "DOMRect Date F FileReader Highlight Image IntersectionObserver Map \
             Number Range Set String URL addEventListener clearInterval clearTimeout decodeURI \
             encodeURIComponent getComputedStyle gradient parseFloat parseInt \
-            requestAnimationFrame scaleX setInterval setTimeout if for while switch catch return \
+            matchMedia requestAnimationFrame scaleX setInterval translate setTimeout if for while switch catch return \
             function typeof await of in new JSON Math Object Array Promise Event";
         let code = only_code(CHROME_JS);
         let is_name = |c: char| c.is_alphanumeric() || c == '_' || c == '$';

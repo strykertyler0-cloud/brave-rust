@@ -74,7 +74,7 @@
   /** The controls on screen: those of the settings page and of the drawer on the new tab page. */
   function renderControls() {
     const s = S.settings;
-    for (const within of [shownPages().has('settings') && $('settings'), drawerOpen && $('ntp-drawer')]) {
+    for (const within of [shownPages().has('settings') && $('settings'), shownPages().has('welcome') && $('welcome'), drawerOpen && $('ntp-drawer')]) {
       if (!within) continue;
       for (const group of all('[data-setting]', within)) {
         for (const btn of group.children) btn.setAttribute('aria-checked', btn.dataset.value === s[group.dataset.setting]);

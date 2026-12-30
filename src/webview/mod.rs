@@ -1103,6 +1103,8 @@ pub fn builtin_page_title(url: &str) -> Option<&'static str> {
     Some(match page.to_ascii_lowercase().as_str() {
         "newtab" if rest.is_empty() => "New Tab",
         "insecure" if !rest.is_empty() => "Not encrypted",
+        "welcome" if rest.is_empty() => "Welcome",
+        "welcome" if rest == "bookmarks" => "Import bookmarks",
         "settings" => "Settings",
         "history" => "History",
         "downloads" => "Downloads",

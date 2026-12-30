@@ -77,6 +77,8 @@
     },
     blocked_hosts(e) { if (e.tab_id === S.activeId) renderBlocked(e.hosts); },
     gaming(e) { S.gaming = e; renderGaming(); },
+    bookmark_sources(e) { made.welcome?.showSources(e.sources); },
+    bookmarks_imported(e) { made.welcome?.showImported(e); },
     filter_lists(e) { S.lists = e; made.settings?.renderLists(); },
     stats_updated(e) {
       const before = S.stats.total_blocked;

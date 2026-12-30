@@ -48,6 +48,27 @@
     while (list.children.length > wanted.length) list.lastChild.remove();
   }
 
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  /** With more tabs than this, measuring them costs more than the movement is worth. */
+  const MOST_GLIDING = 60;
+  const GLIDE = { duration: 200, easing: 'cubic-bezier(0, 0, 0, 1)' };
+  let placed = [];
+  const glideable = () => [...nodes.values(), ...chips.values()].map((n) => n.el).filter((el) => el.isConnected && !el.hidden);
+  const whereTabsAre = () => new Map([...glideable(), $('btn-new-tab')].map((el) => [el, el.getBoundingClientRect()]));
+
+  /** Tabs slide from where they were; a new one comes out from under its neighbor. */
+  function glideTabs(before) {
+    const all = [...glideable(), $('btn-new-tab')];
+    for (const el of all) for (const a of el.getAnimations()) if (a.id === 'glide') a.cancel();
+    const moves = all.map((el) => [el, before.get(el), el.getBoundingClientRect()]);
+    const isSide = root.dataset.layout === 'vertical';
+    for (const [el, old, now] of moves) {
+      const [x, y] = old ? [old.left - now.left, old.top - now.top] : isSide ? [0, -12] : [-24, 0];
+      if (!x && !y) continue;
+      el.animate([{ transform: `translate(${x}px, ${y}px)`, ...(!old && { opacity: 0 }) }, { transform: 'none' }], GLIDE).id = 'glide';
+    }
+  }
+
   function renderTabs() {
     const seen = new Set();
     const pinned = [];
@@ -66,6 +87,10 @@
       paintTab(node, tab, shown);
       (tab.is_pinned ? pinned : rest).push(node.el);
     }
+    const glides = !drag && !booting && !calm.matches && S.tabs.length <= MOST_GLIDING
+      && (S.tabs.length !== placed.length || S.tabs.some((t, i) => t.id !== placed[i]));
+    placed = S.tabs.map((t) => t.id);
+    const before = glides && whereTabsAre();
     if (!drag) {
       reconcile($('tabs-pinned'), pinned);
       reconcile($('tabs'), rest);
@@ -78,6 +103,7 @@
       if (previewOf === id) hidePreview();
     }
     for (const [id, chip] of chips) if (!drawn.has(id)) { chip.el.remove(); chips.delete(id); }
+    if (before) glideTabs(before);
   }
 
   function paintChip(group) {

@@ -50,6 +50,7 @@ mod strip;
 mod tabs;
 mod trail;
 mod updates;
+mod welcome;
 
 use strip::{TabState, TabStrip};
 
@@ -281,6 +282,7 @@ enum FirstTab {
 
 struct BrowserApp {
     /// Names of the former profiles that this start brought over.
+    is_first_start: bool,
     merged: Vec<String>,
     config: AppConfig,
     storage: Storage,
@@ -344,6 +346,7 @@ impl BrowserApp {
         config: AppConfig,
         Prepared {
             storage,
+            is_first_start,
             merged,
             settings,
             mut pool,
@@ -371,6 +374,7 @@ impl BrowserApp {
             memory_saver: MemorySaver::from_settings(&settings),
             shared_wallpaper_file: Arc::new(RwLock::new(settings.custom_wallpaper_file.clone())),
             stats: storage.get_stats().unwrap_or_default(),
+            is_first_start,
             merged,
             lists: shields_ui::Lists::default(),
             keeps_lists: false,
@@ -1252,6 +1256,8 @@ impl BrowserApp {
             C::ListTabResources => self.measure_tabs(window_id),
 
             C::SetGaming { on } => self.set_gaming(on),
+            C::ListBookmarkSources => self.list_bookmark_sources(window_id),
+            C::ImportBookmarks { source } => self.import_bookmarks(window_id, source),
             C::DeleteFormerProfiles => self.delete_former_profiles(window_id),
 
             C::Navigate { input } => self.navigate(window_id, &input),
@@ -1454,7 +1460,8 @@ impl BrowserApp {
                 // The rest can wait until the window has been drawn.
                 self.after(AFTER_FIRST_PAINT, move |app| {
                     app.end_sketch(window_id);
-                    app.announce_merge(window_id);
+                    // After the word about the new version.
+                    app.after(Duration::from_secs(4), move |app| app.announce_merge(window_id));
                     if !std::mem::replace(&mut app.keeps_lists, true) {
                         app.keep_lists_fresh();
                         app.watch_foreground();
@@ -1549,7 +1556,10 @@ impl BrowserApp {
             pages.clone_from(&self.settings.startup_pages);
         }
         pages.extend(urls);
-        let first = first.or_else(|| (!pages.is_empty()).then(|| pages.remove(0)));
+        let greets = self.is_first_start && !self.config.skip_welcome;
+        let first = first
+            .or_else(|| (!pages.is_empty()).then(|| pages.remove(0)))
+            .or_else(|| greets.then(|| "brave://welcome".to_string()));
         let window_id = match self.wake_standby(first.clone()) {
             Some(window_id) => window_id,
             None => self.create_window(target, false, FirstTab::Open(first))?,
@@ -1567,6 +1577,7 @@ impl BrowserApp {
 /// What the browser needs before it can show a window.
 struct Prepared {
     storage: Storage,
+    is_first_start: bool,
     merged: Vec<String>,
     settings: AppSettings,
     pool: WebViewProfilePool,
@@ -1576,6 +1587,7 @@ struct Prepared {
 /// Read the settings and get the engine and the filter lists going. Both take far
 /// longer than all else, so they run while the window is being made.
 fn prepare(config: &AppConfig) -> Result<Prepared, String> {
+    let is_first_start = !config.db_path().exists();
     let storage = Storage::open(&config.db_path())
         .map_err(|e| format!("failed to open SQLite database: {e}"))?;
     let merged = crate::former::merge(&config.data_dir, &storage);
@@ -1589,6 +1601,7 @@ fn prepare(config: &AppConfig) -> Result<Prepared, String> {
     }
     Ok(Prepared {
         storage,
+        is_first_start,
         merged,
         settings,
         pool: WebViewProfilePool::start(config.webview_data_dir()),
