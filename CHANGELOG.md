@@ -2,6 +2,53 @@
 
 All notable changes to **brave-rust** are documented in this file.
 
+## [0.5.0] - 2026-12-30
+
+### Tabs
+- Tab groups with names and colors. Fold them, drag them as one, or close them together.
+- Split view: two pages side by side in one window. Drag a tab onto the page, or press `Ctrl+Shift+E`. The divider moves.
+- A Tabs panel (`Ctrl+Shift+A`) finds open tabs, lists closed ones, closes duplicates, saves sets of tabs to open again, and shows the memory each tab uses.
+- Lock a tab so it cannot be closed by accident, move it to a window of its own, or put it to sleep yourself.
+- Pointing at a tab shows a small picture of the page.
+- Groups, locks and split views come back with the session.
+
+### Profiles
+- Separate profiles, each with its own history, cookies, bookmarks, passwords, settings, extensions, permissions and session. Each runs as its own process on its own folder.
+- A switcher in the toolbar with names, pictures and colors.
+
+### Extensions
+- Install from a Chrome Web Store address, a `.crx` or `.zip` file, or a folder. You see what an extension may do before it is added.
+- Toolbar buttons with their pop-ups, options pages, updates, on and off, and removal.
+- They run in Microsoft's WebView2 engine, which supports part of what Chrome does. Extensions that need Chrome's side panel, sync, sign-in or full tab control do not work.
+
+### Downloads
+- A queue, pause and resume, speed and time left, a search box and kinds of files.
+- A download picks up again after a lost connection, and a failed or interrupted one can be tried again, also after a restart. An incomplete file is never shown as finished.
+- It asks before saving a file you already have, can sort files into folders by kind, and warns before closing would stop a download.
+
+### New tab page
+- Widgets: weather, notes, to-do list, countdown, bookmarks, recent and often visited pages. Choose which ones show, and in what order.
+- Your own shortcuts that you can drag, more backgrounds, a different one every day if you like, and quick settings beside the page.
+- Weather is off until you add a place. It comes from Open-Meteo, which then receives that place.
+
+### Privacy and security
+- Permission questions belong to the browser now, with every answer listed in Settings and in the Shields menu.
+- HTTPS-only browsing, with a warning you can pass. Without it, a site that has no secure version now opens over `http` instead of failing.
+- Third-party cookies are blocked, sites are asked not to sell your data (Global Privacy Control), and video calls do not reveal your local address.
+- Encrypted DNS through Cloudflare, Quad9, AdGuard or your own server.
+- Delete one site's data, or chosen data every time you close the browser.
+- Fingerprinting protection was reviewed. It no longer changes the processor, memory and graphics card readings: a page could compare them with what a background worker reports, which made you easier to single out, not harder. Canvas and audio noise is harder to detect and to average out. It does not make you anonymous.
+
+### Settings
+- Fifteen sections with search. New: startup pages, search words such as `yt cats`, tab sleep times, site permissions, profiles, and shortcuts that you can record yourself.
+
+### Installer
+- `BraveRust-Setup-0.5.0.exe` installs for your Windows account without administrator rights. It adds the Start menu entry, offers Brave Rust as a default browser, updates an existing copy even while it runs, and can be removed in Windows Settings.
+- Installed copies can show Windows notifications for finished downloads.
+
+### Fixed
+- Dragging a tab stopped after it had passed one neighbor.
+
 ## [0.4.0] - 2026-12-30
 
 ### Added

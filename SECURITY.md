@@ -4,7 +4,7 @@
 
 | Version | Supported |
 | --- | :---: |
-| `0.1.x` / `main` | ✅ |
+| `0.5.x` | ✅ |
 
 ## Security Architecture & Hardening Controls
 
