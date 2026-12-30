@@ -42,6 +42,17 @@
     $('bookmarks-bar-list').replaceChildren(...S.bookmarks.slice().reverse().slice(0, 40).map((b) => h('button', { type: 'button', title: b.url, ...linkEvents(b.url) }, siteIcon(b.url), h('span', null, b.title))));
   }
 
+  /** For the middle of a sentence: `5 minutes ago`, `today at 14:05`. */
+  function whenShort(seconds) {
+    const date = new Date(seconds * 1000);
+    const minutes = Math.floor((Date.now() - date) / 6e4);
+    if (minutes < 1) return 'just now';
+    if (minutes < 60) return `${plural(minutes, 'minute', 'minutes')} ago`;
+    const day = dayLabel(date);
+    const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return `${['Today', 'Yesterday'].includes(day) ? day.toLowerCase() : `on ${day}`} at ${time}`;
+  }
+
   function dayLabel(date) {
     const start = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
     const days = Math.round((start(new Date()) - start(date)) / 864e5);

@@ -335,7 +335,7 @@ fn copy_program(places: &Places) -> io::Result<()> {
 /// can be moved aside, so nobody's windows have to be closed.
 fn replace_program(source: &Path, target: &Path) -> io::Result<()> {
     let fresh = target.with_file_name("brave-rust.new.exe");
-    std::fs::copy(source, &fresh)?;
+    std::fs::copy(source, &fresh).inspect_err(|_| drop(std::fs::remove_file(&fresh)))?;
     if target.exists() {
         let aside = target.with_file_name(format!("brave-rust.{}.old.exe", std::process::id()));
         // Left by an earlier update in the same run.

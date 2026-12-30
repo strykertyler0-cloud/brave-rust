@@ -409,6 +409,7 @@
       if (share !== undefined) $('update-bar').querySelector('i').style.width = `${Math.round(share * 100)}%`;
       setText($('notes-title'), `New in version ${S.update.version || S.version}`);
       if (notesShown !== S.update.notes) { notesShown = S.update.notes; $('notes').replaceChildren(...markdown(notesShown)); }
+      $('notes-title').hidden = $('notes-card').hidden = !notesShown;
       renderOverview();
     }
     let notesShown = null;

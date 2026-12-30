@@ -35,10 +35,13 @@ impl BrowserApp {
                 State { last_run: VERSION.to_string(), ..state.clone() }.save(&root);
             }
             updates::tidy(&root);
+            // The version before this one may still have been closing at first.
+            crate::setup::tidy();
             state
         };
         self.work(load, |app, state| {
             app.updates.checked_at = state.checked_at;
+            app.push_update_status();
             if updates::is_newer(VERSION, &state.last_run) {
                 app.emit_to_all(&UiEvent::Updated { version: VERSION.to_string() });
             }

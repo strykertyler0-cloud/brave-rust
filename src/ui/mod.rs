@@ -310,4 +310,57 @@ mod tests {
             assert!(html.contains(&format!(r#"id="i-{icon}""#)), "missing icon i-{icon}");
         }
     }
+
+    /// The script without comments and plain strings.
+    fn only_code(script: &str) -> String {
+        let mut code = String::new();
+        for line in script.lines().filter(|l| !l.trim_start().starts_with("//")) {
+            let line = line.split(" // ").next().unwrap_or(line);
+            let mut quote = false;
+            for part in line.split('\'') {
+                if !quote {
+                    code.push_str(part);
+                }
+                // An escaped quote does not end a string.
+                quote = !quote || part.ends_with('\\');
+                code.push(' ');
+            }
+            code.push('\n');
+        }
+        code
+    }
+
+    #[test]
+    fn every_function_the_script_calls_exists() {
+        // The browser's own ones, and what CSS in templates looks like.
+        const KNOWN: &str = "DOMRect Date F FileReader Highlight Image IntersectionObserver Map \
+            Number Range Set String URL addEventListener clearInterval clearTimeout decodeURI \
+            encodeURIComponent getComputedStyle gradient parseFloat parseInt \
+            requestAnimationFrame scaleX setInterval setTimeout if for while switch catch return \
+            function typeof await of in new JSON Math Object Array Promise Event";
+        let code = only_code(CHROME_JS);
+        let is_name = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+        let mut missing: Vec<&str> = Vec::new();
+        for (at, _) in code.match_indices('(') {
+            let before = &code[..at];
+            let start = before.rfind(|c| !is_name(c)).map_or(0, |i| i + 1);
+            let name = &before[start..];
+            let lead = &before[..start];
+            if name.is_empty() || name.starts_with(char::is_numeric) || lead.ends_with(['.', '#', '-']) {
+                continue;
+            }
+            let is_method = lead.rsplit('\n').next().is_some_and(|l| l.trim().is_empty())
+                && code[at..].lines().next().is_some_and(|l| l.contains(") {"));
+            let is_declared = ["function ", "const ", "let ", "class "]
+                .iter()
+                .any(|word| code.contains(&format!("{word}{name}")))
+                || [", ", "(", "{ "].iter().any(|b| {
+                    [",", ")", " }", " ="].iter().any(|a| code.contains(&format!("{b}{name}{a}")))
+                });
+            if !is_method && !is_declared && !KNOWN.split_whitespace().any(|k| k == name) {
+                missing.push(name);
+            }
+        }
+        assert!(missing.is_empty(), "called but defined nowhere: {missing:?}");
+    }
 }
