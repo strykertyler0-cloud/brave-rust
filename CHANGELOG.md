@@ -2,6 +2,41 @@
 
 All notable changes to **brave-rust** are documented in this file.
 
+## [0.7.0] - 2026-12-30
+
+### Gaming mode
+- When a game fills the screen, the browser steps aside: it works on slow, efficient cores, puts background tabs to sleep, gives memory back and waits with updates. In a test with four open tabs, the memory it held in use went from 487 to 66 MB. Tabs that play sound keep playing, and all goes back to normal when the game closes.
+- Start and stop it yourself in the menu or in Settings, Performance.
+- Downloads that load in parts are held to 1 MB/s while you play. Choose another limit, or one that always holds.
+- A memory limit: above it, the tabs you used longest ago are unloaded.
+- Behind any other program the browser works quietly, unless something plays or downloads.
+
+### Stronger Shields
+- Three levels, for all sites or for one: Off, Standard and Strict. Strict also stops reports to other sites and hides more about your PC.
+- The gaps that blocked ads leave in a page are closed.
+- Tracking numbers are taken out of links, and pages that only count your click are skipped.
+- The shield in the address bar shows who was blocked, and can block scripts or forget a site as soon as you close it.
+- Optional lists hide cookie notes and social media buttons.
+- The engine's own advertising features (Topics, Protected Audience and Shared Storage) are switched off.
+
+### A new look
+- A new logo.
+- The installer is made anew.
+- The first start asks one question at a time: colors, bookmarks, Shields and games.
+- Tabs, menus, switches and pages glide into place. If Windows has its animation effects turned off, there are none here either, until you turn them on in Settings, Appearance.
+- Windows open filling the screen. You can turn that off in Settings, On startup.
+- With the window filling the screen, a click at the very top of the screen reaches the tab below it.
+
+### Bookmarks from other browsers
+- Bring them over from Brave, Chrome, Edge, Firefox, Opera, Vivaldi and others on the same PC, at the first start or with Import in the Bookmarks panel. Folders are kept as headings.
+
+### One profile
+- Separate profiles are gone. If you had several, their bookmarks, history, passwords and saved sessions are now together. Extensions from other profiles are here too, but switched off.
+- Sign-ins of the other profiles could not be brought along, so you sign in once more on those sites. Settings, About shows the old folders and can delete them.
+
+### Fixed
+- A download no longer gets a "(1)" because of a file of the same name in a different folder.
+
 ## [0.6.0] - 2026-12-30
 
 ### A new installer

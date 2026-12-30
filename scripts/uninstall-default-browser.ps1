@@ -5,7 +5,7 @@
 
 .PARAMETER RemoveData
     Also delete %LOCALAPPDATA%\brave-rust with the bookmarks, history, passwords and
-    settings of every profile. By default this data is kept.
+    settings. By default this data is kept.
 #>
 [CmdletBinding()]
 param(
