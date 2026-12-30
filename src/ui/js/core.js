@@ -4,7 +4,6 @@
   const ICONS_KEY = 'brave_rust_site_icons';
   const MAX_ICONS = 120;
   const NEWTAB = 'brave://newtab';
-  const SETTINGS = 'brave://settings';
   const INSECURE = 'brave://insecure/';
   const ENGINES = {
     google: 'Google', brave: 'Brave Search', duck_duck_go: 'DuckDuckGo', bing: 'Bing',
@@ -29,9 +28,11 @@
     shields: { tab_id: null, domain: '', site_enabled: true, tab_blocked: 0 },
     zoom: 100,
     bookmarks: [],
-    history: [],
     downloads: [],
     extensions: [],
+    canExtend: false,
+    extensionsNote: '',
+    adding: '',
     frequent: [],
     recent: [],
     restorable: 0,
@@ -47,6 +48,9 @@
     revealed: new Map(),
     pageLogins: [],
     wallpaperUrl: null,
+    update: { stage: 'idle', notes: '', checked_at: 0 },
+    memory: null,
+    isDefault: null,
     icons: {},
   };
 
@@ -93,9 +97,11 @@
   const hostOf = (url) => (parseUrl(url)?.hostname || '').replace(/^www\./, '');
   const isWeb = (url) => /^https?:\/\//i.test(url || '');
   const isNewTab = (url) => !url || url === NEWTAB;
-  const isSettings = (url) => /^brave:\/\/settings(\/|$)/i.test(url || '');
+  /** Which of the browser's own pages an address names: `history` for `brave://history/x`. */
+  const pageOf = (url) => /^brave:\/\/(settings|history|downloads|extensions)(?=\/|$)/i.exec(url || '')?.[1].toLowerCase();
+  const PAGE_ICONS = { settings: 'i-settings', history: 'i-history', downloads: 'i-download', extensions: 'i-puzzle' };
   const isInsecure = (url) => (url || '').startsWith(INSECURE);
-  const isBuiltin = (url) => isNewTab(url) || isSettings(url) || isInsecure(url);
+  const isBuiltin = (url) => isNewTab(url) || isInsecure(url) || !!pageOf(url);
   const shortUrl = (url) => url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '');
   /** What the user typed as an address, or null if it cannot be one. */
   function typedAddress(raw) {
@@ -145,7 +151,7 @@
 
   function tabIcon(tab) {
     if (isNewTab(tab.url)) return h('span', { class: 'icon' }, svg('i-window'));
-    if (isSettings(tab.url)) return h('span', { class: 'icon' }, svg('i-settings'));
+    if (pageOf(tab.url)) return h('span', { class: 'icon' }, svg(PAGE_ICONS[pageOf(tab.url)]));
     if (isInsecure(tab.url)) return h('span', { class: 'icon' }, svg('i-warning'));
     return siteIcon(tab.url, tab.favicon);
   }
@@ -197,7 +203,7 @@
     menuAt(['Search with', ...Object.entries(ENGINES).filter(([kind]) => kind !== 'custom' || now === kind).map(([kind, name]) => [
       engineMark(kind), kind === 'custom' ? hostOf(S.settings.search_engine.url_template) : name,
       () => { if (kind !== now) pushSettings({ search_engine: { kind } }); then(); }, kind === now ? '✓' : '',
-    ]), '-', ['i-settings', 'More choices', () => send('open_settings', { section: 'search' })]], at);
+    ]), '-', ['i-settings', 'More choices', () => openSettings('search')]], at);
   }
 
   function pushSettings(patch) {
@@ -256,6 +262,51 @@
     })));
   }
 
+  // ---------------------------------------------------------------- the browser's own pages
+
+  const SETTINGS = 'brave://settings';
+  /** Name to the function that wires the page up and returns its `opened`, `closed` and
+      `render`. The markup is inert and the function does not run until the page is opened
+      for the first time, so that pages nobody opens cost nothing. */
+  const PAGES = {};
+  const made = {};
+  const built = new Set();
+
+  /** Put the markup of a part into the page. False when it is there already. */
+  function build(name) {
+    if (built.has(name)) return false;
+    built.add(name);
+    const template = document.querySelector(`#tpl-${name}`);
+    template.replaceWith(template.content);
+    return true;
+  }
+
+  /** The names of the pages on screen, with the tabs they are in. */
+  const shownPages = () => new Map(shownIds().map(tabById).filter((t) => t && pageOf(t.url)).map((t) => [pageOf(t.url), t]));
+  /** `yesterday` when `brave://history/yesterday` is on screen. */
+  const sectionOf = (page) => (shownPages().get(page)?.url || '').split('/')[3]?.toLowerCase() || '';
+
+  function renderOwnPages() {
+    const shown = shownPages();
+    for (const name of Object.keys(PAGES)) {
+      const show = shown.has(name);
+      if (!show && !made[name]) continue;
+      if (!made[name]) {
+        build(name);
+        made[name] = PAGES[name]();
+        watchPresses(document.querySelector(`#${name}`));
+      }
+      const el = document.querySelector(`#${name}`);
+      const was = !el.hidden;
+      el.hidden = !show;
+      if (show && !was) made[name].opened?.();
+      if (show) made[name].render?.();
+      else if (was) made[name].closed?.();
+    }
+  }
+  const openBuiltin = (page, section = '') => { closeMenus(); send('open_builtin', { page, section }); };
+  const openSettings = (section = '') => openBuiltin('settings', section);
+
   // ---------------------------------------------------------------- shortcuts
 
   const KEY_NAMES = { Plus: '+', Comma: ',', Minus: '−', Period: '.', Slash: '/', Left: '←', Right: '→', Up: '↑', Down: '↓' };
@@ -309,6 +360,7 @@
     install: $('pop-install'),
     extensions: $('pop-extensions'),
     profiles: $('pop-profiles'),
+    downloads: $('pop-downloads'),
     toast: $('pop-toast'),
   };
   // These stay when focus moves to the page; the rest close like menus do.
@@ -316,6 +368,7 @@
   const anchors = {
     shields: $('btn-shields'), menu: $('btn-menu'), zoom: $('btn-zoom'), logins: $('btn-passwords'),
     extensions: $('btn-extensions'), profiles: $('btn-profile'),
+    downloads: $('btn-downloads'),
   };
   /** The login field of the page the logins popover hangs from, if any. */
   let loginField = null;

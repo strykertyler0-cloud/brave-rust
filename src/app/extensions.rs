@@ -44,6 +44,14 @@ pub struct Popup {
     opened_at: Instant,
 }
 
+impl Extensions {
+    /// Whether one of them, such as a VPN, may send connections through another server.
+    pub fn may_use_proxy(&self) -> bool {
+        let asks = |x: &&ExtensionInfo| x.permissions.iter().any(|p| p == extensions::USES_PROXY);
+        self.installed.iter().filter(asks).any(|x| x.enabled)
+    }
+}
+
 impl BrowserApp {
     // ---- Startup -------------------------------------------------------------------
 
@@ -172,6 +180,21 @@ impl BrowserApp {
         self.work(
             move || extensions::fetch_from_store(&id, &engine, &parent),
             move |app, result| app.package_ready(window_id, result),
+        );
+    }
+
+    pub(super) fn browse_store(&mut self, window_id: WindowId, text: String, category: String) {
+        let (words, kind) = (text.clone(), category.clone());
+        self.work(
+            move || crate::store::browse(&words, &kind),
+            move |app, result| {
+                let (offers, error) = match result {
+                    Ok(offers) => (offers, None),
+                    Err(message) => (Vec::new(), Some(message)),
+                };
+                let event = UiEvent::StoreOffers { text, category, offers, error };
+                app.emit_to(window_id, &event);
+            },
         );
     }
 

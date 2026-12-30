@@ -1,0 +1,374 @@
+<template id="tpl-ntp-controls">
+  <div id="ntp-controls" class="ntp-controls">
+    <h3>Background</h3>
+    <div class="card">
+      <div class="setting stack">
+        <div class="wallpapers" role="radiogroup" aria-label="Background" id="wallpapers">
+          <button type="button" role="radio" data-value="dusk">Dusk</button>
+          <button type="button" role="radio" data-value="tide">Tide</button>
+          <button type="button" role="radio" data-value="moss">Moss</button>
+          <button type="button" role="radio" data-value="clay">Clay</button>
+          <button type="button" role="radio" data-value="polar">Aurora</button>
+          <button type="button" role="radio" data-value="dunes">Dunes</button>
+          <button type="button" role="radio" data-value="harbor">Harbor</button>
+          <button type="button" role="radio" data-value="mist">Mist</button>
+          <button type="button" role="radio" data-value="none">Plain</button>
+          <button type="button" role="radio" data-value="color">Color</button>
+          <button type="button" role="radio" data-value="custom">Your image</button>
+        </div>
+      </div>
+      <input id="wallpaper-file" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+      <div class="setting" id="time-row"><span><b>Follow the time of day</b><small>Mist at dawn, Tide by day, Dusk in the evening, Aurora at night</small></span><button class="switch" type="button" role="switch" data-ntp-toggle="match_time" aria-label="Follow the time of day"></button></div>
+      <div class="setting" id="rotate-row"><span>A different scene every day</span><button class="switch" type="button" role="switch" data-ntp-toggle="rotate" aria-label="A different scene every day"></button></div>
+      <div class="setting" id="color-row"><label for="wallpaper-color">Background color</label><input id="wallpaper-color" type="color" /></div>
+      <div class="setting" id="dim-row"><label for="wallpaper-dim">Dim the image</label><input id="wallpaper-dim" type="range" min="0" max="80" step="5" /></div>
+      <div class="setting" id="replace-row"><span>Your image</span><button id="btn-wallpaper-replace" class="btn" type="button">Choose another</button></div>
+    </div>
+    <h3>Greeting</h3>
+    <div class="card">
+      <div class="setting"><span>Say hello</span><button class="switch" type="button" role="switch" data-ntp-toggle="greeting" aria-label="Say hello"></button></div>
+      <div class="setting" id="name-row"><label for="ntp-name">Your name</label><input id="ntp-name" class="field short" type="text" maxlength="40" spellcheck="false" placeholder="Optional" /></div>
+    </div>
+    <h3>Layout</h3>
+    <div class="card">
+      <div class="setting stack"><span id="lbl-arrange">Arrangement</span>
+        <div class="seg" role="radiogroup" aria-labelledby="lbl-arrange" data-ntp-setting="layout"><button type="button" role="radio" data-value="center">Narrow</button><button type="button" role="radio" data-value="wide">Wide</button><button type="button" role="radio" data-value="columns">Two columns</button></div>
+      </div>
+      <div class="setting"><span>Clock</span><button class="switch" type="button" role="switch" data-ntp-toggle="show_clock" aria-label="Clock"></button></div>
+      <div class="setting stack"><span id="lbl-clock">Clock format</span>
+        <div class="seg" role="radiogroup" aria-labelledby="lbl-clock" data-ntp-setting="clock"><button type="button" role="radio" data-value="auto">Windows</button><button type="button" role="radio" data-value="12">12 hours</button><button type="button" role="radio" data-value="24">24 hours</button></div>
+      </div>
+      <div class="setting stack"><span id="lbl-clock-style">Clock style</span>
+        <div class="seg" role="radiogroup" aria-labelledby="lbl-clock-style" data-ntp-setting="clock_style"><button type="button" role="radio" data-value="thin">Thin</button><button type="button" role="radio" data-value="bold">Bold</button><button type="button" role="radio" data-value="serif">Classic</button></div>
+      </div>
+      <div class="setting stack"><span id="lbl-tiles">Shortcut style</span>
+        <div class="seg" role="radiogroup" aria-labelledby="lbl-tiles" data-ntp-setting="tiles"><button type="button" role="radio" data-value="soft">Soft</button><button type="button" role="radio" data-value="round">Round</button><button type="button" role="radio" data-value="bare">Icon only</button></div>
+      </div>
+      <div class="setting"><span>Names under shortcuts</span><button class="switch" type="button" role="switch" data-ntp-toggle="tile_names" aria-label="Names under shortcuts"></button></div>
+      <div class="setting"><span>Date</span><button class="switch" type="button" role="switch" data-ntp-toggle="show_date" aria-label="Date"></button></div>
+      <div class="setting"><span>Shields counters</span><button class="switch" type="button" role="switch" data-ntp-toggle="show_stats" aria-label="Shields counters"></button></div>
+    </div>
+    <h3>Sections</h3>
+    <div class="card">
+      <ul id="ntp-section-list" class="rows ntp-section-list"></ul>
+      <div class="setting stack"><span>Add a widget</span>
+        <div class="row wrap"><button class="btn" type="button" data-add-widget="note">Note</button><button class="btn" type="button" data-add-widget="todo">To-do list</button><button class="btn" type="button" data-add-widget="countdown">Countdown</button></div>
+      </div>
+    </div>
+    <h3>Weather</h3>
+    <div class="card">
+      <div class="setting"><span><b>Place</b><small id="weather-now"></small></span><button id="btn-weather-clear" class="btn quiet" type="button">Remove</button></div>
+      <div class="setting stack"><input id="weather-place" class="field" type="text" spellcheck="false" placeholder="Search for a town" aria-label="Search for a town" /><ul id="weather-places" class="rows"></ul><small>The place you choose is sent to open-meteo.com to get its forecast. Nothing is sent until you choose one.</small></div>
+      <div class="setting"><span id="lbl-unit">Temperature</span>
+        <div class="seg" role="radiogroup" aria-labelledby="lbl-unit" data-ntp-setting="weather_unit"><button type="button" role="radio" data-value="celsius">°C</button><button type="button" role="radio" data-value="fahrenheit">°F</button></div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<template id="tpl-settings">
+  <main id="settings" class="page own" aria-labelledby="settings-title" hidden>
+    <nav class="rail" aria-label="Settings sections">
+      <h1 id="settings-title">Settings</h1>
+      <div class="find-box"><svg aria-hidden="true"><use href="#i-search" /></svg><input id="settings-filter" type="search" placeholder="Search settings" aria-label="Search settings" /></div>
+      <div id="settings-nav" class="rail-list"></div>
+    </nav>
+
+    <div id="settings-body" class="own-body">
+      <div id="restart-note" class="restart-note" role="status" hidden><span>Some changes apply after a restart. Your tabs come back.</span><button id="btn-restart" class="btn primary" type="button">Restart now</button></div>
+
+      <section class="block" data-section="overview">
+        <h2>Overview</h2>
+        <div class="card"><ul id="overview-list" class="rows overview"></ul></div>
+        <h3>Change often</h3>
+        <div class="card">
+          <div class="setting"><span id="lbl-quick-look">Theme</span>
+            <div class="seg" role="radiogroup" aria-labelledby="lbl-quick-look" data-setting="theme">
+              <button type="button" role="radio" data-value="system">Same as Windows</button><button type="button" role="radio" data-value="light">Light</button><button type="button" role="radio" data-value="dark">Dark</button>
+            </div>
+          </div>
+          <div class="setting"><span id="lbl-quick-start">When the browser opens</span>
+            <div class="seg" role="radiogroup" aria-labelledby="lbl-quick-start" data-setting="startup_mode">
+              <button type="button" role="radio" data-value="newtab">New tab</button><button type="button" role="radio" data-value="restore">Last tabs</button><button type="button" role="radio" data-value="pages">Certain pages</button>
+            </div>
+          </div>
+          <div class="setting"><span>Block ads and trackers</span><button class="switch" type="button" role="switch" data-toggle="shields_enabled_default" aria-label="Block ads and trackers"></button></div>
+          <div class="setting"><span>Offer to save passwords</span><button class="switch" type="button" role="switch" data-toggle="offer_to_save_passwords" aria-label="Offer to save passwords"></button></div>
+        </div>
+      </section>
+
+      <section class="block" data-section="appearance">
+        <h2>Appearance</h2>
+        <div class="card">
+          <div class="setting stack"><span id="lbl-theme">Theme</span>
+            <div class="picks" role="radiogroup" aria-labelledby="lbl-theme" data-setting="theme">
+              <button type="button" role="radio" data-value="system"><i class="mini system"></i>Same as Windows</button>
+              <button type="button" role="radio" data-value="light"><i class="mini light"></i>Light</button>
+              <button type="button" role="radio" data-value="dark"><i class="mini dark"></i>Dark</button>
+            </div>
+          </div>
+          <div class="setting"><span id="lbl-accent">Accent color</span><div class="row accents"><div class="swatches" role="radiogroup" aria-labelledby="lbl-accent" data-setting="accent"></div><label class="own-color" title="Your own color, adjusted a little where text would be hard to read"><input id="own-accent" type="color" aria-label="Your own accent color" /></label></div></div>
+          <div class="setting"><span><b>Color the window</b><small>Gives the tab strip and toolbar a touch of the accent color</small></span><button class="switch" type="button" role="switch" data-toggle="tint" aria-label="Color the window"></button></div>
+          <div class="setting"><span id="lbl-corners">Corners</span>
+            <div class="seg" role="radiogroup" aria-labelledby="lbl-corners" data-setting="corners">
+              <button type="button" role="radio" data-value="sharp">Sharp</button><button type="button" role="radio" data-value="soft">Soft</button><button type="button" role="radio" data-value="round">Round</button>
+            </div>
+          </div>
+        </div>
+        <h3>Tabs and toolbar</h3>
+        <div class="card">
+          <div class="setting stack"><span id="lbl-layout">Tab position</span>
+            <div class="picks" role="radiogroup" aria-labelledby="lbl-layout" data-setting="tab_layout">
+              <button type="button" role="radio" data-value="top"><i class="mini top"></i>Top</button>
+              <button type="button" role="radio" data-value="vertical"><i class="mini side"></i>Side</button>
+            </div>
+          </div>
+          <div class="setting" id="narrow-row"><span><b>Narrow sidebar</b><small>Show only the icons of tabs</small></span><button class="switch" type="button" role="switch" data-toggle="sidebar_collapsed" aria-label="Narrow sidebar"></button></div>
+          <div class="setting"><span><b>Bookmarks bar</b><small>Below the address bar, on every page</small></span><button class="switch" type="button" role="switch" data-toggle="show_bookmarks_bar" aria-label="Bookmarks bar"></button></div>
+          <div class="setting"><span><b>Home button</b><small>Next to Reload, opens the new tab page</small></span><button class="switch" type="button" role="switch" data-toggle="show_home" aria-label="Home button"></button></div>
+        </div>
+        <h3>Reading</h3>
+        <div class="card">
+          <div class="setting"><span><b>Page zoom</b><small>The size of every website</small></span>
+            <div class="stepper"><button id="set-default-zoom-reset" class="btn quiet" type="button">Reset</button><button id="set-zoom-out" class="tool small" type="button" aria-label="Zoom out"><svg><use href="#i-minimize" /></svg></button><output id="set-zoom">100%</output><button id="set-zoom-in" class="tool small" type="button" aria-label="Zoom in"><svg><use href="#i-plus" /></svg></button></div>
+          </div>
+          <div class="setting"><span><b>Celebrate milestones</b><small>A short note when Shields has blocked 100, 1,000 and more</small></span><button class="switch" type="button" role="switch" data-toggle="milestones" aria-label="Celebrate milestones"></button></div>
+        </div>
+      </section>
+
+      <section class="block" data-section="newtab">
+        <h2>New tab page</h2>
+        <div id="ntp-settings-slot"></div>
+      </section>
+
+      <section class="block" data-section="tabs">
+        <h2>Tabs</h2>
+        <div class="card">
+          <div class="setting"><span><b>Previews</b><small>Rest the pointer on a tab to see its page</small></span><button class="switch" type="button" role="switch" data-toggle="tab_previews" aria-label="Previews"></button></div>
+          <div class="setting"><span><b>Go to open pages</b><small>When an address is already open in this window, switch to its tab</small></span><button class="switch" type="button" role="switch" data-toggle="reuse_open_tabs" aria-label="Go to open pages"></button></div>
+        </div>
+        <p class="hint">Right-click a tab to lock it, group it, or show it beside another. Drag it onto the page to do the same with the pointer.</p>
+      </section>
+
+      <section class="block" data-section="startup">
+        <h2>On startup</h2>
+        <div class="card">
+          <div class="setting stack"><span id="lbl-startup">When the browser opens</span>
+            <div class="seg" role="radiogroup" aria-labelledby="lbl-startup" data-setting="startup_mode">
+              <button type="button" role="radio" data-value="newtab">Open a new tab</button><button type="button" role="radio" data-value="restore">Continue where I left off</button><button type="button" role="radio" data-value="pages">Open certain pages</button>
+            </div>
+          </div>
+        </div>
+        <div class="card" id="startup-pages" hidden>
+          <ul id="startup-list" class="rows"></ul>
+          <form id="startup-form" class="setting"><input id="startup-url" class="field" type="text" spellcheck="false" placeholder="example.com" aria-label="Page to open" /><button class="btn" type="submit">Add</button></form>
+          <div class="setting"><span>Use the tabs that are open now</span><button id="btn-startup-current" class="btn" type="button">Use open tabs</button></div>
+        </div>
+      </section>
+
+      <section class="block" data-section="search">
+        <h2>Search engine</h2>
+        <div class="card">
+          <div class="setting"><label for="search-engine">Used in the address bar and on new tabs</label><span class="engine-pick"><svg aria-hidden="true"><use id="search-engine-use" href="#e-google" /></svg><select id="search-engine" class="field engines"></select></span></div>
+          <form id="search-custom" class="setting" hidden>
+            <input id="search-custom-url" class="field" type="text" spellcheck="false" placeholder="https://example.com/?q={query}" aria-label="Custom search address" />
+            <button class="btn" type="submit">Save</button>
+          </form>
+        </div>
+        <h3>Search a site from the address bar</h3>
+        <div class="card">
+          <ul id="keyword-list" class="rows"></ul>
+          <form id="keyword-form" class="setting"><input id="keyword-word" class="field word" type="text" spellcheck="false" maxlength="16" placeholder="Word" aria-label="Word" /><input id="keyword-url" class="field" type="text" spellcheck="false" placeholder="https://example.com/search?q={query}" aria-label="Search address" /><button class="btn" type="submit">Add</button></form>
+        </div>
+        <p class="hint">Type the word, a space and what you are looking for, such as <code>yt cats</code>.</p>
+      </section>
+
+      <section class="block" data-section="shortcuts">
+        <h2>Keyboard shortcuts</h2>
+        <div class="card"><ul id="shortcut-list" class="rows shortcut-list"></ul></div>
+        <button id="btn-shortcuts-reset" class="btn quiet" type="button">Use all defaults</button>
+        <p class="hint">Click a shortcut and press the keys you want. Esc cancels.</p>
+      </section>
+
+      <section class="block" data-section="privacy">
+        <h2>Shields and privacy</h2>
+        <div class="card">
+          <div class="setting"><span><b>Block ads and trackers</b><small>On every site, unless you turn it off there</small></span><button class="switch" type="button" role="switch" data-toggle="shields_enabled_default" aria-label="Block ads and trackers"></button></div>
+          <div class="setting"><span><b>Make fingerprinting harder</b><small>Adds noise to what sites can read back from drawings and sound, different for every site and session. Your address, screen size and language stay visible, so this does not make you anonymous.</small></span><button class="switch" type="button" role="switch" data-toggle="fingerprint_protection" aria-label="Make fingerprinting harder"></button></div>
+          <div class="setting"><span><b>Block third-party cookies</b><small>Keeps sites from following you through the parts they place in other sites</small></span><button class="switch" type="button" role="switch" data-toggle="block_third_party_cookies" aria-label="Block third-party cookies"></button></div>
+          <div class="setting"><span><b>Ask sites not to sell or share my data</b><small>Sends the Global Privacy Control signal, which some laws make binding</small></span><button class="switch" type="button" role="switch" data-toggle="send_gpc" aria-label="Ask sites not to sell or share my data"></button></div>
+          <div class="setting"><span><b>Hide my local address</b><small>Keeps video calls from revealing addresses inside your network or VPN</small></span><button class="switch" type="button" role="switch" data-toggle="hide_local_addresses" aria-label="Hide my local address"></button></div>
+        </div>
+      </section>
+
+      <section class="block" data-section="security">
+        <h2>Security</h2>
+        <h3>Connections</h3>
+        <div class="card">
+          <div class="setting"><span><b>Upgrade connections to HTTPS</b><small>Opens the encrypted version of a site when a link uses http, if there is one</small></span><button class="switch" type="button" role="switch" data-toggle="https_upgrade_enabled" aria-label="Upgrade connections to HTTPS"></button></div>
+          <div class="setting"><span><b>HTTPS only</b><small>Warns you before opening a site that has no encrypted version</small></span><button class="switch" type="button" role="switch" data-toggle="https_only" aria-label="HTTPS only"></button></div>
+        </div>
+        <h3>Secure DNS</h3>
+        <div class="card">
+          <div class="setting"><label for="set-dns"><b>Look up addresses with</b><small>An encrypted service keeps your network from seeing which sites you look up. The service itself sees them.</small></label>
+            <select id="set-dns" class="field" data-select="dns_provider"><option value="system">Windows (not changed)</option><option value="cloudflare">Cloudflare</option><option value="quad9">Quad9</option><option value="adguard">AdGuard</option><option value="custom">Another service</option></select></div>
+          <form id="dns-custom" class="setting" hidden><input id="dns-custom-url" class="field" type="text" spellcheck="false" placeholder="https://dns.example/dns-query" aria-label="Address of the DNS service" /><button class="btn" type="submit">Save</button></form>
+        </div>
+      </section>
+
+      <section class="block" data-section="permissions">
+        <h2>Site permissions</h2>
+        <h3>What sites may ask for</h3>
+        <div class="card"><ul id="permission-defaults" class="rows selects"></ul></div>
+        <h3>Your answers</h3>
+        <div class="card"><ul id="permission-list" class="rows selects"></ul><p id="permission-empty" class="empty">When you allow or block something for a site, it shows up here.</p></div>
+      </section>
+
+      <section class="block" data-section="data">
+        <h2>Browsing data</h2>
+        <h3>Delete now</h3>
+        <form id="clear-form" class="card">
+          <div class="setting"><label for="clear-range">Time range</label><select id="clear-range" class="field"><option value="1">Last hour</option><option value="24">Last 24 hours</option><option value="168">Last 7 days</option><option value="672">Last 4 weeks</option><option value="">Everything</option></select></div>
+          <label class="setting"><span><b>History</b><small>Pages you visited, closed tabs and the tabs from last time</small></span><input id="clear-history" type="checkbox" checked /></label>
+          <label class="setting"><span><b>Cached files</b><small>Parts of sites kept on this PC. Sites load a little slower the next time</small></span><input id="clear-cache" type="checkbox" checked /></label>
+          <label class="setting"><span><b>Cookies and site data</b><small>Signs you out of most sites</small></span><input id="clear-cookies" type="checkbox" /></label>
+          <div class="setting end"><button class="btn danger" type="submit">Delete selected</button></div>
+        </form>
+        <h3>Delete every time I close the browser</h3>
+        <div class="card">
+          <label class="setting"><span>History</span><input type="checkbox" data-list="clear_on_exit" value="history" /></label>
+          <label class="setting"><span>Cached files</span><input type="checkbox" data-list="clear_on_exit" value="cache" /></label>
+          <label class="setting"><span>Cookies and site data</span><input type="checkbox" data-list="clear_on_exit" value="cookies" /></label>
+        </div>
+      </section>
+
+      <section class="block" data-section="passwords">
+        <h2>Passwords</h2>
+        <div class="card">
+          <div class="setting stack">
+            <b>Import from Brave</b>
+            <ol class="steps">
+              <li>In Brave, open <code>brave://password-manager/settings</code></li>
+              <li>Next to Export passwords, choose Download file</li>
+              <li>Choose that file here</li>
+            </ol>
+            <small>Files exported by Chrome, Edge and Firefox work too.</small>
+            <button id="btn-import" class="btn primary" type="button">Choose file</button>
+            <div id="import-done" class="note" role="status" hidden>
+              <p id="import-result"></p>
+              <p>The exported file still holds your passwords for anyone to read. Delete it now that they are here.</p>
+              <button id="btn-import-delete" class="btn danger" type="button">Delete the file</button>
+            </div>
+          </div>
+          <div class="setting"><span><b>Offer to save passwords</b><small>Never in private windows</small></span><button class="switch" type="button" role="switch" data-toggle="offer_to_save_passwords" aria-label="Offer to save passwords"></button></div>
+        </div>
+        <div class="card">
+          <div class="setting">
+            <input id="passwords-filter" class="field" type="search" placeholder="Search passwords" aria-label="Search passwords" />
+            <button id="btn-password-add" class="btn" type="button">Add password</button>
+          </div>
+          <ul id="passwords-list" class="rows logins"></ul>
+          <p id="passwords-empty" class="empty" hidden></p>
+          <div class="setting" id="passwords-foot"><small id="passwords-count"></small><button id="btn-passwords-clear" class="btn quiet" type="button">Delete all</button></div>
+        </div>
+        <div class="card" id="never-card" hidden>
+          <div class="setting stack"><b>Sites that are never saved</b><ul id="never-list" class="rows"></ul></div>
+        </div>
+        <p class="hint">Passwords are encrypted with your Windows account and stay on this PC. Each profile has its own.</p>
+      </section>
+
+      <section class="block" data-section="profiles">
+        <h2>Profiles</h2>
+        <div class="card">
+          <ul id="profiles-list" class="rows"></ul>
+          <div class="setting"><span><b>Keep things apart</b><small>Every profile has its own history, cookies, bookmarks, passwords, extensions, permissions and settings</small></span><button id="btn-profile-add" class="btn" type="button">Add profile</button></div>
+        </div>
+        <p class="hint">Profiles separate your accounts and habits. Anyone who can use your Windows account can open all of them.</p>
+      </section>
+
+      <section class="block" data-section="downloads">
+        <h2>Downloads</h2>
+        <div class="card">
+          <div class="setting"><span><b>Save files in</b><small id="download-dir" class="path"></small></span><span class="row"><button id="btn-download-dir-reset" class="btn quiet" type="button">Reset</button><button id="btn-download-dir" class="btn" type="button">Change</button></span></div>
+          <div class="setting"><span>Ask where to save each file</span><button class="switch" type="button" role="switch" data-toggle="ask_where_to_save" aria-label="Ask where to save each file"></button></div>
+          <div class="setting"><span><b>Sort into folders</b><small>Documents, Pictures, Music and so on, inside that folder</small></span><button class="switch" type="button" role="switch" data-toggle="sort_downloads" aria-label="Sort into folders"></button></div>
+          <div class="setting"><span><b>Faster downloads</b><small>Loads larger files in up to 8 parts at once when the website allows it</small></span><button class="switch" type="button" role="switch" data-toggle="fast_downloads" aria-label="Faster downloads"></button></div>
+          <div class="setting"><label for="set-parallel">Downloads at the same time</label><select id="set-parallel" class="field short" data-select="max_parallel_downloads" data-number><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>8</option><option>10</option></select></div>
+          <div class="setting"><span><b>Tell me when a download ends</b><small>In the window or, while you use another program, on the taskbar</small></span><button class="switch" type="button" role="switch" data-toggle="notify_downloads" aria-label="Tell me when a download ends"></button></div>
+          <div class="setting"><span><b>Check before downloading</b><small>Ask when you already have the file, or when it is sent without encryption</small></span><button class="switch" type="button" role="switch" data-toggle="check_downloads" aria-label="Check before downloading"></button></div>
+        </div>
+      </section>
+
+      <section class="block" data-section="performance">
+        <h2>Performance</h2>
+        <div class="card">
+          <div class="setting"><span><b>Memory Saver</b><small>Puts tabs to sleep that you have not used for a while. Pinned tabs and tabs playing sound stay awake.</small></span><button class="switch" type="button" role="switch" data-toggle="memory_saver_enabled" aria-label="Memory Saver"></button></div>
+          <div class="setting"><span><b>Keep ready in the background</b><small>After you close the last window, a sleeping part stays behind so that the next one opens at once. It holds 60 to 240 MB of memory until you choose Exit in the menu or turn off the PC.</small></span><button class="switch" type="button" role="switch" data-toggle="keep_ready" aria-label="Keep ready in the background"></button></div>
+          <div class="setting"><label for="set-suspend"><b>Pause a tab after</b><small>It stops working but comes back at once</small></label><select id="set-suspend" class="field short" data-select="suspend_after_secs" data-number><option value="60">1 minute</option><option value="300">5 minutes</option><option value="900">15 minutes</option><option value="1800">30 minutes</option><option value="3600">1 hour</option></select></div>
+          <div class="setting"><label for="set-unload"><b>Unload a tab after</b><small>It gives its memory back. Your place on the page and Back and Forward are kept, and a tab you typed in stays loaded</small></label><select id="set-unload" class="field short" data-select="unload_after_secs" data-number><option value="900">15 minutes</option><option value="1800">30 minutes</option><option value="3600">1 hour</option><option value="10800">3 hours</option><option value="43200">12 hours</option><option value="86400">1 day</option></select></div>
+          <div class="setting"><label for="set-loaded"><b>Tabs to keep loaded</b><small>Beyond this, the ones you used longest ago are unloaded</small></label><select id="set-loaded" class="field short" data-select="max_loaded_tabs" data-number><option>2</option><option>4</option><option>6</option><option>8</option><option>12</option><option>20</option><option>30</option><option>50</option></select></div>
+          <div class="setting stack" id="awake-sites">
+            <span><b>Sites that never sleep</b><small id="awake-hint"></small></span>
+            <ul id="awake-list" class="rows"></ul>
+          </div>
+          <div class="setting">
+            <dl class="figures">
+              <div><dt>Memory in use</dt><dd id="mem-private">–</dd></div>
+              <div><dt>Tabs awake</dt><dd id="mem-active">–</dd></div>
+              <div><dt>Tabs asleep</dt><dd id="mem-asleep">–</dd></div>
+            </dl>
+            <button id="btn-sleep" class="btn" type="button">Sleep background tabs</button>
+          </div>
+        </div>
+        <h3>What uses memory and processor now</h3>
+        <div class="card costs">
+          <table><thead><tr><th>Tab or part</th><th>Memory</th><th>Processor</th></tr></thead><tbody id="cost-list"></tbody></table>
+        </div>
+        <p id="cost-shared" class="hint" hidden>Tabs of the same site can share a process, so their numbers count the same memory.</p>
+      </section>
+
+      <section class="block" data-section="about">
+        <h2>About and updates</h2>
+        <div class="card">
+          <div class="setting about"><svg aria-hidden="true"><use href="#i-mark" /></svg><span><b id="update-title"></b><small id="update-text" role="status"></small></span><button id="update-action" class="btn primary" type="button"></button></div>
+          <div id="update-bar" class="update-bar" hidden><div class="bar"><i></i></div></div>
+          <div class="setting"><span><b>Look for new versions</b><small>Asks GitHub twice a day. Nothing about you is sent</small></span><button class="switch" type="button" role="switch" data-toggle="check_updates" aria-label="Look for new versions"></button></div>
+          <div class="setting" id="auto-update-row"><span><b>Update by itself</b><small>Fetches a new version in the background. It runs from the next start on</small></span><button class="switch" type="button" role="switch" data-toggle="auto_update" aria-label="Update by itself"></button></div>
+        </div>
+        <h3 id="notes-title"></h3>
+        <div class="card"><div id="notes" class="notes"></div></div>
+        <h3>This browser</h3>
+        <div class="card">
+          <div class="setting" id="default-row"><span><b>Default browser</b><small id="default-text"></small></span><button id="btn-default" class="btn" type="button">Choose in Windows</button></div>
+          <div class="setting"><span><b id="app-version"></b><small id="engine-version"></small></span><button id="btn-source" class="btn quiet" type="button">Source code</button></div>
+          <div class="setting stack"><span><b>Your data</b><small>This profile is stored in <code id="data-dir"></code></small></span></div>
+          <div class="setting"><span><b>Reset settings</b><small>Back to how the browser was at first. Bookmarks, history, passwords and extensions stay</small></span><button id="btn-reset" class="btn" type="button">Reset</button></div>
+        </div>
+        <p class="hint">An independent project, not made by or affiliated with Brave Software.</p>
+      </section>
+
+      <p id="settings-none" class="empty" hidden></p>
+    </div>
+  </main>
+
+  <dialog id="password-dialog" class="dialog" aria-labelledby="password-title">
+    <form id="password-form" method="dialog" autocomplete="off">
+      <h2 id="password-title">Add a password</h2>
+      <label>Website<input id="password-url" class="field" type="text" spellcheck="false" placeholder="example.com" required /></label>
+      <label>Username<input id="password-user" class="field" type="text" spellcheck="false" /></label>
+      <label>Password<input id="password-value" class="field" type="password" required /></label>
+      <div class="row end"><button id="password-cancel" class="btn quiet" type="button">Cancel</button><button class="btn primary" type="submit">Save</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="profile-dialog" class="dialog wide" aria-labelledby="profile-title">
+    <form id="profile-form" method="dialog">
+      <h2 id="profile-title">Add a profile</h2>
+      <label>Name<input id="profile-name" class="field" type="text" maxlength="40" spellcheck="false" placeholder="Work" /></label>
+      <div id="profile-avatars" class="avatars" role="radiogroup" aria-label="Picture"></div>
+      <div id="profile-colors" class="swatches" role="radiogroup" aria-label="Color"></div>
+      <p id="profile-hint" class="hint">It starts empty, in a window of its own.</p>
+      <div class="row end"><button id="profile-delete" class="btn quiet delete" type="button">Delete</button><button id="profile-cancel" class="btn quiet" type="button">Cancel</button><button id="profile-save" class="btn primary" type="submit">Add and open</button></div>
+    </form>
+  </dialog>
+</template>

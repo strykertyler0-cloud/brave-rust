@@ -14,6 +14,7 @@ pub const SIDE_PANEL_WIDTH: u32 = 340;
 pub const PAGE_INSET: u32 = 6;
 pub const NEWTAB_URL: &str = "brave://newtab";
 pub const SETTINGS_URL: &str = "brave://settings";
+pub const EXTENSIONS_URL: &str = "brave://extensions";
 pub const CHROME_UI_ORIGIN: &str = "chrome-ui://app/index.html";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -87,6 +88,19 @@ pub struct HistoryEntry {
     pub url: String,
     pub visit_count: i64,
     pub last_visited_at: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HistoryQuery {
+    pub text: String,
+    /// Not older than this, in seconds since 1970.
+    pub since: Option<i64>,
+    /// Older than this.
+    pub until: Option<i64>,
+    /// Time and ID of the last entry that is there already.
+    pub before: Option<(i64, i64)>,
+    pub limit: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -236,6 +250,9 @@ pub struct DownloadItem {
     pub exists: bool,
     pub bytes_per_second: u64,
     pub seconds_left: Option<u64>,
+    /// How many parts are loading at the same time; 0 while the engine does it.
+    pub connections: usize,
+    pub open_when_done: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -265,6 +282,10 @@ pub enum DownloadAction {
     Show,
     /// Take it off the list; the file stays.
     Remove,
+    /// Open the file as soon as it is there, or not.
+    OpenWhenDone,
+    /// Put the finished file in the recycle bin.
+    DeleteFile,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -324,8 +345,33 @@ pub enum SidePanelKind {
     None,
     Tabs,
     Bookmarks,
-    History,
-    Downloads,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateStage {
+    #[default]
+    Idle,
+    Checking,
+    /// This is the latest version.
+    Current,
+    Available,
+    Downloading,
+    /// In place; it runs from the next start on.
+    Ready,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateStatus {
+    pub stage: UpdateStage,
+    /// The new version, if there is one.
+    pub version: Option<String>,
+    pub notes: String,
+    pub size: u64,
+    pub received: u64,
+    pub checked_at: i64,
+    pub message: String,
 }
 
 /// Commands sent from Chrome UI / New Tab Page to Rust via `window.ipc.postMessage(JSON.stringify(cmd))`.
@@ -513,6 +559,8 @@ pub enum IpcCommand {
     },
     /// Restart to apply engine settings, bringing the open tabs back.
     RestartBrowser,
+    CheckForUpdates,
+    InstallUpdate,
     /// The settings page waits for a key combination, so none may run a command.
     RecordKeys {
         on: bool,
@@ -539,21 +587,21 @@ pub enum IpcCommand {
 
     // History
     ListHistory {
-        #[serde(default)]
-        query: Option<String>,
-        #[serde(default)]
-        limit: Option<usize>,
+        query: HistoryQuery,
     },
-    DeleteHistoryEntry {
-        id: i64,
+    DeleteVisits {
+        ids: Vec<i64>,
     },
-    ClearHistory,
 
     // Settings & Memory Saver
     /// Partial update: only the keys present in `settings` change.
     UpdateSettings {
         settings: serde_json::Value,
     },
+    /// Back to the defaults. Bookmarks, history and passwords are not settings.
+    ResetSettings,
+    /// Let the user choose this browser in the settings of Windows.
+    MakeDefaultBrowser,
     SleepInactiveTabs,
 
     // Wallpapers & Appearance
@@ -582,6 +630,9 @@ pub enum IpcCommand {
         clear_history: bool,
         clear_cache: bool,
         clear_cookies: bool,
+        /// Only what is newer than this many hours.
+        #[serde(default)]
+        hours: Option<u32>,
     },
     ExitApp,
 
@@ -592,6 +643,15 @@ pub enum IpcCommand {
         id: u64,
         action: DownloadAction,
     },
+    /// Pause or resume everything that can be.
+    ControlAllDownloads {
+        action: DownloadAction,
+    },
+    /// Fetch a file by its address.
+    DownloadAddress {
+        url: String,
+    },
+    OpenDownloadDir,
     PickDownloadDir,
 
     // Extensions
@@ -605,6 +665,11 @@ pub enum IpcCommand {
         source: String,
     },
     InstallExtensionFile,
+    /// Look in the Chrome Web Store: for some words, or in a category without them.
+    BrowseStore {
+        text: String,
+        category: String,
+    },
     /// The user's answer to the list of permissions.
     AnswerInstall {
         accept: bool,
@@ -659,8 +724,9 @@ pub enum IpcCommand {
         origin: String,
     },
 
-    /// Show the settings page at a section, reusing an open settings tab.
-    OpenSettings {
+    /// Show one of the browser's own pages, in the tab that has it if there is one.
+    OpenBuiltin {
+        page: String,
         #[serde(default)]
         section: String,
     },
@@ -741,7 +807,15 @@ pub enum UiEvent {
         is_current_bookmarked: bool,
     },
     HistoryList {
+        /// What was asked for, so that late answers can be told apart.
+        query: HistoryQuery,
         entries: Vec<HistoryEntry>,
+    },
+    /// Something was added to history or deleted from it.
+    HistoryChanged,
+    /// `None` when this copy of the browser is not installed.
+    DefaultBrowser {
+        is_default: Option<bool>,
     },
     SidePanelChanged {
         panel: SidePanelKind,
@@ -809,6 +883,13 @@ pub enum UiEvent {
     DownloadsList {
         downloads: Vec<DownloadItem>,
     },
+    /// The answer to `BrowseStore`, with what was asked.
+    StoreOffers {
+        text: String,
+        category: String,
+        offers: Vec<crate::store::Offer>,
+        error: Option<String>,
+    },
     ExtensionsList {
         extensions: Vec<ExtensionInfo>,
         webview_extensions_supported: bool,
@@ -868,6 +949,13 @@ pub enum UiEvent {
         origin: String,
         username: String,
         update: bool,
+    },
+    UpdateStatus {
+        status: UpdateStatus,
+    },
+    /// This is the first run of a new version.
+    Updated {
+        version: String,
     },
     FocusOmnibox,
     /// The user clicked into a page.

@@ -27,7 +27,8 @@ use windows::Win32::UI::Controls::{
     TDCBF_CLOSE_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION, TDF_USE_HICON_MAIN,
 };
 use windows::Win32::UI::Shell::{
-    IShellLinkW, SHChangeNotify, ShellLink, SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
+    ApplicationAssociationRegistration, IApplicationAssociationRegistration, AL_EFFECTIVE,
+    AT_URLPROTOCOL, IShellLinkW, SHChangeNotify, ShellLink, SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     LoadIconW, MessageBoxW, IDOK, MB_ICONINFORMATION, MB_OK, MB_OKCANCEL,
@@ -238,6 +239,23 @@ pub fn choose_default_browser() {
     webview::open_file(Path::new("ms-settings:defaultapps?registeredAppUser=Brave%20Rust"));
 }
 
+/// Whether Windows opens web pages with this browser. `None` for a copy that is not
+/// installed, which Windows does not offer.
+pub fn is_default_browser() -> Option<bool> {
+    let own = std::env::current_exe().ok()?;
+    if Places::find().ok()?.exe != own {
+        return None;
+    }
+    let program = unsafe {
+        let associations: IApplicationAssociationRegistration =
+            CoCreateInstance(&ApplicationAssociationRegistration, None, CLSCTX_INPROC_SERVER).ok()?;
+        webview2_com::take_pwstr(
+            associations.QueryCurrentDefault(w!("https"), AT_URLPROTOCOL, AL_EFFECTIVE).ok()?,
+        )
+    };
+    Some(FILE_TYPE.ends_with(&program))
+}
+
 /// Without the engine there is no window to draw, so Windows asks the questions.
 fn install_with_dialogs() -> Result<(), String> {
     let before = installed_version();
@@ -297,27 +315,13 @@ fn offer_runtime() {
     }
 }
 
-/// Put this program in its folder. A running copy cannot be overwritten, but it can be
-/// moved aside, so nobody's windows have to be closed.
+/// Put this program in its folder.
 fn copy_program(places: &Places) -> io::Result<()> {
     let source = std::env::current_exe()?;
     std::fs::create_dir_all(&places.folder)?;
     remove_old_versions(&places.folder);
     if source != places.exe {
-        let fresh = places.folder.join("brave-rust.new.exe");
-        std::fs::copy(&source, &fresh)?;
-        if places.exe.exists() {
-            let aside = format!("brave-rust.{}.old.exe", std::process::id());
-            let aside = places.folder.join(aside);
-            std::fs::rename(&places.exe, &aside)?;
-            if let Err(e) = std::fs::rename(&fresh, &places.exe) {
-                let _ = std::fs::rename(&aside, &places.exe);
-                return Err(e);
-            }
-            let _ = std::fs::remove_file(aside);
-        } else {
-            std::fs::rename(&fresh, &places.exe)?;
-        }
+        replace_program(&source, &places.exe)?;
         let loader = source.with_file_name(LOADER);
         if loader.exists() {
             // In use by a running copy, which then has the right one already.
@@ -325,6 +329,47 @@ fn copy_program(places: &Places) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Copy the program `source` to `target`. A running copy cannot be overwritten, but it
+/// can be moved aside, so nobody's windows have to be closed.
+fn replace_program(source: &Path, target: &Path) -> io::Result<()> {
+    let fresh = target.with_file_name("brave-rust.new.exe");
+    std::fs::copy(source, &fresh)?;
+    if target.exists() {
+        let aside = target.with_file_name(format!("brave-rust.{}.old.exe", std::process::id()));
+        // Left by an earlier update in the same run.
+        let _ = std::fs::remove_file(&aside);
+        std::fs::rename(target, &aside)?;
+        if let Err(e) = std::fs::rename(&fresh, target) {
+            let _ = std::fs::rename(&aside, target);
+            return Err(e);
+        }
+        let _ = std::fs::remove_file(aside);
+    } else {
+        std::fs::rename(&fresh, target)?;
+    }
+    Ok(())
+}
+
+/// Bring this copy of the browser up to the version in `package`, an installer that has
+/// been checked. An installed copy is installed anew; any other is replaced where it is.
+pub fn update_from(package: &Path) -> Result<(), String> {
+    let own = std::env::current_exe().map_err(|e| format!("The program was not found: {e}"))?;
+    if Places::find().is_ok_and(|places| places.exe == own) {
+        let done = Command::new(package).args(["--install", "--quiet"]).status();
+        return match done {
+            Ok(status) if status.success() => Ok(()),
+            Ok(_) => Err("The new version could not be put in place".to_string()),
+            Err(e) => Err(format!("The installer could not be started: {e}")),
+        };
+    }
+    replace_program(package, &own).map_err(|e| match e.kind() {
+        io::ErrorKind::PermissionDenied => {
+            "Windows does not allow changing files in the folder of this copy".to_string()
+        }
+        _ => format!("The new version could not be put in place: {e}"),
+    })
 }
 
 fn old_versions(folder: &Path) -> Vec<PathBuf> {
@@ -345,12 +390,10 @@ fn remove_old_versions(folder: &Path) {
     }
 }
 
-/// The same for the installed browser when it starts; other copies do nothing.
+/// The same for the folder of this copy of the browser.
 pub fn tidy() {
-    if let (Ok(places), Ok(exe)) = (Places::find(), std::env::current_exe()) {
-        if exe == places.exe {
-            remove_old_versions(&places.folder);
-        }
+    if let Some(folder) = std::env::current_exe().ok().as_deref().and_then(Path::parent) {
+        remove_old_versions(folder);
     }
 }
 

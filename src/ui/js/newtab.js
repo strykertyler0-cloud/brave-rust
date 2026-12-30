@@ -343,12 +343,15 @@
 
   // ---------------------------------------------------------------- customizing the page
 
-  /** The controls exist once and move to wherever they are needed. */
+  /** The controls exist once, are made when they are first needed, and move to wherever
+      they are shown: the drawer on this page or the settings page. */
   function placeNtpControls() {
-    const home = drawerOpen ? $('ntp-drawer-slot') : $('ntp-settings-slot');
+    if (!built.has('ntp-controls')) return;
+    const home = drawerOpen || !built.has('settings') ? $('ntp-drawer-slot') : $('ntp-settings-slot');
     if ($('ntp-controls').parentElement !== home) home.append($('ntp-controls'));
   }
   function openDrawer(open) {
+    if (open) buildNtpControls();
     drawerOpen = open;
     $('ntp-drawer').hidden = !open;
     $('ntp').classList.toggle('drawer-open', open);
@@ -359,14 +362,62 @@
   $('ntp-customize').onclick = () => openDrawer(!drawerOpen);
   $('ntp-drawer-close').onclick = () => openDrawer(false);
 
-  for (const group of all('[data-ntp-setting]')) {
-    group.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-value]');
-      if (btn) pushNtp({ [group.dataset.ntpSetting]: btn.dataset.value });
-    });
-  }
-  for (const toggle of all('[data-ntp-toggle]')) {
-    toggle.onclick = () => pushNtp({ [toggle.dataset.ntpToggle]: !ntp()[toggle.dataset.ntpToggle] });
+  function buildNtpControls() {
+    if (!build('ntp-controls')) return;
+    bindControls($('ntp-drawer'));
+    for (const group of all('[data-ntp-setting]')) {
+      group.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-value]');
+        if (btn) pushNtp({ [group.dataset.ntpSetting]: btn.dataset.value });
+      });
+    }
+    for (const toggle of all('[data-ntp-toggle]')) {
+      toggle.onclick = () => pushNtp({ [toggle.dataset.ntpToggle]: !ntp()[toggle.dataset.ntpToggle] });
+    }
+
+    $('ntp-name').onchange = () => pushNtp({ name: $('ntp-name').value.trim() });
+    for (const btn of all('[data-add-widget]')) {
+      btn.onclick = () => {
+        const kind = btn.dataset.addWidget;
+        const { sections } = ntp();
+        if (sections.length >= 24) { toast('Remove a section first'); return; }
+        pushNtp({ sections: [...sections, { id: `${kind}-${Date.now().toString(36)}`, kind, visible: true, title: '', data: '' }] });
+      };
+    }
+
+    // The place is typed and picked from a list; nothing looks up where the user is.
+    let placeTimer = 0;
+    $('weather-place').oninput = () => {
+      clearTimeout(placeTimer);
+      const query = $('weather-place').value.trim();
+      if (query.length < 2) { $('weather-places').replaceChildren(); return; }
+      placeTimer = setTimeout(() => send('find_place', { query }), 350);
+    };
+    $('btn-weather-clear').onclick = () => { S.weather = null; pushNtp({ weather_place: null }); };
+
+    for (const btn of $('wallpapers').children) {
+      const preset = btn.dataset.value;
+      if (SCENES.includes(preset)) btn.classList.add(`wp-${preset}`);
+      btn.onclick = () => {
+        if (preset === 'custom' && !S.settings.custom_wallpaper_file) { $('wallpaper-file').click(); return; }
+        pushSettings({ wallpaper_preset: preset });
+      };
+    }
+    $('btn-wallpaper-replace').onclick = () => $('wallpaper-file').click();
+    $('wallpaper-file').onchange = (e) => {
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      if (file.size > MAX_WALLPAPER_BYTES) { toast('Choose an image under 8 MB'); return; }
+      const reader = new FileReader();
+      reader.onload = () => send('upload_custom_wallpaper', { filename: file.name, data_base64: reader.result });
+      reader.onerror = () => toast('That image could not be read');
+      reader.readAsDataURL(file);
+    };
+    $('wallpaper-dim').oninput = (e) => { S.settings.wallpaper_dim = Number(e.target.value); renderWallpaper(); };
+    $('wallpaper-dim').onchange = (e) => pushSettings({ wallpaper_dim: Number(e.target.value) });
+    $('wallpaper-color').oninput = (e) => { S.settings.ntp.color = e.target.value; renderWallpaper(); };
+    $('wallpaper-color').onchange = (e) => pushNtp({ color: e.target.value });
   }
 
   function renderNtpControls() {
@@ -388,29 +439,22 @@
     }));
     setText($('weather-now'), n.weather_place ? n.weather_place.name : 'No place chosen');
     $('btn-weather-clear').hidden = !n.weather_place;
+    const chosen = S.settings.wallpaper_preset || 'none';
+    const scene = SCENES.includes(chosen);
+    for (const btn of $('wallpapers').children) btn.setAttribute('aria-checked', btn.dataset.value === chosen);
+    $('dim-row').hidden = chosen !== 'custom';
+    $('replace-row').hidden = !S.settings.custom_wallpaper_file;
+    $('color-row').hidden = chosen !== 'color';
+    $('rotate-row').hidden = !scene || n.match_time;
+    $('time-row').hidden = !scene;
+    $('wallpaper-dim').value = S.settings.wallpaper_dim ?? 30;
+    $('wallpaper-color').value = n.color || '#24304a';
     if (document.activeElement !== $('ntp-name')) $('ntp-name').value = n.name;
     $('name-row').hidden = !n.greeting;
   }
-  $('ntp-name').onchange = () => pushNtp({ name: $('ntp-name').value.trim() });
-  for (const btn of all('[data-add-widget]')) {
-    btn.onclick = () => {
-      const kind = btn.dataset.addWidget;
-      const { sections } = ntp();
-      if (sections.length >= 24) { toast('Remove a section first'); return; }
-      pushNtp({ sections: [...sections, { id: `${kind}-${Date.now().toString(36)}`, kind, visible: true, title: '', data: '' }] });
-    };
-  }
 
-  // The place is typed and picked from a list; nothing looks up where the user is.
-  let placeTimer = 0;
-  $('weather-place').oninput = () => {
-    clearTimeout(placeTimer);
-    const query = $('weather-place').value.trim();
-    if (query.length < 2) { $('weather-places').replaceChildren(); return; }
-    placeTimer = setTimeout(() => send('find_place', { query }), 350);
-  };
   function showPlaces({ query, places }) {
-    if (query !== $('weather-place').value.trim()) return;
+    if (!built.has('ntp-controls') || query !== $('weather-place').value.trim()) return;
     $('weather-places').replaceChildren(...places.map((p) => h('li', null, h('button', {
       class: 'entry', type: 'button', onclick: () => {
         $('weather-place').value = '';
@@ -421,33 +465,8 @@
     }, h('span', { class: 'icon' }, svg('i-location')), h('span', { class: 'text' }, h('span', null, p.name))))));
     if (!places.length) $('weather-places').replaceChildren(h('li', { class: 'empty' }, 'No place with that name'));
   }
-  $('btn-weather-clear').onclick = () => { S.weather = null; pushNtp({ weather_place: null }); };
 
   // ---------------------------------------------------------------- wallpaper
-
-  for (const btn of $('wallpapers').children) {
-    const preset = btn.dataset.value;
-    if (SCENES.includes(preset)) btn.classList.add(`wp-${preset}`);
-    btn.onclick = () => {
-      if (preset === 'custom' && !S.settings.custom_wallpaper_file) { $('wallpaper-file').click(); return; }
-      pushSettings({ wallpaper_preset: preset });
-    };
-  }
-  $('btn-wallpaper-replace').onclick = () => $('wallpaper-file').click();
-  $('wallpaper-file').onchange = (e) => {
-    const file = e.target.files[0];
-    e.target.value = '';
-    if (!file) return;
-    if (file.size > MAX_WALLPAPER_BYTES) { toast('Choose an image under 8 MB'); return; }
-    const reader = new FileReader();
-    reader.onload = () => send('upload_custom_wallpaper', { filename: file.name, data_base64: reader.result });
-    reader.onerror = () => toast('That image could not be read');
-    reader.readAsDataURL(file);
-  };
-  $('wallpaper-dim').oninput = (e) => { S.settings.wallpaper_dim = Number(e.target.value); renderWallpaper(); };
-  $('wallpaper-dim').onchange = (e) => pushSettings({ wallpaper_dim: Number(e.target.value) });
-  $('wallpaper-color').oninput = (e) => { S.settings.ntp.color = e.target.value; renderWallpaper(); };
-  $('wallpaper-color').onchange = (e) => pushNtp({ color: e.target.value });
 
   function isDark(hex) {
     const [r, g, b] = [1, 3, 5].map((at) => (parseInt(hex.slice(at, at + 2), 16) / 255) ** 2.2);
@@ -479,13 +498,5 @@
     const dim = (S.settings.wallpaper_dim || 0) / 100;
     el.style.backgroundImage = picture && custom
       ? `linear-gradient(rgb(12 16 20 / ${dim}), rgb(12 16 20 / ${dim})), url("${S.wallpaperUrl}")` : '';
-    for (const btn of $('wallpapers').children) btn.setAttribute('aria-checked', btn.dataset.value === chosen);
-    $('dim-row').hidden = chosen !== 'custom';
-    $('replace-row').hidden = !S.settings.custom_wallpaper_file;
-    $('color-row').hidden = chosen !== 'color';
-    $('rotate-row').hidden = !scene || n.match_time;
-    $('time-row').hidden = !scene;
-    $('wallpaper-dim').value = S.settings.wallpaper_dim ?? 30;
-    $('wallpaper-color').value = n.color || '#24304a';
   }
 

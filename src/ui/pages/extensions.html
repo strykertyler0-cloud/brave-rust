@@ -1,0 +1,49 @@
+<template id="tpl-extensions">
+  <main id="extensions" class="page own" aria-labelledby="extensions-title" hidden>
+    <nav class="rail" aria-label="Extensions">
+      <h1 id="extensions-title">Extensions</h1>
+      <div id="extensions-nav" class="rail-list"></div>
+      <div class="rail-foot"><button id="extensions-store" type="button"><svg aria-hidden="true"><use href="#i-globe" /></svg><span>Chrome Web Store</span></button></div>
+    </nav>
+    <div id="extensions-body" class="own-body">
+      <div class="own-head">
+        <form id="extensions-form" class="own-tools" role="search">
+          <div class="find-box big"><svg aria-hidden="true"><use href="#i-search" /></svg><input id="extensions-search" type="search" spellcheck="false" placeholder="Search the Chrome Web Store" aria-label="Search the Chrome Web Store" /></div>
+          <button class="btn" type="submit">Search</button>
+        </form>
+      </div>
+
+      <div id="extensions-shop" hidden>
+        <h2 id="shop-title" class="now-head"></h2>
+        <p id="shop-note" class="shop-note" role="status"></p>
+        <div id="shop-list" class="shelf"></div>
+        <div id="shop-empty" class="empty" hidden></div>
+        <button id="shop-more" class="btn quiet" type="button">More in the Web Store</button>
+      </div>
+
+      <div id="extensions-mine" hidden>
+        <p id="ext-note" class="note" role="status" hidden></p>
+        <section class="block">
+          <h2>Yours</h2>
+          <div class="card">
+            <ul id="ext-installed" class="rows"></ul>
+            <div id="ext-none" class="empty" hidden><svg aria-hidden="true"><use href="#i-puzzle" /></svg><span>Nothing added yet.</span><button id="ext-discover" class="btn primary" type="button">Discover extensions</button></div>
+          </div>
+          <button id="btn-extensions-update" class="btn quiet" type="button">Look for updates</button>
+        </section>
+        <section class="block">
+          <h2>Built in</h2>
+          <div class="card"><ul id="ext-builtin" class="rows"></ul></div>
+        </section>
+        <section class="block">
+          <h2>Add from this PC</h2>
+          <div class="card">
+            <div class="setting"><span><b>From a file</b><small>A <code>.crx</code> or <code>.zip</code> file</small></span><button id="btn-extension-file" class="btn" type="button">Choose file</button></div>
+            <div class="setting"><span><b>From a folder</b><small>One that contains a <code>manifest.json</code>, for your own work</small></span><button id="btn-load-unpacked" class="btn" type="button">Choose folder</button></div>
+          </div>
+          <p class="hint">Extensions run on Microsoft's WebView2, which has most of what Chrome offers them but not all of it. An extension that depends on a missing part may work in part or not at all.</p>
+        </section>
+      </div>
+    </div>
+  </main>
+</template>

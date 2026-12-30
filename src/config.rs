@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use url::{form_urlencoded, Url};
 
 use crate::profiles::{Registry, DEFAULT_ID};
-use crate::types::{SearchEngine, SearchKeyword, NEWTAB_URL, SETTINGS_URL};
+use crate::types::{SearchEngine, SearchKeyword, EXTENSIONS_URL, NEWTAB_URL, SETTINGS_URL};
 
 const APP_DIR_NAME: &str = "brave-rust";
 pub const MAX_WALLPAPER_BYTES: usize = 8 * 1024 * 1024; // 8 MiB
@@ -126,6 +126,11 @@ impl AppConfig {
     }
 
     /// Extensions installed from the web store, unpacked.
+    /// What unfinished downloads need to go on.
+    pub fn downloads_dir(&self) -> PathBuf {
+        self.data_dir.join("downloads")
+    }
+
     pub fn extensions_dir(&self) -> PathBuf {
         self.data_dir.join("extensions")
     }
@@ -430,7 +435,7 @@ pub fn normalize_omnibox_input(input: &str, engine: &SearchEngine) -> String {
 
     // Brave's own addresses for things that live in the settings page here.
     match lower.trim_end_matches('/') {
-        "brave://extensions" => return format!("{SETTINGS_URL}/extensions"),
+        "brave://settings/extensions" => return EXTENSIONS_URL.to_string(),
         "brave://password-manager" | "brave://passwords" => {
             return format!("{SETTINGS_URL}/passwords")
         }

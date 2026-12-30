@@ -50,6 +50,16 @@ impl Trail {
         Self { past: all, future }
     }
 
+    /// Go on to a page the engine will not know, from the one that `engine` shows.
+    fn go_on(&mut self, engine: &EngineHistory) {
+        if engine.current < engine.urls.len() {
+            let (mut all, current) = self.merged(engine);
+            all.truncate(current + 1);
+            all.drain(..all.len().saturating_sub(LONGEST));
+            *self = Self { past: all, future: Vec::new() };
+        }
+    }
+
     fn absorb(&mut self, engine: &EngineHistory) {
         if engine.current < engine.urls.len() {
             let (all, current) = self.merged(engine);
@@ -63,6 +73,11 @@ impl TabState {
     pub fn set_history(&mut self, back: bool, forward: bool) {
         self.can_go_back = back || !self.trail.past.is_empty();
         self.can_go_forward = forward || (!back && !self.trail.future.is_empty());
+    }
+
+    /// What the engine would say about a page that the browser draws itself.
+    fn own_history(&self) -> EngineHistory {
+        EngineHistory { urls: vec![self.url.clone()], current: 0 }
     }
 
     /// Keep what `note` says and give the page's memory back.
@@ -162,11 +177,50 @@ impl BrowserApp {
         });
     }
 
+    /// The active page of a tab is about to be replaced by `next`. The engine remembers
+    /// websites, but not the browser's own pages, nor anything across them.
+    pub(super) fn remember_step(&mut self, tab_id: TabId, next: &str) {
+        let Some(tab) = self.tab_mut(tab_id).filter(|t| t.url != next) else {
+            return;
+        };
+        let is_ours = webview::is_builtin_page(next);
+        if tab.view.is_some() && !is_ours || webview::is_warning(&tab.url) {
+            return;
+        }
+        let before = tab.trail.clone();
+        let page = tab.own_history();
+        tab.trail.go_on(&page);
+        let expected = tab.trail.clone();
+        let Some(view) = tab.view.take() else {
+            return;
+        };
+        // What came before that page has to be asked for, so it stays a moment longer.
+        let _ = view.web.set_visible(false);
+        let finish = self.then(move |app, history: EngineHistory| {
+            let Some(tab) = app.tab_mut(tab_id) else {
+                return;
+            };
+            tab.leaving = None;
+            if tab.trail == expected {
+                tab.trail = before;
+                tab.trail.go_on(&history);
+            }
+        });
+        view.web.history(finish);
+        if let Some(tab) = self.tab_mut(tab_id) {
+            tab.leaving = Some(view);
+        }
+    }
+
     pub(super) fn go_through_history(&mut self, window_id: WindowId, back: bool) {
         let Some(tab) = self.windows.get(&window_id).and_then(|w| w.tabs.active_tab()) else {
             return;
         };
         let Some(web) = tab.view.as_ref().map(|v| &v.web) else {
+            if if back { tab.can_go_back } else { tab.can_go_forward } {
+                let (tab_id, page) = (tab.id, tab.own_history());
+                self.step_along_trail(tab_id, &page, back);
+            }
             return;
         };
         if if back { web.can_go_back() } else { web.can_go_forward() } {
@@ -238,6 +292,20 @@ mod tests {
         // An answer that makes no sense changes nothing.
         t.absorb(&engine("", 0));
         assert_eq!(t, trail("a b", ""));
+    }
+
+    #[test]
+    fn own_pages_take_their_place_among_websites() {
+        // From the new tab page to a, on to b, back to a and then to the settings.
+        let mut t = Trail::default();
+        t.go_on(&engine("newtab", 0));
+        assert_eq!(t, trail("newtab", ""));
+        t.go_on(&engine("a b", 0));
+        assert_eq!(t, trail("newtab a", ""));
+        // One step back, which leaves the settings ahead.
+        let (all, current) = t.merged(&engine("settings", 0));
+        assert_eq!((all[current].as_str(), current), ("settings", 2));
+        assert_eq!(Trail::around(all, 1), trail("newtab", "settings"));
     }
 
     #[test]

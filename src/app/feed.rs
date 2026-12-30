@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::shields::BlockKind;
+use crate::types::HistoryQuery;
 
 const FLUSH_AFTER: Duration = Duration::from_millis(150);
 /// Some pages change their title or address many times a second. Drawing that more often
@@ -328,8 +329,20 @@ impl BrowserApp {
         }
     }
 
-    pub(super) fn push_history(&self, window_id: WindowId, query: Option<&str>, limit: usize) {
-        let entries = self.storage.list_history(query, limit).unwrap_or_default();
-        self.emit_to(window_id, &UiEvent::HistoryList { entries });
+    pub(super) fn push_history(&self, window_id: WindowId, query: HistoryQuery) {
+        let entries = self.storage.find_visits(&query).unwrap_or_else(|e| {
+            log_error!("history could not be read: {e}");
+            Vec::new()
+        });
+        self.emit_to(window_id, &UiEvent::HistoryList { query, entries });
+    }
+
+    /// Tell the windows that show it.
+    pub(super) fn history_changed(&self) {
+        for win in self.windows.values() {
+            if win.shows_builtin("History") {
+                win.emit(&UiEvent::HistoryChanged);
+            }
+        }
     }
 }

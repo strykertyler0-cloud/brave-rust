@@ -9,8 +9,8 @@ pub mod sketch;
 mod windows;
 
 pub use downloads::{
-    begin_download, control_download, refuse_download, release_download, saved_at,
-    set_last_download_id, DownloadControl, DownloadOffer, DownloadProgress, EngineState,
+    begin_download, control_download, mark_as_downloaded, refuse_download, release_download,
+    saved_at, set_last_download_id, uses_proxy, DownloadControl, DownloadOffer, DownloadProgress, EngineState,
 };
 pub use extensions::{EngineExtension, ExtensionChange};
 pub use resources::{process_cost, CpuMeter, EngineProcess};
@@ -39,7 +39,7 @@ use crate::guard::{Guard, Route};
 use crate::shields::BlockKind;
 use crate::shortcuts::BrowserShortcut;
 use crate::types::{
-    ExtensionInfo, FieldRect, OverlayRect, CHROME_UI_ORIGIN, NEWTAB_URL, SETTINGS_URL,
+    ExtensionInfo, FieldRect, OverlayRect, CHROME_UI_ORIGIN, NEWTAB_URL,
 };
 use crate::ui;
 
@@ -230,6 +230,11 @@ pub fn copy_secret(owner: &Window, text: &str) -> bool {
 
 pub fn open_file(path: &std::path::Path) -> bool {
     windows::open_file(path)
+}
+
+/// Put a file in the recycle bin.
+pub fn recycle(path: &std::path::Path) -> bool {
+    windows::recycle(path)
 }
 
 /// Reveal a downloaded file in the OS file manager (`explorer.exe /select,<path>` on Windows).
@@ -428,6 +433,11 @@ pub struct ChildWebView {
 }
 
 impl ChildWebView {
+    /// Cookies for `url` and the name the engine gives itself, for a request of our own.
+    pub fn identity(&self, url: &str, done: impl FnOnce(String, String) + 'static) {
+        downloads::identity(&self.inner, url, done);
+    }
+
     /// Build the Chrome UI child WebView occupying `(0, 0, w, h)` at bottom z-order.
     #[allow(clippy::too_many_arguments)]
     pub fn create_chrome<FIpc, FShortcut>(
@@ -745,6 +755,7 @@ impl ChildWebView {
         clear_history: bool,
         clear_cache: bool,
         clear_cookies: bool,
+        since: Option<i64>,
         on_done: F,
     ) where
         F: FnOnce(Result<(), String>) + 'static,
@@ -754,6 +765,7 @@ impl ChildWebView {
             clear_history,
             clear_cache,
             clear_cookies,
+            since,
             on_done,
         );
     }
@@ -1043,24 +1055,29 @@ pub fn is_newtab_url(url: &str) -> bool {
 
 /// Title of a page the browser UI draws itself, or `None` for web pages.
 pub fn builtin_page_title(url: &str) -> Option<&'static str> {
-    let url = url.trim();
-    let is_settings = url
-        .get(..SETTINGS_URL.len())
-        .is_some_and(|start| start.eq_ignore_ascii_case(SETTINGS_URL))
-        && matches!(url.as_bytes().get(SETTINGS_URL.len()), None | Some(b'/'));
-    if is_newtab_url(url) {
-        Some("New Tab")
-    } else if url.starts_with("brave://insecure/") {
-        Some("Not encrypted")
-    } else if is_settings {
-        Some("Settings")
-    } else {
-        None
+    let (scheme, rest) = url.trim().split_at_checked("brave://".len())?;
+    if !scheme.eq_ignore_ascii_case("brave://") {
+        return None;
     }
+    let (page, rest) = rest.split_once('/').unwrap_or((rest, ""));
+    Some(match page.to_ascii_lowercase().as_str() {
+        "newtab" if rest.is_empty() => "New Tab",
+        "insecure" if !rest.is_empty() => "Not encrypted",
+        "settings" => "Settings",
+        "history" => "History",
+        "downloads" => "Downloads",
+        "extensions" => "Extensions",
+        _ => return None,
+    })
 }
 
 pub fn is_builtin_page(url: &str) -> bool {
     builtin_page_title(url).is_some()
+}
+
+/// The question that stands in for an unencrypted page. It is never gone back to.
+pub fn is_warning(url: &str) -> bool {
+    builtin_page_title(url) == Some("Not encrypted")
 }
 
 /// Returns `true` for internal UI, New Tab Page, or non-network schemes that
@@ -1101,6 +1118,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn files_go_to_the_recycle_bin() {
+        let path = std::env::temp_dir().join(format!("brave_rust_bin_{}.txt", std::process::id()));
+        assert!(!super::recycle(&path), "there is no such file");
+        // Not on somebody's own computer, whose bin this would fill.
+        if std::env::var_os("CI").is_some() {
+            std::fs::write(&path, "text").unwrap();
+            assert!(super::recycle(&path));
+            assert!(!path.exists());
+        }
+    }
+
+    #[test]
     fn maps_newtab_and_internal_urls_cleanly() {
         assert!(is_newtab_url("brave://newtab"));
         assert!(is_newtab_url(" BRAVE://newtab/ "));
@@ -1109,6 +1138,11 @@ mod tests {
         assert!(is_builtin_page("brave://settings"));
         assert!(is_builtin_page("Brave://settings/passwords"));
         assert!(!is_builtin_page("brave://settings.evil.com"));
+        assert_eq!(builtin_page_title("brave://history/yesterday"), Some("History"));
+        assert_eq!(builtin_page_title("brave://extensions"), Some("Extensions"));
+        assert_eq!(builtin_page_title("brave://newtab/"), Some("New Tab"));
+        assert_eq!(builtin_page_title("brave://flags"), None);
+        assert_eq!(builtin_page_title("brävé://history"), None);
         assert!(!is_builtin_page("https://brave.com/settings"));
 
         assert!(is_internal_or_chrome_url("http://chrome-ui.app/index.html"));

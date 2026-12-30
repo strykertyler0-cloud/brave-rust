@@ -1,0 +1,28 @@
+<template id="tpl-history">
+  <main id="history" class="page own" aria-labelledby="history-title" hidden>
+    <nav class="rail" aria-label="History">
+      <h1 id="history-title">History</h1>
+      <div id="history-ranges" class="rail-list"></div>
+      <div class="rail-foot"><button id="history-delete-data" type="button"><svg aria-hidden="true"><use href="#i-trash" /></svg><span>Delete browsing data</span></button></div>
+    </nav>
+    <div id="history-body" class="own-body">
+      <div class="own-head">
+        <div id="history-tools" class="own-tools">
+          <div class="find-box big"><svg aria-hidden="true"><use href="#i-search" /></svg><input id="history-filter" type="search" spellcheck="false" placeholder="Search history" aria-label="Search history" /></div>
+          <div id="history-view" class="seg" role="radiogroup" aria-label="Arrange history"><button type="button" role="radio" data-value="time">By time</button><button type="button" role="radio" data-value="site">By site</button></div>
+        </div>
+        <div id="history-chosen" class="own-tools chosen-bar" role="toolbar" aria-label="Selected pages" hidden>
+          <button id="history-unselect" class="tool" type="button" title="Clear selection (Esc)" aria-label="Clear selection"><svg><use href="#i-close" /></svg></button>
+          <b id="history-count" role="status"></b>
+          <button id="history-open" class="btn" type="button">Open in tabs</button>
+          <button id="history-remove" class="btn danger" type="button">Delete from history</button>
+        </div>
+      </div>
+      <p id="history-private" class="note" hidden>Pages you open in this private window are not added to history.</p>
+      <div id="history-list"></div>
+      <p id="history-empty" class="empty" hidden></p>
+      <div id="history-more" class="more-mark" aria-hidden="true"></div>
+    </div>
+  </main>
+</template>
+

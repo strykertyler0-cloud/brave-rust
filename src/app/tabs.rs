@@ -3,7 +3,7 @@
 use super::pages::PageView;
 use super::strip::{TabState, GROUP_COLORS};
 use super::*;
-use crate::types::{ClosedTabInfo, GroupId, TabSleepState, SETTINGS_URL};
+use crate::types::{ClosedTabInfo, GroupId, TabSleepState};
 
 const MAX_CLOSED_TABS: usize = 25;
 const MAX_SESSION_NAME: usize = 60;
@@ -161,17 +161,23 @@ impl BrowserApp {
         }
     }
 
-    /// Show the settings page, in the tab that already has it if there is one.
     pub(super) fn open_settings(&mut self, window_id: WindowId, section: &str) {
-        let url = if section.is_empty() {
-            SETTINGS_URL.to_string()
-        } else {
-            format!("{SETTINGS_URL}/{section}")
+        self.open_builtin(window_id, "settings", section);
+    }
+
+    /// Show one of the browser's own pages, in the tab that has it if there is one.
+    pub(super) fn open_builtin(&mut self, window_id: WindowId, page: &str, section: &str) {
+        let mut url = format!("brave://{page}");
+        let Some(title) = webview::builtin_page_title(&url) else {
+            return;
         };
+        if !section.is_empty() {
+            url = format!("{url}/{section}");
+        }
         let Some(win) = self.windows.get(&window_id) else {
             return;
         };
-        let open = win.tabs.iter().find(|t| t.url.starts_with(SETTINGS_URL));
+        let open = win.tabs.iter().find(|t| webview::builtin_page_title(&t.url) == Some(title));
         let blank = win.tabs.active_tab().filter(|t| webview::is_newtab_url(&t.url));
         match open.or(blank).map(|t| t.id) {
             Some(id) => {

@@ -31,7 +31,7 @@ impl BrowserApp {
         } else {
             UiEvent::NtpData {
                 frequent: self.storage.list_frequent(FREQUENT_PAGES).unwrap_or_default(),
-                recent: self.storage.list_history(None, RECENT_PAGES).unwrap_or_default(),
+                recent: self.storage.recent_pages(RECENT_PAGES).unwrap_or_default(),
                 restorable_tabs: self.previous_session.iter().map(|w| w.tabs.len()).sum(),
             }
         }

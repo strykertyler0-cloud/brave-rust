@@ -8,6 +8,7 @@ pub mod config;
 mod downloads;
 mod engine_prefs;
 mod extensions;
+mod fetch;
 mod guard;
 #[cfg(test)]
 mod icon;
@@ -23,7 +24,9 @@ pub mod setup;
 mod shields;
 mod shortcuts;
 mod storage;
+mod store;
 mod types;
 mod ui;
+mod updates;
 mod weather;
 mod webview;

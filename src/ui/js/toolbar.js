@@ -7,7 +7,6 @@
   $('btn-home').onauxclick = (e) => { if (e.button === 1) follow(NEWTAB, e); };
   $('btn-reload').onclick = () => send(activeTab()?.is_loading ? 'stop_loading' : 'reload');
   $('btn-star').onclick = () => send('toggle_current_bookmark');
-  $('btn-downloads').onclick = () => togglePanel('downloads');
   $('btn-shields').onclick = () => togglePop('shields');
   $('btn-zoom').onclick = () => togglePop('zoom');
   $('btn-tab-search').onclick = () => togglePanel('tabs');
@@ -27,6 +26,8 @@
     }, svg(icon));
     zoomValue.id = 'menu-zoom-value';
     return [
+      updateMenuItem(),
+      updateMenuItem() && '-',
       ['i-plus', 'New tab', () => send('new_tab'), keyOf('new_tab')],
       ['i-window', 'New window', () => send('new_window'), keyOf('new_window')],
       ['i-private', 'New private window', () => send('new_private_window'), keyOf('private_window')],
@@ -37,10 +38,10 @@
         : ['i-split', 'Split view', () => send('split_with'), keyOf('split_view'), !page],
       '-',
       ['i-bookmarks', 'Bookmarks', () => togglePanel('bookmarks'), keyOf('bookmarks')],
-      ['i-history', 'History', () => togglePanel('history'), keyOf('history')],
-      ['i-download', 'Downloads', () => togglePanel('downloads'), keyOf('downloads')],
+      ['i-history', 'History', () => openBuiltin('history'), keyOf('history')],
+      ['i-download', 'Downloads', () => openBuiltin('downloads'), keyOf('downloads')],
       ['i-key', 'Passwords', () => openSettings('passwords')],
-      ['i-puzzle', 'Extensions', () => openSettings('extensions')],
+      ['i-puzzle', 'Extensions', () => openBuiltin('extensions')],
       '-',
       h('div', { class: 'zoom' },
         h('span', null, 'Zoom'),
@@ -182,12 +183,12 @@
     $('btn-zoom').hidden = S.zoom === 100 && pops.zoom.hidden;
     setText($('btn-zoom'), label);
     setText($('zoom-value'), label);
-    setText($('set-zoom'), label);
+    if (built.has('settings')) setText($('set-zoom'), label);
     const inMenu = document.getElementById('menu-zoom-value');
     if (inMenu) setText(inMenu, label);
   }
-  for (const id of ['zoom-out', 'set-zoom-out']) document.getElementById(id).onclick = () => send('set_zoom', { delta: -10 });
-  for (const id of ['zoom-in', 'set-zoom-in']) document.getElementById(id).onclick = () => send('set_zoom', { delta: 10 });
+  $('zoom-out').onclick = () => send('set_zoom', { delta: -10 });
+  $('zoom-in').onclick = () => send('set_zoom', { delta: 10 });
   $('zoom-reset').onclick = () => { send('set_zoom', { delta: 0 }); closePop('zoom'); };
 
   // ---------------------------------------------------------------- pick lists (address bar, palette)
@@ -252,7 +253,7 @@
     const insecure = !isTyping && onPage() && url.startsWith('http:');
     const searches = isTyping ? !looksLikeAddress(typed) : isNewTab(url);
     const icon = searches ? engineIcon() : isTyping ? 'i-globe'
-      : insecure ? 'i-warning' : onPage() ? 'i-lock' : 'i-settings';
+      : insecure ? 'i-warning' : onPage() ? 'i-lock' : PAGE_ICONS[pageOf(url)] || 'i-warning';
     $('omnibox-icon-use').setAttribute('href', `#${icon}`);
     $('omnibox-icon').classList.toggle('insecure', insecure);
     $('omnibox-icon').disabled = !searches;
@@ -280,7 +281,7 @@
     }
     if (isInsecure(url)) url = url.slice(INSECURE.length);
     omni.value = url;
-    const u = isSettings(url) ? null : parseUrl(url);
+    const u = pageOf(url) ? null : parseUrl(url);
     if (!u || !u.host) { display.replaceChildren(h('b', null, url)); return; }
     const rest = url.slice(url.indexOf(u.host) + u.host.length).replace(/^\/$/, '');
     let tail = rest;
@@ -431,8 +432,10 @@
       ['i-sleep', 'Put background tabs to sleep', () => send('sleep_inactive_tabs')],
       ['i-tabs-side', 'Tabs and sessions', () => togglePanel('tabs'), keyOf('search_tabs')],
       ['i-bookmarks', 'Bookmarks', () => togglePanel('bookmarks'), keyOf('bookmarks')],
-      ['i-history', 'History', () => togglePanel('history'), keyOf('history')],
-      ['i-download', 'Downloads', () => togglePanel('downloads'), keyOf('downloads')],
+      ['i-history', 'History', () => openBuiltin('history'), keyOf('history')],
+      ['i-download', 'Downloads', () => openBuiltin('downloads'), keyOf('downloads')],
+      ['i-puzzle', 'Extensions', () => openBuiltin('extensions')],
+      ['i-up', 'Look for updates', () => { openSettings('about'); send('check_for_updates'); }],
       ...SECTIONS.map(([section, icon, label]) => [icon, `Settings: ${label}`, () => openSettings(section)]),
       ...S.profiles.filter((p) => !p.is_current).map((p) => ['i-user', `Open profile ${p.name}`, () => send('open_profile', { id: p.id })]),
       ['i-tabs-side', vertical ? 'Move tabs to the top' : 'Move tabs to the side', () => pushSettings({ tab_layout: vertical ? 'top' : 'vertical' })],

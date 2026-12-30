@@ -167,18 +167,21 @@ impl BrowserApp {
         }
     }
 
+    /// Delete what is newer than `hours`, or everything.
     pub(super) fn delete_browsing_data(
         &mut self,
         window_id: WindowId,
         history: bool,
         cache: bool,
         cookies: bool,
+        hours: Option<u32>,
     ) {
+        let since = hours.map(|h| unix_now() - i64::from(h) * 3600);
         let mut is_history_gone = true;
         if history && !self.is_private(window_id) {
-            is_history_gone = self.stored(self.storage.clear_history());
+            is_history_gone = self.stored(self.storage.clear_history(since));
             is_history_gone &= self.forget_sessions();
-            self.push_history(window_id, None, 100);
+            self.history_changed();
         }
         let chosen = [(history, "history"), (cache, "cache"), (cookies, "cookies")];
         let names: Vec<_> = chosen.iter().filter(|(on, _)| *on).map(|(_, n)| *n).collect();
@@ -186,7 +189,13 @@ impl BrowserApp {
             self.say(window_id, "Nothing selected to delete");
             return;
         }
-        let cleared = format!("Deleted {}", names.join(", "));
+        let when = match hours {
+            None => String::new(),
+            Some(1) => " from the last hour".to_string(),
+            Some(h) if h <= 48 => format!(" from the last {h} hours"),
+            Some(h) => format!(" from the last {} days", h / 24),
+        };
+        let cleared = format!("Deleted {}{when}", names.join(", "));
         let done = self.then(move |app, result: Result<(), String>| {
             let message = match result {
                 Ok(()) if is_history_gone => cleared,
@@ -196,7 +205,7 @@ impl BrowserApp {
             app.emit_to(window_id, &UiEvent::BrowsingDataCleared { message });
         });
         if let Some(win) = self.windows.get(&window_id) {
-            win.chrome.clear_browsing_data(history, cache, cookies, done);
+            win.chrome.clear_browsing_data(history, cache, cookies, since, done);
         }
     }
 }

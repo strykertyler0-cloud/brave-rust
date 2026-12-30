@@ -452,12 +452,13 @@
   ], $('btn-split'));
 
   // A press in a built-in page beside a website turns to that side first.
-  for (const el of all('.page')) {
+  function watchPresses(el) {
     el.addEventListener('pointerdown', () => {
       const tab = builtinTab();
       if (tab && tab.id !== S.activeId) send('select_tab', { tab_id: tab.id });
     }, true);
   }
+  for (const el of all('.page')) watchPresses(el);
 
   // ---------------------------------------------------------------- tabs panel
 
@@ -465,9 +466,10 @@
 
   /** Measure only while somebody looks. */
   function watchResources() {
+    const watching = S.panel === 'tabs' || (shownPages().has('settings') && made.settings?.showsCosts());
+    if (watching === !!resourceTimer) return;
     clearInterval(resourceTimer);
     resourceTimer = 0;
-    const watching = S.panel === 'tabs' || (settingsShown && currentSection() === 'performance');
     if (!watching) return;
     const ask = () => { if (!document.hidden) send('list_tab_resources'); };
     ask();

@@ -19,6 +19,8 @@ const MAX_FILES: usize = 20_000;
 const MAX_ICON: u64 = 256 * 1024;
 const MAX_KEY: usize = 8 * 1024;
 const STORE_TIMEOUT: Duration = Duration::from_secs(90);
+/// How the list of permissions names extensions such as VPNs.
+pub const USES_PROXY: &str = "Decide which servers your connection goes through";
 
 /// A package that is unpacked but not yet approved by the user.
 #[derive(Debug, Clone)]
@@ -446,7 +448,7 @@ fn permissions(manifest: &Value) -> Vec<String> {
     const KNOWN: &[(&str, &str)] = &[
         ("debugger", "Control pages through the developer tools"),
         ("nativeMessaging", "Exchange messages with programs on this PC"),
-        ("proxy", "Decide which servers your connection goes through"),
+        ("proxy", USES_PROXY),
         ("history", "Read and change your browsing history"),
         ("cookies", "Read and change cookies"),
         ("webRequest", "See the requests that pages make"),

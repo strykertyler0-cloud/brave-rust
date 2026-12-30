@@ -7,14 +7,16 @@ use rusqlite::{params, Connection, OptionalExtension, Result};
 
 use crate::types::{
     AppSettings, AutocompleteSource, AutocompleteSuggestion, Bookmark, DownloadItem, DownloadState,
-    HistoryEntry, SavedLogin, SavedSession, SessionWindow, ShieldStats, SitePermission,
+    HistoryEntry, HistoryQuery, SavedLogin, SavedSession, SessionWindow, ShieldStats, SitePermission,
 };
 
 const DEFAULT_BOOKMARK_FOLDER: &str = "Bookmarks Bar";
 const SETTINGS_KEY: &str = "app_settings";
 const SESSION_KEY: &str = "last_session";
 /// Raise this together with a step in `migrate` when a table's columns change.
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
+/// The local day a time belongs to, such as 20261230.
+const DAY_OF: &str = "CAST(strftime('%Y%m%d', ?1, 'unixepoch', 'localtime') AS INTEGER)";
 const MAX_DOWNLOADS: i64 = 500;
 
 pub struct Storage {
@@ -74,6 +76,16 @@ impl Storage {
                 ON history (last_visited_at DESC);
             CREATE INDEX IF NOT EXISTS idx_history_visit_rank
                 ON history (visit_count DESC, last_visited_at DESC);
+            -- One row for each page and day, for the history page.
+            CREATE TABLE IF NOT EXISTS visits (
+                id INTEGER PRIMARY KEY,
+                page INTEGER NOT NULL,
+                day INTEGER NOT NULL,
+                visited_at INTEGER NOT NULL,
+                UNIQUE (page, day)
+            );
+            CREATE INDEX IF NOT EXISTS idx_visits_time
+                ON visits (visited_at DESC, id DESC);
 
             CREATE TABLE IF NOT EXISTS shields_exceptions (
                 domain TEXT PRIMARY KEY,
@@ -143,12 +155,21 @@ impl Storage {
         self.migrate()
     }
 
-    /// Every table so far is created whole, so there is nothing to convert yet. The
-    /// number is recorded so that a later version can tell what it is looking at.
     fn migrate(&self) -> Result<()> {
         let found: i64 = self
             .conn
             .pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if found < 6 {
+            // Before 0.6 only the last visit to a page was kept.
+            self.conn.execute(
+                &format!(
+                    "INSERT OR IGNORE INTO visits (page, day, visited_at)
+                     SELECT id, {DAY_OF}, last_visited_at FROM history"
+                )
+                .replace("?1", "last_visited_at"),
+                [],
+            )?;
+        }
         if found < SCHEMA_VERSION {
             self.conn
                 .pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -189,6 +210,8 @@ impl Storage {
                     save_path,
                     bytes_per_second: 0,
                     seconds_left: None,
+                    connections: 0,
+                    open_when_done: false,
                 })
             })?
             .collect()
@@ -491,78 +514,85 @@ impl Storage {
     // History
     // -------------------------------------------------------------------------
 
-    pub fn record_visit(&self, title: &str, url: &str) -> Result<HistoryEntry> {
-        let now = unix_timestamp();
-        let clean_title = if title.trim().is_empty() { url } else { title.trim() };
-
-        {
-            let mut stmt = self.conn.prepare_cached(
-                "INSERT INTO history (title, url, visit_count, last_visited_at)
-                 VALUES (?1, ?2, 1, ?3)
-                 ON CONFLICT(url) DO UPDATE SET
-                    title = CASE WHEN excluded.title != '' THEN excluded.title ELSE history.title END,
-                    visit_count = history.visit_count + 1,
-                    last_visited_at = excluded.last_visited_at",
-            )?;
-            stmt.execute(params![clean_title, url, now])?;
-        }
-
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT id, title, url, visit_count, last_visited_at FROM history WHERE url = ?1",
-        )?;
-        stmt.query_row(params![url], |row| {
-            Ok(HistoryEntry {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                url: row.get(2)?,
-                visit_count: row.get(3)?,
-                last_visited_at: row.get(4)?,
-            })
-        })
+    pub fn record_visit(&self, title: &str, url: &str) -> Result<()> {
+        self.record_visit_at(title, url, unix_timestamp())
     }
 
-    pub fn list_history(&self, query: Option<&str>, limit: usize) -> Result<Vec<HistoryEntry>> {
-        let limit = limit.clamp(1, 500) as i64;
-        let filter = query.map(str::trim).filter(|q| !q.is_empty());
+    fn record_visit_at(&self, title: &str, url: &str, at: i64) -> Result<()> {
+        let title = if title.trim().is_empty() { url } else { title.trim() };
+        let mut stmt = self.conn.prepare_cached(
+            "INSERT INTO history (title, url, visit_count, last_visited_at)
+             VALUES (?1, ?2, 1, ?3)
+             ON CONFLICT(url) DO UPDATE SET
+                title = excluded.title,
+                visit_count = history.visit_count + 1,
+                last_visited_at = excluded.last_visited_at
+             RETURNING id",
+        )?;
+        let page: i64 = stmt.query_row(params![title, url, at], |row| row.get(0))?;
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "INSERT INTO visits (page, day, visited_at) VALUES (?2, {DAY_OF}, ?1)
+             ON CONFLICT(page, day) DO UPDATE SET visited_at = excluded.visited_at"
+        ))?;
+        stmt.execute(params![at, page]).map(drop)
+    }
 
-        if let Some(q) = filter {
-            let pattern = format!("%{}%", escape_like(q));
-            let mut stmt = self.conn.prepare_cached(
-                "SELECT id, title, url, visit_count, last_visited_at
-                 FROM history
-                 WHERE title LIKE ?1 ESCAPE '\\'
-                    OR url LIKE ?1 ESCAPE '\\'
-                 ORDER BY last_visited_at DESC, visit_count DESC
-                 LIMIT ?2",
-            )?;
-            let rows = stmt.query_map(params![pattern, limit], |row| {
-                Ok(HistoryEntry {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
-                    url: row.get(2)?,
-                    visit_count: row.get(3)?,
-                    last_visited_at: row.get(4)?,
-                })
-            })?;
-            rows.collect()
-        } else {
-            let mut stmt = self.conn.prepare_cached(
-                "SELECT id, title, url, visit_count, last_visited_at
-                 FROM history
-                 ORDER BY last_visited_at DESC, id DESC
-                 LIMIT ?1",
-            )?;
-            let rows = stmt.query_map(params![limit], |row| {
-                Ok(HistoryEntry {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
-                    url: row.get(2)?,
-                    visit_count: row.get(3)?,
-                    last_visited_at: row.get(4)?,
-                })
-            })?;
-            rows.collect()
+    pub fn rename_page(&self, url: &str, title: &str) -> Result<()> {
+        let mut stmt = self.conn.prepare_cached("UPDATE history SET title = ?2 WHERE url = ?1")?;
+        stmt.execute([url, title.trim()]).map(drop)
+    }
+
+    /// The pages visited last, each of them once.
+    pub fn recent_pages(&self, limit: usize) -> Result<Vec<HistoryEntry>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, title, url, visit_count, last_visited_at
+             FROM history
+             ORDER BY last_visited_at DESC, id DESC
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit.clamp(1, 500) as i64], history_entry)?;
+        rows.collect()
+    }
+
+    /// One page of the visits that match, newest first. Every word has to be in the
+    /// title or the address; `site:example.com` stands for everything on that site.
+    pub fn find_visits(&self, query: &HistoryQuery) -> Result<Vec<HistoryEntry>> {
+        let mut sql = String::from(
+            "SELECT v.id, h.title, h.url, h.visit_count, v.visited_at
+             FROM visits v JOIN history h ON h.id = v.page
+             WHERE v.visited_at >= ?1 AND v.visited_at < ?2
+               AND (v.visited_at, v.id) < (?3, ?4)",
+        );
+        let (at, id) = query.before.unwrap_or((i64::MAX, i64::MAX));
+        let mut values: Vec<rusqlite::types::Value> = vec![
+            query.since.unwrap_or(0).into(),
+            query.until.unwrap_or(i64::MAX).into(),
+            at.into(),
+            id.into(),
+        ];
+        for word in query.text.split_whitespace().take(8) {
+            let n = values.len() + 1;
+            if let Some(site) = word.strip_prefix("site:").filter(|s| !s.is_empty()) {
+                let site = escape_like(site);
+                let is_there: Vec<_> = (n..n + 4).map(|n| format!("h.url LIKE ?{n} ESCAPE '\\'")).collect();
+                sql += &format!(" AND ({})", is_there.join(" OR "));
+                for (sub, port) in [("", ""), ("%.", ""), ("", ":%"), ("%.", ":%")] {
+                    values.push(format!("http%://{sub}{site}{port}/%").into());
+                }
+            } else {
+                sql += &format!(
+                    " AND (h.title LIKE ?{n} ESCAPE '\\' OR h.url LIKE ?{n} ESCAPE '\\')"
+                );
+                values.push(format!("%{}%", escape_like(word)).into());
+            }
         }
+        sql += &format!(
+            " ORDER BY v.visited_at DESC, v.id DESC LIMIT {}",
+            query.limit.clamp(1, 500)
+        );
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(values), history_entry)?;
+        rows.collect()
     }
 
     /// Most visited pages first, for the New Tab Page.
@@ -573,29 +603,43 @@ impl Storage {
              ORDER BY visit_count DESC, last_visited_at DESC
              LIMIT ?1",
         )?;
-        let rows = stmt.query_map(params![limit.clamp(1, 50) as i64], |row| {
-            Ok(HistoryEntry {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                url: row.get(2)?,
-                visit_count: row.get(3)?,
-                last_visited_at: row.get(4)?,
-            })
-        })?;
+        let rows = stmt.query_map(params![limit.clamp(1, 50) as i64], history_entry)?;
         rows.collect()
     }
 
-    pub fn delete_history_entry(&self, id: i64) -> Result<bool> {
-        let mut stmt = self
-            .conn
-            .prepare_cached("DELETE FROM history WHERE id = ?1")?;
-        let changed = stmt.execute(params![id])?;
-        Ok(changed > 0)
+    pub fn delete_visits(&self, ids: &[i64]) -> Result<()> {
+        let change = self.conn.unchecked_transaction()?;
+        {
+            let mut stmt = self.conn.prepare_cached("DELETE FROM visits WHERE id = ?1")?;
+            for id in ids {
+                stmt.execute([id])?;
+            }
+        }
+        self.forget_unvisited_pages()?;
+        change.commit()
     }
 
-    pub fn clear_history(&self) -> Result<()> {
-        self.conn.execute("DELETE FROM history", [])?;
-        Ok(())
+    /// Delete what was visited after `since`, or everything.
+    pub fn clear_history(&self, since: Option<i64>) -> Result<()> {
+        let change = self.conn.unchecked_transaction()?;
+        match since {
+            Some(since) => {
+                self.conn.execute("DELETE FROM visits WHERE visited_at >= ?1", [since])?;
+                self.forget_unvisited_pages()?;
+            }
+            None => self.conn.execute_batch("DELETE FROM visits; DELETE FROM history;")?,
+        }
+        change.commit()
+    }
+
+    /// Bring the pages in line with the visits that are left.
+    fn forget_unvisited_pages(&self) -> Result<()> {
+        self.conn.execute_batch(
+            "DELETE FROM history WHERE id NOT IN (SELECT page FROM visits);
+             UPDATE history SET last_visited_at = latest.at
+             FROM (SELECT page, MAX(visited_at) AS at FROM visits GROUP BY page) AS latest
+             WHERE latest.page = history.id AND latest.at != history.last_visited_at;",
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -909,6 +953,16 @@ impl Storage {
     }
 }
 
+fn history_entry(row: &rusqlite::Row) -> Result<HistoryEntry> {
+    Ok(HistoryEntry {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        url: row.get(2)?,
+        visit_count: row.get(3)?,
+        last_visited_at: row.get(4)?,
+    })
+}
+
 fn unix_timestamp() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1040,42 +1094,69 @@ mod tests {
         assert!(db.list_bookmarks().unwrap().is_empty());
     }
 
-    #[test]
-    fn history_crud_and_search_work() {
-        let db = Storage::open_in_memory().unwrap();
-        let h1 = db.record_visit("GitHub", "https://github.com").unwrap();
-        assert_eq!(h1.visit_count, 1);
-
-        let h2 = db.record_visit("GitHub Home", "https://github.com").unwrap();
-        assert_eq!(h2.visit_count, 2);
-        assert_eq!(h2.title, "GitHub Home");
-
-        db.record_visit("Docs.rs", "https://docs.rs").unwrap();
-        assert_eq!(db.list_history(None, 20).unwrap().len(), 2);
-
-        let filtered = db.list_history(Some("docs"), 20).unwrap();
-        assert_eq!(filtered.len(), 1);
-        assert_eq!(filtered[0].url, "https://docs.rs");
-
-        db.clear_history().unwrap();
-        assert!(db.list_history(None, 20).unwrap().is_empty());
+    /// Titles of the visits that match, newest first.
+    fn found(db: &Storage, text: &str) -> Vec<String> {
+        let query = HistoryQuery { text: text.to_string(), limit: 50, ..HistoryQuery::default() };
+        db.find_visits(&query).unwrap().into_iter().map(|e| e.title).collect()
     }
 
     #[test]
-    fn search_ignores_ascii_case_and_single_entries_can_be_deleted() {
+    fn a_page_is_listed_once_for_each_day() {
         let db = Storage::open_in_memory().unwrap();
-        let entry = db
-            .record_visit("The Rust Book", "https://doc.rust-lang.org/Book/")
-            .unwrap();
-        db.record_visit("100% pure", "https://example.org/a_b").unwrap();
-        assert_eq!(db.list_history(Some("RUST BOOK"), 20).unwrap().len(), 1);
-        assert_eq!(db.list_history(Some("/book/"), 20).unwrap().len(), 1);
-        assert_eq!(db.list_history(Some("0%"), 20).unwrap().len(), 1);
-        assert_eq!(db.autocomplete("rUsT", 5).unwrap().len(), 1);
+        let noon = 1_790_000_000 / 86_400 * 86_400 + 43_200;
+        db.record_visit_at("GitHub", "https://github.com/", noon).unwrap();
+        db.record_visit_at("GitHub Home", "https://github.com/", noon + 60).unwrap();
+        db.record_visit_at("Docs.rs", "https://docs.rs/", noon + 120).unwrap();
+        db.record_visit_at("GitHub Home", "https://github.com/", noon + 86_400).unwrap();
+        assert_eq!(found(&db, ""), ["GitHub Home", "Docs.rs", "GitHub Home"]);
 
-        assert!(db.delete_history_entry(entry.id).unwrap());
-        assert!(!db.delete_history_entry(entry.id).unwrap());
-        assert_eq!(db.list_history(None, 20).unwrap().len(), 1);
+        let recent = db.recent_pages(20).unwrap();
+        assert_eq!(recent.len(), 2);
+        assert_eq!((recent[0].title.as_str(), recent[0].visit_count), ("GitHub Home", 3));
+
+        // Page by page, and within a time.
+        let first = HistoryQuery { limit: 1, ..HistoryQuery::default() };
+        let one = db.find_visits(&first).unwrap().remove(0);
+        let next = HistoryQuery { before: Some((one.last_visited_at, one.id)), ..first.clone() };
+        assert_eq!(db.find_visits(&next).unwrap()[0].title, "Docs.rs");
+        let day = HistoryQuery { until: Some(noon + 100), limit: 9, ..HistoryQuery::default() };
+        assert_eq!(db.find_visits(&day).unwrap().len(), 1);
+
+        // Without its last visit, the page counts as visited the day before.
+        db.delete_visits(&[one.id]).unwrap();
+        assert_eq!(found(&db, ""), ["Docs.rs", "GitHub Home"]);
+        assert_eq!(db.recent_pages(20).unwrap()[0].title, "Docs.rs");
+        db.clear_history(Some(noon + 100)).unwrap();
+        assert_eq!(found(&db, ""), ["GitHub Home"]);
+        db.clear_history(None).unwrap();
+        assert!(found(&db, "").is_empty() && db.recent_pages(20).unwrap().is_empty());
+    }
+
+    #[test]
+    fn history_is_searched_by_words_and_sites() {
+        let db = Storage::open_in_memory().unwrap();
+        db.record_visit("Loading", "https://doc.rust-lang.org/Book/").unwrap();
+        db.rename_page("https://doc.rust-lang.org/Book/", "The Rust Book").unwrap();
+        db.record_visit("100% pure", "https://example.org/a_b").unwrap();
+        db.record_visit("My site", "http://localhost:3000/x").unwrap();
+        db.record_visit("Not that site", "https://rust-lang.org.example.com/").unwrap();
+        assert_eq!(found(&db, "book RUST"), ["The Rust Book"]);
+        assert_eq!(found(&db, "/book/"), ["The Rust Book"]);
+        assert_eq!(found(&db, "0%"), ["100% pure"]);
+        assert_eq!(found(&db, "site:rust-lang.org"), ["The Rust Book"]);
+        assert_eq!(found(&db, "site:doc.rust-lang.org book"), ["The Rust Book"]);
+        assert_eq!(found(&db, "site:localhost"), ["My site"]);
+        assert!(found(&db, "site:rust-lang.org pure").is_empty());
+        assert_eq!(db.autocomplete("rUsT", 5).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn history_from_before_the_visits_is_taken_over() {
+        let db = Storage::open_in_memory().unwrap();
+        db.record_visit("Old", "https://old.example/").unwrap();
+        db.conn.execute_batch("DELETE FROM visits; PRAGMA user_version = 5;").unwrap();
+        db.init_schema().unwrap();
+        assert_eq!(found(&db, ""), ["Old"]);
     }
 
     #[test]
@@ -1250,6 +1331,8 @@ mod tests {
             exists: false,
             bytes_per_second: 9,
             seconds_left: Some(1),
+            connections: 0,
+            open_when_done: false,
         };
         db.save_download(&item).unwrap();
         let found = db.list_downloads().unwrap().remove(0);

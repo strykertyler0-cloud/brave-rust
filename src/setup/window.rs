@@ -11,14 +11,12 @@ use tao::platform::run_return::EventLoopExtRunReturn;
 use tao::window::{Theme, Window, WindowBuilder};
 
 use super::{Installed, Look, Mode, Options, Step, VERSION};
-use crate::types::TOOLBAR_HEIGHT;
+use crate::types::{TOOLBAR_HEIGHT, TOP_TABS_HEIGHT};
 use crate::webview::{self, Appearance, ChildWebView, WebViewProfilePool};
 use crate::{notes, ui};
 
 const WIDTH: f64 = 900.0;
 const HEIGHT: f64 = 600.0;
-/// `--sidebar-w` in `setup.css`.
-const SIDEBAR: f64 = 200.0;
 const INSET: f64 = 6.0;
 const CORNER: f64 = 8.0;
 /// How long one step takes when nothing is really done.
@@ -118,8 +116,8 @@ fn show(mode: &Mode, mut pool: WebViewProfilePool) -> Option<i32> {
     }
     let look = appearance(window.theme() == Theme::Dark);
     webview::apply_window_polish(&window, look);
-    let top = f64::from(TOOLBAR_HEIGHT);
-    let page = (SIDEBAR, top, WIDTH - SIDEBAR - INSET, HEIGHT - top - INSET);
+    let top = f64::from(TOOLBAR_HEIGHT + TOP_TABS_HEIGHT);
+    let page = (INSET, top, WIDTH - 2.0 * INSET, HEIGHT - top - INSET);
     webview::sketch::begin_plain(&window, look, page, CORNER);
     window.set_visible(true);
 

@@ -4,7 +4,15 @@
 use crate::types::{AppSettings, UiEvent};
 
 const CHROME_HTML: &str = include_str!("chrome.html");
-const CHROME_CSS: &str = include_str!("chrome.css");
+/// The pages of the browser itself, inert until they are opened.
+const PAGES_HTML: &str = concat!(
+    include_str!("pages/settings.html"),
+    include_str!("pages/history.html"),
+    include_str!("pages/downloads.html"),
+    include_str!("pages/extensions.html"),
+);
+const PAGES_SLOT: &str = "<!--pages-->";
+const CHROME_CSS: &str = concat!(include_str!("chrome.css"), include_str!("pages.css"));
 /// One script in one scope, kept in a file per area.
 const CHROME_JS: &str = concat!(
     include_str!("js/head.js"),
@@ -12,7 +20,11 @@ const CHROME_JS: &str = concat!(
     include_str!("js/tabs.js"),
     include_str!("js/toolbar.js"),
     include_str!("js/panels.js"),
+    include_str!("js/downloads.js"),
+    include_str!("js/history.js"),
     include_str!("js/extensions.js"),
+    include_str!("js/markdown.js"),
+    include_str!("js/updates.js"),
     include_str!("js/settings.js"),
     include_str!("js/passwords.js"),
     include_str!("js/newtab.js"),
@@ -22,6 +34,7 @@ const CHROME_JS: &str = concat!(
 const SETUP_HTML: &str = include_str!("setup/setup.html");
 const SETUP_CSS: &str = include_str!("setup/setup.css");
 const SETUP_JS: &str = include_str!("setup/setup.js");
+const MARKDOWN_JS: &str = include_str!("js/markdown.js");
 
 const BOOT_SLOT: &str = "/*boot*/";
 
@@ -42,6 +55,7 @@ pub fn render_chrome_page(settings: &AppSettings, is_private: bool) -> String {
         settings.accent_rgb(true),
     );
     CHROME_HTML
+        .replacen(PAGES_SLOT, PAGES_HTML, 1)
         .replacen(r#"<html lang="en""#, &attributes, 1)
         .replacen(
             r#"<link rel="stylesheet" href="chrome.css" />"#,
@@ -72,7 +86,7 @@ pub fn render_setup_page(start: &impl serde::Serialize) -> Result<String, serde_
         )
         .replacen(
             r#"<script src="setup.js"></script>"#,
-            &format!("<script>const START = {start};{SETUP_JS}</script>"),
+            &format!("<script>const START = {start};{MARKDOWN_JS}{SETUP_JS}</script>"),
             1,
         ))
 }
@@ -137,6 +151,10 @@ mod tests {
             .skip(1)
             .filter_map(|rest| rest.split_once(close).map(|(name, _)| name))
             .collect()
+    }
+
+    fn whole_page() -> String {
+        CHROME_HTML.replacen(PAGES_SLOT, PAGES_HTML, 1)
     }
 
     #[test]
@@ -236,7 +254,7 @@ mod tests {
 
     #[test]
     fn every_scene_and_accent_is_drawn() {
-        let html = include_str!("chrome.html");
+        let html = whole_page();
         for scene in SCENES {
             assert!(CHROME_CSS.contains(&format!(".wp-{scene} {{")), "{scene} has no picture");
             assert!(html.contains(&format!("data-value=\"{scene}\"")), "{scene} cannot be chosen");
@@ -273,19 +291,23 @@ mod tests {
 
     #[test]
     fn every_element_the_script_looks_up_exists() {
+        let html = whole_page();
         let ids = all_between(CHROME_JS, "$('", '\'');
         assert!(ids.len() > 30, "found only {ids:?}");
         for id in ids {
             assert!(
-                CHROME_HTML.contains(&format!(r#"id="{id}""#)),
+                html.contains(&format!(r#"id="{id}""#)),
                 "chrome.js looks up missing #{id}"
             );
         }
-        for id in all_between(CHROME_HTML, "href=\"#", '"') {
+        for id in all_between(&html, "href=\"#", '"') {
             assert!(
-                CHROME_HTML.contains(&format!(r#"id="{id}""#)),
+                html.contains(&format!(r#"id="{id}""#)),
                 "missing icon #{id}"
             );
+        }
+        for icon in all_between(CHROME_JS, "'i-", '\'') {
+            assert!(html.contains(&format!(r#"id="i-{icon}""#)), "missing icon i-{icon}");
         }
     }
 }

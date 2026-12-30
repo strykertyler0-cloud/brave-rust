@@ -61,6 +61,8 @@ pub struct DownloadSettings {
     pub notify_downloads: bool,
     /// Ask before a second copy, or a file sent without encryption.
     pub check_downloads: bool,
+    /// Load large files in several parts at once.
+    pub fast_downloads: bool,
 }
 
 impl Default for DownloadSettings {
@@ -72,6 +74,7 @@ impl Default for DownloadSettings {
             max_parallel_downloads: 3,
             notify_downloads: true,
             check_downloads: true,
+            fast_downloads: true,
         }
     }
 }
@@ -445,6 +448,10 @@ pub struct AppSettings {
     pub show_home: bool,
     /// Say so when the count of blocked ads and trackers reaches a round number.
     pub milestones: bool,
+    /// Ask GitHub twice a day whether there is a new version.
+    pub check_updates: bool,
+    /// Put new versions in place without asking first.
+    pub auto_update: bool,
     #[serde(flatten)]
     pub tabs: TabSettings,
     #[serde(flatten)]
@@ -499,6 +506,8 @@ impl Default for AppSettings {
             corners: "soft".to_string(),
             show_home: false,
             milestones: true,
+            check_updates: true,
+            auto_update: false,
             tabs: TabSettings::default(),
             downloads: DownloadSettings::default(),
             privacy: PrivacySettings::default(),

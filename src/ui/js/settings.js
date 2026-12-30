@@ -1,43 +1,23 @@
   // ---------------------------------------------------------------- settings
 
-  /** `[section, icon, label]` in the order of the page. */
-  const SECTIONS = [
-    ['appearance', 'i-brush', 'Appearance'], ['newtab', 'i-image', 'New tab page'], ['startup', 'i-exit', 'On startup'],
-    ['search', 'i-search', 'Search engine'], ['tabs', 'i-tabs-side', 'Tabs'], ['downloads', 'i-download', 'Downloads'],
-    ['privacy', 'i-shield', 'Shields and privacy'], ['security', 'i-lock', 'Security'], ['permissions', 'i-camera', 'Site permissions'],
-    ['passwords', 'i-key', 'Passwords'], ['profiles', 'i-user', 'Profiles'], ['extensions', 'i-puzzle', 'Extensions'],
-    ['shortcuts', 'i-keyboard', 'Keyboard shortcuts'], ['performance', 'i-gauge', 'Performance'], ['about', 'i-info', 'About'],
+  /** Groups of `[section, icon, label]`, in the order of the page. */
+  const SETTINGS_NAV = [
+    ['', [['overview', 'i-home', 'Overview']]],
+    ['Look and feel', [
+      ['appearance', 'i-brush', 'Appearance'], ['newtab', 'i-image', 'New tab page'], ['tabs', 'i-tabs-side', 'Tabs'],
+      ['startup', 'i-exit', 'On startup'], ['search', 'i-search', 'Search engine'], ['shortcuts', 'i-keyboard', 'Keyboard shortcuts'],
+    ]],
+    ['Privacy', [
+      ['privacy', 'i-shield', 'Shields and privacy'], ['security', 'i-lock', 'Security'], ['permissions', 'i-camera', 'Site permissions'],
+      ['data', 'i-trash', 'Browsing data'], ['passwords', 'i-key', 'Passwords'],
+    ]],
+    ['This browser', [
+      ['profiles', 'i-user', 'Profiles'], ['downloads', 'i-download', 'Downloads'], ['performance', 'i-gauge', 'Performance'], ['about', 'i-info', 'About and updates'],
+    ]],
   ];
+  const SECTIONS = SETTINGS_NAV.flatMap(([, list]) => list);
   // Sections that were renamed; old addresses still work.
   const MOVED = { shields: 'privacy' };
-  $('settings-nav').append(...SECTIONS.map(([section, icon, label]) => h('button', { type: 'button', 'data-section': section }, svg(icon), label)));
-
-  for (const box of all('.swatches[data-setting]')) {
-    box.append(...Object.keys(COLORS).map((id) => h('button', { type: 'button', role: 'radio', 'data-value': id, 'data-color': id, title: COLORS[id], 'aria-label': COLORS[id] })));
-  }
-  // The last swatch is the user's own color.
-  $('own-accent').oninput = (e) => {
-    const [light, dark] = accentPair(e.target.value);
-    root.style.setProperty('--own-light', light);
-    root.style.setProperty('--own-dark', dark);
-    root.dataset.accent = 'own';
-  };
-  $('own-accent').onchange = (e) => pushSettings({ accent: 'own', own_accent: accentPair(e.target.value) });
-  /** `color` made dark enough for light windows, and light enough for dark ones. */
-  function accentPair(color) {
-    const parts = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
-    const light = (rgb) => rgb.map((v) => (v / 255) ** 2.2).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
-    const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-    const until = (toward, behind) => {
-      let rgb = parts(color);
-      for (let i = 0; i < 40 && contrast(light(rgb), light(parts(behind))) < 4.6; i++) rgb = rgb.map((v) => v + (toward - v) * 0.08);
-      return `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
-    };
-    return [until(0, '#f7f8fc'), until(255, '#2c2c3a')];
-  }
-  for (const select of all('.engines')) {
-    select.append(...Object.entries(ENGINES).map(([id, name]) => h('option', { value: id }, id === 'custom' ? 'Custom address' : name)));
-  }
 
   /** What a setting changes outside the settings page, which draws itself once it is open. */
   function renderSettings() {
@@ -61,303 +41,569 @@
     renderWallpaper();
     if (ntpShown) renderNtpSections();
     renderNtpStats();
-    if (settingsShown || drawerOpen) renderControls();
+    renderControls();
     renderPanes();
     placeSticky();
   }
 
-  /** The controls of the settings page and of the drawer on the new tab page. */
+  /** Settings that need no code of their own: the markup names them. */
+  function bindControls(within) {
+    for (const box of all('.swatches[data-setting]', within)) {
+      box.append(...Object.keys(COLORS).map((id) => h('button', { type: 'button', role: 'radio', 'data-value': id, 'data-color': id, title: COLORS[id], 'aria-label': COLORS[id] })));
+    }
+    for (const group of all('[data-setting]', within)) {
+      group.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-value]');
+        if (btn) pushSettings({ [group.dataset.setting]: btn.dataset.value });
+      });
+    }
+    for (const toggle of all('[data-toggle]', within)) {
+      toggle.onclick = () => pushSettings({ [toggle.dataset.toggle]: !S.settings[toggle.dataset.toggle] });
+    }
+    for (const select of all('[data-select]', within)) {
+      select.onchange = () => pushSettings({ [select.dataset.select]: 'number' in select.dataset ? Number(select.value) : select.value });
+    }
+    for (const box of all('[data-list]', within)) {
+      box.onchange = () => {
+        const rest = (S.settings[box.dataset.list] || []).filter((v) => v !== box.value);
+        pushSettings({ [box.dataset.list]: box.checked ? [...rest, box.value] : rest });
+      };
+    }
+  }
+
+  /** The controls on screen: those of the settings page and of the drawer on the new tab page. */
   function renderControls() {
     const s = S.settings;
-    for (const group of all('[data-setting]')) {
-      for (const btn of group.children) btn.setAttribute('aria-checked', btn.dataset.value === s[group.dataset.setting]);
+    for (const within of [shownPages().has('settings') && $('settings'), drawerOpen && $('ntp-drawer')]) {
+      if (!within) continue;
+      for (const group of all('[data-setting]', within)) {
+        for (const btn of group.children) btn.setAttribute('aria-checked', btn.dataset.value === s[group.dataset.setting]);
+      }
+      for (const toggle of all('[data-toggle]', within)) toggle.setAttribute('aria-checked', !!s[toggle.dataset.toggle]);
+      for (const select of all('[data-select]', within)) {
+        const value = String(s[select.dataset.select]);
+        // A value from an older version that is not in the list any more is shown as it is.
+        if (![...select.options].some((o) => o.value === value)) select.append(h('option', { value }, value));
+        select.value = value;
+      }
+      for (const box of all('[data-list]', within)) box.checked = (s[box.dataset.list] || []).includes(box.value);
     }
-    for (const toggle of all('[data-toggle]')) toggle.setAttribute('aria-checked', !!s[toggle.dataset.toggle]);
-    for (const select of all('[data-select]')) select.value = String(s[select.dataset.select]);
-    for (const box of all('[data-list]')) box.checked = (s[box.dataset.list] || []).includes(box.value);
-
-    $('own-accent').value = s.own_accent?.[0] || '#4550d6';
-    $('own-accent').parentElement.classList.toggle('chosen', s.accent === 'own');
-    const kind = s.search_engine?.kind || 'google';
-    $('search-engine').value = kind;
-    $('search-engine-use').setAttribute('href', `#${engineMark(kind)}`);
-    $('search-custom').hidden = kind !== 'custom';
-    if (document.activeElement !== $('search-custom-url')) $('search-custom-url').value = s.search_engine?.url_template || '';
-    $('restart-note').hidden = !S.restartNeeded;
-    renderSearchWords();
-    renderStartupPages();
-    renderAwakeSites();
-    renderDownloadFolder();
-    renderDns();
-    renderPermissionDefaults();
-    renderShortcutList();
-    renderNtpControls();
+    if (shownPages().has('settings')) made.settings.renderControls();
+    if (built.has('ntp-controls')) renderNtpControls();
   }
 
-  for (const group of all('[data-setting]')) {
-    group.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-value]');
-      if (btn) pushSettings({ [group.dataset.setting]: btn.dataset.value });
-    });
-  }
-  for (const toggle of all('[data-toggle]')) {
-    toggle.onclick = () => pushSettings({ [toggle.dataset.toggle]: !S.settings[toggle.dataset.toggle] });
-  }
-  for (const select of all('[data-select]')) {
-    select.onchange = () => pushSettings({ [select.dataset.select]: 'number' in select.dataset ? Number(select.value) : select.value });
-  }
-  for (const box of all('[data-list]')) {
-    box.onchange = () => {
-      const rest = (S.settings[box.dataset.list] || []).filter((v) => v !== box.value);
-      pushSettings({ [box.dataset.list]: box.checked ? [...rest, box.value] : rest });
-    };
-  }
-  $('btn-restart').onclick = () => send('restart_browser');
-  $('set-default-zoom-reset').onclick = () => send('set_zoom', { delta: 0 });
-
-  // Search
-  $('search-engine').onchange = (e) => {
-    const kind = e.target.value;
-    if (kind === 'custom') { $('search-custom').hidden = false; $('search-custom-url').focus(); }
-    else pushSettings({ search_engine: { kind } });
-  };
-  const isSearchAddress = (url) => isWeb(url) && url.includes('{query}');
-  $('search-custom').onsubmit = (e) => {
-    e.preventDefault();
-    const template = $('search-custom-url').value.trim();
-    if (!isSearchAddress(template)) { toast('Enter an address that contains {query}'); return; }
-    pushSettings({ search_engine: { kind: 'custom', url_template: template } });
-    toast('Search engine saved');
-  };
-  function renderSearchWords() {
-    const words = S.settings.search_keywords || [];
-    $('keyword-list').replaceChildren(...words.map((k) => h('li', null,
-      h('span', { class: 'entry' }, h('code', { class: 'word' }, k.keyword), h('span', { class: 'text' }, h('span', null, k.name), h('small', null, k.url))),
-      removeButton(`Remove ${k.name}`, () => pushSettings({ search_keywords: words.filter((x) => x !== k) })))));
-  }
-  $('keyword-form').onsubmit = (e) => {
-    e.preventDefault();
-    const keyword = $('keyword-word').value.trim().toLowerCase();
-    const url = $('keyword-url').value.trim();
-    if (!keyword || /\s/.test(keyword)) { toast('Choose a short word without spaces'); return; }
-    if (!isSearchAddress(url)) { toast('Enter an address that contains {query}'); return; }
-    const rest = (S.settings.search_keywords || []).filter((k) => k.keyword !== keyword);
-    pushSettings({ search_keywords: [...rest, { keyword, name: hostOf(url), url }] });
-    $('keyword-form').reset();
-  };
-
-  // Startup
-  function renderStartupPages() {
-    const pages = S.settings.startup_pages || [];
-    $('startup-pages').hidden = S.settings.startup_mode !== 'pages';
-    $('startup-list').replaceChildren(...pages.map((url, i) => h('li', null,
-      h('span', { class: 'entry' }, siteIcon(url), h('span', { class: 'text' }, h('span', null, shortUrl(url)))),
-      removeButton('Remove', () => pushSettings({ startup_pages: pages.filter((_, at) => at !== i) })))));
-  }
-  $('startup-form').onsubmit = (e) => {
-    e.preventDefault();
-    const url = typedAddress($('startup-url').value.trim());
-    if (!url) { toast('Enter the address of a website'); return; }
-    pushSettings({ startup_pages: [...(S.settings.startup_pages || []), url] });
-    $('startup-form').reset();
-  };
-  $('btn-startup-current').onclick = () => {
-    const urls = [...new Set(S.tabs.map((t) => t.url).filter(isWeb))].slice(0, 12);
-    if (urls.length) pushSettings({ startup_pages: urls }); else toast('No website is open');
-  };
-
-  // Downloads
-  function renderDownloadFolder() {
-    const dir = S.settings.download_dir;
-    setText($('download-dir'), dir || 'Your Downloads folder');
-    $('btn-download-dir-reset').hidden = !dir;
-  }
-  $('btn-download-dir').onclick = () => send('pick_download_dir');
-  $('btn-download-dir-reset').onclick = () => pushSettings({ download_dir: null });
-
-  // Privacy and security
-  $('clear-form').onsubmit = (e) => {
-    e.preventDefault();
-    const picked = { clear_history: $('clear-history').checked, clear_cache: $('clear-cache').checked, clear_cookies: $('clear-cookies').checked };
-    if (!Object.values(picked).some(Boolean)) { toast('Choose what to delete first'); return; }
-    if (picked.clear_history) forgetIcons();
-    send('delete_browsing_data', picked);
-  };
-  function renderDns() {
-    const custom = S.settings.dns_provider === 'custom';
-    $('dns-custom').hidden = !custom;
-    if (document.activeElement !== $('dns-custom-url')) $('dns-custom-url').value = S.settings.dns_custom || '';
-  }
-  $('dns-custom').onsubmit = (e) => {
-    e.preventDefault();
-    const url = $('dns-custom-url').value.trim();
-    if (!url.startsWith('https://') || !parseUrl(url)) { toast('Enter an address that starts with https://'); return; }
-    pushSettings({ dns_custom: url });
-  };
-
-  function renderPermissionDefaults() {
-    const blocked = S.settings.blocked_permissions || [];
-    $('permission-defaults').replaceChildren(...Object.entries(PERMISSIONS).map(([kind, [icon, label]]) => {
-      const select = h('select', { class: 'field', 'aria-label': label }, h('option', { value: 'ask' }, 'Sites can ask'), h('option', { value: 'block' }, 'Always block'));
-      select.value = blocked.includes(kind) ? 'block' : 'ask';
-      select.onchange = () => pushSettings({ blocked_permissions: select.value === 'block' ? [...blocked, kind] : blocked.filter((k) => k !== kind) });
-      return h('li', null, h('span', { class: 'entry' }, h('span', { class: 'icon' }, svg(icon)), h('span', { class: 'text' }, h('span', null, label))), select);
-    }));
-  }
-  function renderPermissions() {
-    const sites = new Map();
-    for (const p of S.permissions) sites.set(p.origin, [...(sites.get(p.origin) || []), p]);
-    $('permission-list').replaceChildren(...[...sites].flatMap(([origin, list]) => list.map((p, i) => h('li', null,
-      h('span', { class: 'entry' }, i ? h('span', { class: 'icon' }) : siteIcon(origin),
-        h('span', { class: 'text' }, h('span', null, i ? '' : shortUrl(origin)), h('small', null, PERMISSIONS[p.kind]?.[1] || p.kind))),
-      permissionSelect(p)))));
-    $('permission-empty').hidden = S.permissions.length > 0;
-  }
-
-  // Keyboard shortcuts
-  const CODE_NAMES = { Equal: 'Plus', NumpadAdd: 'Plus', NumpadSubtract: 'Minus', ArrowLeft: 'Left', ArrowRight: 'Right', ArrowUp: 'Up', ArrowDown: 'Down' };
-  const NAMED = ['Tab', 'Space', 'PageUp', 'PageDown', 'End', 'Home', 'Insert', 'Delete', 'Comma', 'Minus', 'Period', 'Slash'];
-  let recording = null;
-
-  /** The combination of a key press as `shortcuts.rs` spells it, '' while incomplete. */
-  function keysFrom(e) {
-    const key = /^Key[A-Z]$/.test(e.code) ? e.code[3] : /^(Digit|Numpad)\d$/.test(e.code) ? e.code.at(-1)
-      : /^F([1-9]|1[0-2])$/.test(e.code) ? e.code : CODE_NAMES[e.code] || (NAMED.includes(e.code) ? e.code : '');
-    return key && [e.ctrlKey && 'Ctrl', e.shiftKey && 'Shift', e.altKey && 'Alt', key].filter(Boolean).join('+');
-  }
-  function keysProblem(keys) {
-    const parts = keys.split('+');
-    const key = parts.at(-1);
-    const [ctrl, shift, alt] = ['Ctrl', 'Shift', 'Alt'].map((m) => parts.includes(m));
-    const f = /^F\d+$/.test(key);
-    if (ctrl && alt) return 'Ctrl and Alt together type letters on many keyboards';
-    if (!ctrl && !alt && !f) return 'Hold Ctrl or Alt as well';
-    if (ctrl && !shift && 'ACVXYZ'.includes(key)) return 'That one is needed for editing text';
-    if (ctrl && !shift && /^[1-8]$/.test(key)) return 'Ctrl+1 to Ctrl+8 switch tabs';
-    return '';
-  }
-
-  function renderShortcutList() {
-    const own = S.settings.shortcuts || {};
-    $('shortcut-list').replaceChildren(...S.commandKeys.map(([id, label]) => {
-      const keys = keysOf(id);
-      const field = h('button', { class: 'keys', type: 'button', title: 'Click, then press the new keys', 'aria-label': `Keys for ${label}` },
-        ...(recording === id ? ['Press keys…'] : keys.length ? keys.map((k) => h('kbd', null, showKeys(k))) : ['None']));
-      field.onclick = () => (recording === id ? stopRecording() : startRecording(id));
-      if (recording === id) field.classList.add('recording');
-      return h('li', null, h('span', { class: 'entry' }, h('span', { class: 'text' }, h('span', null, label))),
-        id in own && iconButton('i-undo', 'Use the default', () => {
-          const { [id]: _, ...rest } = own;
-          pushSettings({ shortcuts: rest });
-        }),
-        keys.length > 0 && iconButton('i-close', 'Remove these keys', () => pushSettings({ shortcuts: { ...own, [id]: '' } })), field);
-    }));
-    $('btn-shortcuts-reset').hidden = !Object.keys(own).length;
-  }
-  function startRecording(id) {
-    recording = id;
-    send('record_keys', { on: true });
-    renderShortcutList();
-  }
-  function stopRecording() {
-    if (!recording) return;
-    recording = null;
-    send('record_keys', { on: false });
-    renderShortcutList();
-  }
-  addEventListener('blur', stopRecording);
-  addEventListener('keydown', (e) => {
-    if (!recording) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    if (e.key === 'Escape') { stopRecording(); return; }
-    const keys = keysFrom(e);
-    if (!keys) return;
-    const problem = keysProblem(keys);
-    if (problem) { toast(problem); return; }
-    const own = { ...S.settings.shortcuts };
-    const label = (id) => S.commandKeys.find(([known]) => known === id)[1];
-    const before = S.commandKeys.map(([id]) => id).find((id) => id !== recording && keysOf(id).includes(keys));
-    if (before && before in own) own[before] = '';
-    own[recording] = keys;
-    if (before) toast(`${showKeys(keys)} no longer runs “${label(before)}”`);
-    stopRecording();
-    pushSettings({ shortcuts: own });
-  }, true);
-  $('btn-shortcuts-reset').onclick = () => pushSettings({ shortcuts: {} });
-
-  // Performance
-  $('btn-sleep').onclick = () => send('sleep_inactive_tabs');
-  function renderAwakeSites() {
-    const sites = S.settings.awake_sites || [];
-    $('awake-hint').textContent = sites.length ? 'They keep running in the background, so they use more memory' : 'None yet. Right-click a tab to add its site';
-    $('awake-list').replaceChildren(...sites.map((site) => h('li', null,
-      h('span', { class: 'entry' }, siteIcon(`https://${site}/`), h('span', { class: 'text' }, h('span', null, site))),
-      removeButton('Remove', () => pushSettings({ awake_sites: sites.filter((s) => s !== site) })))));
-  }
   function toggleAwake(url) {
     const site = hostOf(url), sites = S.settings.awake_sites || [];
     const isAwake = sites.includes(site);
     pushSettings({ awake_sites: isAwake ? sites.filter((s) => s !== site) : [...sites, site] });
     toast(isAwake ? `Tabs from ${site} can sleep again` : `Tabs from ${site} stay awake`);
   }
-  function renderMemory(m) {
-    setText($('mem-private'), megabytes(m.total_private_mb));
-    setText($('mem-active'), number(m.active_tabs));
-    setText($('mem-asleep'), number(m.suspended_tabs + m.unloaded_tabs));
-  }
-  function renderCosts() {
-    const tabs = S.resources.tabs
-      .filter((r, i, list) => list.findIndex((x) => x.tab_id === r.tab_id) === i)
-      .map((r) => ({ name: tabById(r.tab_id)?.title, ...r })).filter((r) => r.name);
-    const rows = [...tabs, ...S.resources.other.map((p) => ({ name: p.kind, ...p }))].sort((a, b) => b.memory_mb - a.memory_mb);
-    $('cost-list').replaceChildren(...rows.map((r) => h('tr', null, h('td', null, r.name), h('td', null, megabytes(r.memory_mb)), h('td', null, `${r.cpu_percent < 10 ? r.cpu_percent.toFixed(1) : Math.round(r.cpu_percent)}%`))));
-    $('cost-shared').hidden = !tabs.some((r) => r.shared_with);
-  }
+  PAGES.settings = () => {
+    buildNtpControls();
+    bindControls($('settings'));
 
-  // The settings page: one section at a time, or every match while searching.
-  let settingsShown = false;
-
-  const settingsTab = () => shownIds().map(tabById).find((t) => t && isSettings(t.url));
-  function currentSection() {
-    const wanted = (settingsTab()?.url || '').slice(SETTINGS.length + 1).toLowerCase();
-    const section = MOVED[wanted] || wanted;
-    return SECTIONS.some(([known]) => known === section) ? section : 'appearance';
-  }
-
-  function renderSettingsPage() {
-    const show = !!settingsTab();
-    $('settings').hidden = !show;
-    const [opened, closed] = [show && !settingsShown, !show && settingsShown];
-    settingsShown = show;
-    if (opened) { $('settings-filter').value = ''; renderControls(); send('settings_ready'); }
-    if (closed) { S.revealed.clear(); $('import-done').hidden = true; renderPasswords(); stopRecording(); }
-    if (!show) return;
-
-    const current = currentSection();
-    const searching = !!$('settings-filter').value.trim();
-    const matches = wordsIn($('settings-filter'));
-    for (const b of all('[data-section]', $('settings-nav'))) {
-      if (!searching && b.dataset.section === current) b.setAttribute('aria-current', 'page');
-      else b.removeAttribute('aria-current');
+    // Navigation
+    $('settings-nav').append(...SETTINGS_NAV.flatMap(([group, list]) => [
+      group && h('h2', null, group),
+      ...list.map(([section, icon, label]) => h('button', { type: 'button', 'data-section': section }, svg(icon), h('span', null, label))),
+    ]).filter(Boolean));
+    $('settings-nav').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-section]');
+      if (btn) goTo(btn.dataset.section);
+    });
+    function goTo(section) {
+      $('settings-filter').value = '';
+      send('navigate', { input: `${SETTINGS}/${section}` });
+      render();
     }
-    let shown = 0;
-    for (const block of all('.block', $('settings-body'))) {
-      block.hidden = searching ? !matches(block.textContent) : block.dataset.section !== current;
-      if (!block.hidden) shown++;
+
+    // The last swatch is the user's own color.
+    $('own-accent').oninput = (e) => {
+      const [light, dark] = accentPair(e.target.value);
+      root.style.setProperty('--own-light', light);
+      root.style.setProperty('--own-dark', dark);
+      root.dataset.accent = 'own';
+    };
+    $('own-accent').onchange = (e) => pushSettings({ accent: 'own', own_accent: accentPair(e.target.value) });
+    /** `color` made dark enough for light windows, and light enough for dark ones. */
+    function accentPair(color) {
+      const parts = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
+      const light = (rgb) => rgb.map((v) => (v / 255) ** 2.2).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+      const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      const until = (toward, behind) => {
+        let rgb = parts(color);
+        for (let i = 0; i < 40 && contrast(light(rgb), light(parts(behind))) < 4.6; i++) rgb = rgb.map((v) => v + (toward - v) * 0.08);
+        return `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+      };
+      return [until(0, '#f7f8fc'), until(255, '#2c2c3a')];
     }
-    $('settings-none').hidden = shown > 0;
-    placeNtpControls();
-    if (current !== watchedSection) { watchedSection = current; watchResources(); }
-  }
-  let watchedSection = '';
-  $('settings-filter').addEventListener('input', renderSettingsPage);
-  $('settings-nav').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-section]');
-    if (!btn) return;
-    $('settings-filter').value = '';
-    $('settings-body').scrollTop = 0;
-    send('navigate', { input: `${SETTINGS}/${btn.dataset.section}` });
-    renderSettingsPage();
-  });
+    for (const select of all('.engines')) {
+      select.append(...Object.entries(ENGINES).map(([id, name]) => h('option', { value: id }, id === 'custom' ? 'Custom address' : name)));
+    }
+
+    function renderOwnControls() {
+      const s = S.settings;
+      $('own-accent').value = s.own_accent?.[0] || '#4550d6';
+      $('own-accent').parentElement.classList.toggle('chosen', s.accent === 'own');
+      const kind = s.search_engine?.kind || 'google';
+      $('search-engine').value = kind;
+      $('search-engine-use').setAttribute('href', `#${engineMark(kind)}`);
+      $('search-custom').hidden = kind !== 'custom';
+      if (document.activeElement !== $('search-custom-url')) $('search-custom-url').value = s.search_engine?.url_template || '';
+      $('restart-note').hidden = !S.restartNeeded;
+      $('narrow-row').hidden = s.tab_layout !== 'vertical';
+      $('auto-update-row').hidden = !s.check_updates;
+      renderSearchWords();
+      renderStartupPages();
+      renderAwakeSites();
+      renderDownloadFolder();
+      renderDns();
+      renderPermissionDefaults();
+      renderShortcutList();
+      renderOverview();
+      renderZoom();
+    }
+    $('btn-restart').onclick = () => send('restart_browser');
+    $('set-default-zoom-reset').onclick = () => send('set_zoom', { delta: 0 });
+    $('set-zoom-out').onclick = () => send('set_zoom', { delta: -10 });
+    $('set-zoom-in').onclick = () => send('set_zoom', { delta: 10 });
+
+    // Overview: what is worth knowing, each with the way to change it
+    function renderOverview() {
+      const news = updateNews();
+      const profile = S.profiles.find((p) => p.is_current);
+      const count = S.passwords.length;
+      const rows = [
+        ['i-info', news.title, news.text, 'about'],
+        S.isDefault != null && ['i-globe', S.isDefault ? 'Your default browser' : 'Not your default browser', S.isDefault ? 'Links in other programs open here' : 'Links in other programs open somewhere else', 'about'],
+        ['i-shield', S.settings.shields_enabled_default ? 'Shields are up' : 'Shields are off', `${plural(S.stats.total_blocked, 'ad or tracker', 'ads and trackers')} blocked so far`, 'privacy'],
+        ['i-key', count ? `${plural(count, 'saved password', 'saved passwords')}` : 'No saved passwords', count ? 'Encrypted with your Windows account' : 'You can import them from Brave', 'passwords'],
+        ['i-gauge', S.memory ? `${megabytes(S.memory.total_private_mb)} of memory in use` : 'Memory', S.memory ? `${plural(S.memory.active_tabs, 'tab', 'tabs')} awake, ${number(S.memory.suspended_tabs + S.memory.unloaded_tabs)} asleep` : '', 'performance'],
+        profile && [avatarOf(profile), `Profile: ${profile.name}`, S.profiles.length > 1 ? `One of ${S.profiles.length} profiles` : 'You can add more, to keep things apart', 'profiles'],
+      ].filter(Boolean);
+      $('overview-list').replaceChildren(...rows.map(([icon, title, text, section]) => h('li', null,
+        h('button', { class: 'entry', type: 'button', onclick: () => goTo(section) },
+          icon instanceof Node ? icon : h('span', { class: 'icon' }, svg(icon)),
+          h('span', { class: 'text' }, h('span', null, title), h('small', null, text)), svg('i-next')))));
+    }
+
+    // Search
+    $('search-engine').onchange = (e) => {
+      const kind = e.target.value;
+      if (kind === 'custom') { $('search-custom').hidden = false; $('search-custom-url').focus(); }
+      else pushSettings({ search_engine: { kind } });
+    };
+    const isSearchAddress = (url) => isWeb(url) && url.includes('{query}');
+    $('search-custom').onsubmit = (e) => {
+      e.preventDefault();
+      const template = $('search-custom-url').value.trim();
+      if (!isSearchAddress(template)) { toast('Enter an address that contains {query}'); return; }
+      pushSettings({ search_engine: { kind: 'custom', url_template: template } });
+      toast('Search engine saved');
+    };
+    function renderSearchWords() {
+      const words = S.settings.search_keywords || [];
+      $('keyword-list').replaceChildren(...words.map((k) => h('li', null,
+        h('span', { class: 'entry' }, h('code', { class: 'word' }, k.keyword), h('span', { class: 'text' }, h('span', null, k.name), h('small', null, k.url))),
+        removeButton(`Remove ${k.name}`, () => pushSettings({ search_keywords: words.filter((x) => x !== k) })))));
+    }
+    $('keyword-form').onsubmit = (e) => {
+      e.preventDefault();
+      const keyword = $('keyword-word').value.trim().toLowerCase();
+      const url = $('keyword-url').value.trim();
+      if (!keyword || /\s/.test(keyword)) { toast('Choose a short word without spaces'); return; }
+      if (!isSearchAddress(url)) { toast('Enter an address that contains {query}'); return; }
+      const rest = (S.settings.search_keywords || []).filter((k) => k.keyword !== keyword);
+      pushSettings({ search_keywords: [...rest, { keyword, name: hostOf(url), url }] });
+      $('keyword-form').reset();
+    };
+
+    // Startup
+    function renderStartupPages() {
+      const pages = S.settings.startup_pages || [];
+      $('startup-pages').hidden = S.settings.startup_mode !== 'pages';
+      $('startup-list').replaceChildren(...pages.map((url, i) => h('li', null,
+        h('span', { class: 'entry' }, siteIcon(url), h('span', { class: 'text' }, h('span', null, shortUrl(url)))),
+        removeButton('Remove', () => pushSettings({ startup_pages: pages.filter((_, at) => at !== i) })))));
+    }
+    $('startup-form').onsubmit = (e) => {
+      e.preventDefault();
+      const url = typedAddress($('startup-url').value.trim());
+      if (!url) { toast('Enter the address of a website'); return; }
+      pushSettings({ startup_pages: [...(S.settings.startup_pages || []), url] });
+      $('startup-form').reset();
+    };
+    $('btn-startup-current').onclick = () => {
+      const urls = [...new Set(S.tabs.map((t) => t.url).filter(isWeb))].slice(0, 12);
+      if (urls.length) pushSettings({ startup_pages: urls }); else toast('No website is open');
+    };
+
+    // Downloads
+    function renderDownloadFolder() {
+      const dir = S.settings.download_dir;
+      setText($('download-dir'), dir || 'Your Downloads folder');
+      $('btn-download-dir-reset').hidden = !dir;
+    }
+    $('btn-download-dir').onclick = () => send('pick_download_dir');
+    $('btn-download-dir-reset').onclick = () => pushSettings({ download_dir: null });
+
+    // Browsing data
+    $('clear-form').onsubmit = (e) => {
+      e.preventDefault();
+      const picked = { clear_history: $('clear-history').checked, clear_cache: $('clear-cache').checked, clear_cookies: $('clear-cookies').checked };
+      if (!Object.values(picked).some(Boolean)) { toast('Choose what to delete first'); return; }
+      const hours = Number($('clear-range').value) || null;
+      if (picked.clear_history && !hours) forgetIcons();
+      send('delete_browsing_data', { ...picked, hours });
+    };
+
+    // Privacy and security
+    function renderDns() {
+      const custom = S.settings.dns_provider === 'custom';
+      $('dns-custom').hidden = !custom;
+      if (document.activeElement !== $('dns-custom-url')) $('dns-custom-url').value = S.settings.dns_custom || '';
+    }
+    $('dns-custom').onsubmit = (e) => {
+      e.preventDefault();
+      const url = $('dns-custom-url').value.trim();
+      if (!url.startsWith('https://') || !parseUrl(url)) { toast('Enter an address that starts with https://'); return; }
+      pushSettings({ dns_custom: url });
+    };
+
+    function renderPermissionDefaults() {
+      const blocked = S.settings.blocked_permissions || [];
+      $('permission-defaults').replaceChildren(...Object.entries(PERMISSIONS).map(([kind, [icon, label]]) => {
+        const select = h('select', { class: 'field', 'aria-label': label }, h('option', { value: 'ask' }, 'Sites can ask'), h('option', { value: 'block' }, 'Always block'));
+        select.value = blocked.includes(kind) ? 'block' : 'ask';
+        select.onchange = () => pushSettings({ blocked_permissions: select.value === 'block' ? [...blocked, kind] : blocked.filter((k) => k !== kind) });
+        return h('li', null, h('span', { class: 'entry' }, h('span', { class: 'icon' }, svg(icon)), h('span', { class: 'text' }, h('span', null, label))), select);
+      }));
+    }
+    function renderPermissions() {
+      const sites = new Map();
+      for (const p of S.permissions) sites.set(p.origin, [...(sites.get(p.origin) || []), p]);
+      $('permission-list').replaceChildren(...[...sites].flatMap(([origin, list]) => list.map((p, i) => h('li', null,
+        h('span', { class: 'entry' }, i ? h('span', { class: 'icon' }) : siteIcon(origin),
+          h('span', { class: 'text' }, h('span', null, i ? '' : shortUrl(origin)), h('small', null, PERMISSIONS[p.kind]?.[1] || p.kind))),
+        permissionSelect(p)))));
+      $('permission-empty').hidden = S.permissions.length > 0;
+    }
+
+    // Keyboard shortcuts
+    const CODE_NAMES = { Equal: 'Plus', NumpadAdd: 'Plus', NumpadSubtract: 'Minus', ArrowLeft: 'Left', ArrowRight: 'Right', ArrowUp: 'Up', ArrowDown: 'Down' };
+    const NAMED = ['Tab', 'Space', 'PageUp', 'PageDown', 'End', 'Home', 'Insert', 'Delete', 'Comma', 'Minus', 'Period', 'Slash'];
+    let recording = null;
+
+    /** The combination of a key press as `shortcuts.rs` spells it, '' while incomplete. */
+    function keysFrom(e) {
+      const key = /^Key[A-Z]$/.test(e.code) ? e.code[3] : /^(Digit|Numpad)\d$/.test(e.code) ? e.code.at(-1)
+        : /^F([1-9]|1[0-2])$/.test(e.code) ? e.code : CODE_NAMES[e.code] || (NAMED.includes(e.code) ? e.code : '');
+      return key && [e.ctrlKey && 'Ctrl', e.shiftKey && 'Shift', e.altKey && 'Alt', key].filter(Boolean).join('+');
+    }
+    function keysProblem(keys) {
+      const parts = keys.split('+');
+      const key = parts.at(-1);
+      const [ctrl, shift, alt] = ['Ctrl', 'Shift', 'Alt'].map((m) => parts.includes(m));
+      const f = /^F\d+$/.test(key);
+      if (ctrl && alt) return 'Ctrl and Alt together type letters on many keyboards';
+      if (!ctrl && !alt && !f) return 'Hold Ctrl or Alt as well';
+      if (ctrl && !shift && 'ACVXYZ'.includes(key)) return 'That one is needed for editing text';
+      if (ctrl && !shift && /^[1-8]$/.test(key)) return 'Ctrl+1 to Ctrl+8 switch tabs';
+      return '';
+    }
+
+    function renderShortcutList() {
+      const own = S.settings.shortcuts || {};
+      $('shortcut-list').replaceChildren(...S.commandKeys.map(([id, label]) => {
+        const keys = keysOf(id);
+        const field = h('button', { class: 'keys', type: 'button', title: 'Click, then press the new keys', 'aria-label': `Keys for ${label}` },
+          ...(recording === id ? ['Press keys…'] : keys.length ? keys.map((k) => h('kbd', null, showKeys(k))) : ['None']));
+        field.onclick = () => (recording === id ? stopRecording() : startRecording(id));
+        if (recording === id) field.classList.add('recording');
+        return h('li', null, h('span', { class: 'entry' }, h('span', { class: 'text' }, h('span', null, label))),
+          id in own && iconButton('i-undo', 'Use the default', () => {
+            const { [id]: _, ...rest } = own;
+            pushSettings({ shortcuts: rest });
+          }),
+          keys.length > 0 && iconButton('i-close', 'Remove these keys', () => pushSettings({ shortcuts: { ...own, [id]: '' } })), field);
+      }));
+      $('btn-shortcuts-reset').hidden = !Object.keys(own).length;
+    }
+    function startRecording(id) {
+      recording = id;
+      send('record_keys', { on: true });
+      renderShortcutList();
+    }
+    function stopRecording() {
+      if (!recording) return;
+      recording = null;
+      send('record_keys', { on: false });
+      renderShortcutList();
+    }
+    addEventListener('blur', stopRecording);
+    addEventListener('keydown', (e) => {
+      if (!recording) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.key === 'Escape') { stopRecording(); return; }
+      const keys = keysFrom(e);
+      if (!keys) return;
+      const problem = keysProblem(keys);
+      if (problem) { toast(problem); return; }
+      const own = { ...S.settings.shortcuts };
+      const label = (id) => S.commandKeys.find(([known]) => known === id)[1];
+      const before = S.commandKeys.map(([id]) => id).find((id) => id !== recording && keysOf(id).includes(keys));
+      if (before && before in own) own[before] = '';
+      own[recording] = keys;
+      if (before) toast(`${showKeys(keys)} no longer runs “${label(before)}”`);
+      stopRecording();
+      pushSettings({ shortcuts: own });
+    }, true);
+    $('btn-shortcuts-reset').onclick = () => pushSettings({ shortcuts: {} });
+
+    // Performance
+    $('btn-sleep').onclick = () => send('sleep_inactive_tabs');
+    function renderAwakeSites() {
+      const sites = S.settings.awake_sites || [];
+      $('awake-hint').textContent = sites.length ? 'They keep running in the background, so they use more memory' : 'None yet. Right-click a tab to add its site';
+      $('awake-list').replaceChildren(...sites.map((site) => h('li', null,
+        h('span', { class: 'entry' }, siteIcon(`https://${site}/`), h('span', { class: 'text' }, h('span', null, site))),
+        removeButton('Remove', () => pushSettings({ awake_sites: sites.filter((s) => s !== site) })))));
+    }
+    function showMemory() {
+      const m = S.memory;
+      if (!m) return;
+      setText($('mem-private'), megabytes(m.total_private_mb));
+      setText($('mem-active'), number(m.active_tabs));
+      setText($('mem-asleep'), number(m.suspended_tabs + m.unloaded_tabs));
+      renderOverview();
+    }
+    function renderCosts() {
+      const tabs = S.resources.tabs
+        .filter((r, i, list) => list.findIndex((x) => x.tab_id === r.tab_id) === i)
+        .map((r) => ({ name: tabById(r.tab_id)?.title, ...r })).filter((r) => r.name);
+      const rows = [...tabs, ...S.resources.other.map((p) => ({ name: p.kind, ...p }))].sort((a, b) => b.memory_mb - a.memory_mb);
+      $('cost-list').replaceChildren(...rows.map((r) => h('tr', null, h('td', null, r.name), h('td', null, megabytes(r.memory_mb)), h('td', null, `${r.cpu_percent < 10 ? r.cpu_percent.toFixed(1) : Math.round(r.cpu_percent)}%`))));
+      $('cost-shared').hidden = !tabs.some((r) => r.shared_with);
+    }
+
+    // About and updates
+    setText($('app-version'), `Version ${S.version}${S.isPortable ? ', portable' : ''}`);
+    setText($('engine-version'), `Runs on WebView2 ${S.engine}`);
+    setText($('data-dir'), S.dataDir);
+    $('btn-source').onclick = () => send('new_tab', { url: 'https://github.com/strykertyler0-cloud/brave-rust' });
+    $('btn-default').onclick = () => send('make_default_browser');
+    confirmTwice($('btn-reset'), 'Reset all settings?', () => send('reset_settings'));
+
+    function renderUpdate() {
+      const { title, text, action, share } = updateNews();
+      setText($('update-title'), title);
+      setText($('update-text'), text);
+      $('update-action').hidden = !action;
+      if (action) {
+        setText($('update-action'), action[0]);
+        $('update-action').onclick = action[1];
+        $('update-action').classList.toggle('primary', action[0] !== 'Check now');
+      }
+      $('update-bar').hidden = share === undefined;
+      if (share !== undefined) $('update-bar').querySelector('i').style.width = `${Math.round(share * 100)}%`;
+      setText($('notes-title'), `New in version ${S.update.version || S.version}`);
+      if (notesShown !== S.update.notes) { notesShown = S.update.notes; $('notes').replaceChildren(...markdown(notesShown)); }
+      renderOverview();
+    }
+    let notesShown = null;
+    function renderDefault() {
+      const is = S.isDefault;
+      setText($('default-text'), is == null ? 'Only an installed copy can be the default. This one runs from its own folder.' : is ? 'Links in other programs open here' : 'Links in other programs open somewhere else');
+      $('btn-default').hidden = is !== false;
+      renderOverview();
+    }
+
+    // Passwords
+    function renderPasswords() {
+      const matches = wordsIn($('passwords-filter'));
+      const list = S.passwords.filter((p) => matches(`${p.origin} ${p.username}`));
+      $('passwords-list').replaceChildren(...list.map((p) => {
+        const secret = S.revealed.get(p.id);
+        const remove = iconButton('i-trash', 'Delete', () => {
+          if (remove.classList.contains('sure')) { send('delete_password', { id: p.id }); return; }
+          remove.classList.add('sure');
+          remove.title = 'Press again to delete';
+          remove.setAttribute('aria-label', remove.title);
+        });
+        remove.addEventListener('blur', () => { remove.classList.remove('sure'); remove.title = 'Delete'; });
+        return h('li', null,
+          h('span', { class: 'entry' }, siteIcon(p.origin), h('span', { class: 'text' }, h('span', null, shortUrl(p.origin)), h('small', null, p.username || 'No username'))),
+          h('code', { class: 'secret' }, secret ?? '••••••••'),
+          iconButton('i-eye', secret === undefined ? 'Show password' : 'Hide password', () => {
+            if (secret === undefined) { send('reveal_password', { id: p.id }); return; }
+            S.revealed.delete(p.id);
+            renderPasswords();
+          }),
+          iconButton('i-copy', 'Copy password', () => send('copy_password', { id: p.id })),
+          remove);
+      }));
+      $('passwords-empty').hidden = list.length > 0;
+      emptyNote($('passwords-empty'), 'i-key', S.passwords.length ? 'No password matches that.' : 'No passwords yet. Import them from Brave or add one.');
+      $('passwords-foot').hidden = !S.passwords.length;
+      setText($('passwords-count'), S.passwords.length === 1 ? '1 password' : `${number(S.passwords.length)} passwords`);
+      $('never-card').hidden = !S.never.length;
+      $('never-list').replaceChildren(...S.never.map((origin) => h('li', null,
+        h('span', { class: 'entry' }, siteIcon(origin), h('span', { class: 'text' }, h('span', null, shortUrl(origin)))),
+        iconButton('i-close', 'Offer to save here again', () => send('allow_password_site', { origin })))));
+    }
+    $('passwords-filter').addEventListener('input', renderPasswords);
+    $('btn-import').onclick = () => { $('import-done').hidden = true; send('import_passwords'); };
+    $('btn-import-delete').onclick = () => { $('import-done').hidden = true; send('delete_import_file'); };
+    confirmTwice($('btn-passwords-clear'), 'Delete every password?', () => send('delete_all_passwords'));
+    $('btn-password-add').onclick = () => { $('password-form').reset(); showDialog($('password-dialog'), $('password-url')); };
+    $('password-cancel').onclick = () => $('password-dialog').close();
+    $('password-form').onsubmit = () => {
+      send('add_password', { url: $('password-url').value.trim(), username: $('password-user').value.trim(), password: $('password-value').value });
+      $('password-form').reset();
+    };
+
+    function showImport(e) {
+      const parts = [e.added && `${number(e.added)} added`, e.updated && `${number(e.updated)} updated`, e.unchanged && `${number(e.unchanged)} already here`, e.skipped && `${number(e.skipped)} skipped (apps and empty entries)`].filter(Boolean);
+      setText($('import-result'), parts.length ? `Passwords imported: ${parts.join(', ')}.` : 'That file had no passwords in it.');
+      $('btn-import-delete').title = e.file;
+      $('import-done').hidden = false;
+    }
+
+    // Profiles
+    function renderProfileList() {
+      $('profiles-list').replaceChildren(...S.profiles.map((p) => h('li', null,
+        h('span', { class: 'entry' }, avatarOf(p), h('span', { class: 'text' }, h('span', null, p.name), h('small', null, profileState(p)))),
+        !p.is_current && textButton('Open', () => send('open_profile', { id: p.id })),
+        iconButton('i-edit', `Change ${p.name}`, () => editProfile(p)))));
+      renderOverview();
+    }
+    $('btn-profile-add').onclick = () => editProfile(null);
+
+    let editing = { id: null, avatar: 'letter', color: 'iris' };
+    function editProfile(p) {
+      const unused = Object.keys(COLORS).find((c) => !S.profiles.some((x) => x.color === c)) || 'iris';
+      editing = p ? { id: p.id, avatar: p.avatar, color: p.color } : { id: null, avatar: 'letter', color: unused };
+      setText($('profile-title'), p ? 'Change profile' : 'Add a profile');
+      setText($('profile-save'), p ? 'Save' : 'Add and open');
+      $('profile-hint').hidden = !!p;
+      $('profile-name').value = p?.name || '';
+      // The first profile holds everything from before there were profiles.
+      $('profile-delete').hidden = !p || p.is_current || p.id === 'default';
+      $('profile-delete').disabled = !!p?.is_running;
+      $('profile-delete').title = p?.is_running ? 'Close its windows first' : '';
+      colorPicker($('profile-colors'), editing.color, (color) => { editing.color = color; renderAvatars(); });
+      renderAvatars();
+      showDialog($('profile-dialog'), $('profile-name'));
+    }
+    function renderAvatars() {
+      const name = $('profile-name').value.trim();
+      $('profile-avatars').replaceChildren(...Object.entries(AVATARS).map(([avatar, label]) => h('button', {
+        type: 'button', role: 'radio', 'aria-checked': avatar === editing.avatar, title: label, 'aria-label': label,
+        onclick: () => { editing.avatar = avatar; renderAvatars(); },
+      }, avatarOf({ name, avatar, color: editing.color }))));
+    }
+    $('profile-name').addEventListener('input', renderAvatars);
+    $('profile-cancel').onclick = () => $('profile-dialog').close();
+    confirmTwice($('profile-delete'), 'Delete with all its data?', () => { $('profile-dialog').close(); send('delete_profile', { id: editing.id }); });
+    $('profile-form').onsubmit = (e) => {
+      const name = $('profile-name').value.trim();
+      if (!name) { e.preventDefault(); $('profile-name').focus(); return; }
+      const args = { name, avatar: editing.avatar, color: editing.color };
+      if (editing.id == null) send('create_profile', args);
+      else send('update_profile', { id: editing.id, ...args });
+    };
+
+    // One section at a time, or everything that matches while searching.
+    const blocks = all('.block', $('settings-body'));
+    const found = window.Highlight && CSS.highlights ? new Highlight() : null;
+    if (found) CSS.highlights.set('found', found);
+    let shownSection = '';
+
+    function currentSection() {
+      const wanted = sectionOf('settings');
+      const section = MOVED[wanted] || wanted;
+      return SECTIONS.some(([known]) => known === section) ? section : 'overview';
+    }
+
+    function render() {
+      const words = $('settings-filter').value.toLowerCase().split(/\s+/).filter(Boolean);
+      const current = currentSection();
+      for (const b of all('[data-section]', $('settings-nav'))) {
+        if (!words.length && b.dataset.section === current) b.setAttribute('aria-current', 'page');
+        else b.removeAttribute('aria-current');
+      }
+      found?.clear();
+      for (const el of all('.miss', $('settings-body'))) el.classList.remove('miss');
+      for (const block of blocks) block.hidden = words.length ? !narrow(block, words) : block.dataset.section !== current;
+      $('settings-none').hidden = blocks.some((b) => !b.hidden);
+      emptyNote($('settings-none'), 'i-search', 'No setting matches that.');
+      placeNtpControls();
+      if (current !== shownSection || words.length) { shownSection = words.length ? '' : current; $('settings-body').scrollTop = 0; }
+      watchResources();
+    }
+    /** Whether the table of what tabs use is in sight. */
+    const showsCosts = () => !$('settings').hidden && !blocks.find((b) => b.dataset.section === 'performance').hidden;
+
+    /** Leave only the rows of a section that have all the words. */
+    function narrow(block, words) {
+      if (block.dataset.section === 'overview') return false;
+      const has = (text) => words.every((w) => text.toLowerCase().includes(w));
+      const title = block.querySelector('h2').textContent;
+      if (has(title)) { mark(block, words); return true; }
+      let any = false;
+      for (const card of all('.card', block)) {
+        const head = card.previousElementSibling?.matches('h3') ? card.previousElementSibling : null;
+        const rows = [...card.children].flatMap((row) => (row.matches('ul.rows') ? [...row.children] : [row]));
+        const hits = head && has(head.textContent) ? rows : rows.filter((row) => !row.hidden && has(`${row.textContent} ${row.dataset.words || ''}`));
+        for (const row of rows) row.classList.toggle('miss', !hits.includes(row));
+        card.classList.toggle('miss', !hits.length);
+        head?.classList.toggle('miss', !hits.length);
+        any ||= hits.length > 0;
+        for (const row of hits) mark(row, words);
+      }
+      if (any) for (const hint of all('.hint', block)) hint.classList.add('miss');
+      return any;
+    }
+    function mark(el, words) {
+      if (!found) return;
+      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+        const text = node.data.toLowerCase();
+        for (const w of words) {
+          for (let at = text.indexOf(w); at >= 0; at = text.indexOf(w, at + w.length)) {
+            const range = new Range();
+            range.setStart(node, at);
+            range.setEnd(node, at + w.length);
+            found.add(range);
+          }
+        }
+      }
+    }
+    $('settings-filter').addEventListener('input', render);
+
+    return {
+      opened() {
+        $('settings-filter').value = '';
+        renderControls();
+        renderPasswords();
+        renderPermissions();
+        renderProfileList();
+        renderUpdate();
+        renderDefault();
+        send('settings_ready');
+      },
+      closed() {
+        S.revealed.clear();
+        $('import-done').hidden = true;
+        renderPasswords();
+        stopRecording();
+        shownSection = '';
+        found?.clear();
+        watchResources();
+      },
+      render, renderControls: renderOwnControls, renderOverview, renderPasswords, renderPermissions, renderProfileList, renderUpdate, renderDefault,
+      renderCosts, showMemory, showImport, showsCosts,
+    };
+  };
 

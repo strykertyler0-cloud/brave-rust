@@ -25,14 +25,14 @@ use crate::shields::{self, ShieldsEngine};
 use crate::shortcuts::{BrowserShortcut, Keymap};
 use crate::storage::Storage;
 use crate::types::{
-    AppSettings, IpcCommand, OverlayRect, SessionTab, SessionWindow, ShieldStats, SidePanelKind,
+    AppSettings, IpcCommand, NtpSection, OverlayRect, SessionTab, SessionWindow, ShieldStats, SidePanelKind,
     TabId, UiEvent, WindowId, BOOKMARKS_BAR_HEIGHT, NEWTAB_URL, PAGE_INSET,
     SIDEBAR_COLLAPSED_WIDTH, SIDEBAR_WIDTH, SIDE_PANEL_WIDTH, TOOLBAR_HEIGHT, TOP_TABS_HEIGHT,
 };
 use crate::webview::{
     self, Appearance, ChildWebView, PageEvent, PageTheme, WebViewProfilePool, ZOrder,
 };
-use crate::{engine_prefs, log_error, log_info, shortcuts, ui};
+use crate::{engine_prefs, log_error, log_info, setup, shortcuts, ui};
 
 mod downloads;
 mod extensions;
@@ -47,6 +47,7 @@ mod standby;
 mod strip;
 mod tabs;
 mod trail;
+mod updates;
 
 use strip::{TabState, TabStrip};
 
@@ -117,7 +118,20 @@ struct BrowserWindow {
     boot: Arc<Mutex<String>>,
 }
 
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
 impl BrowserWindow {
+    /// Whether the page of the browser with this title is on screen.
+    fn shows_builtin(&self, title: &str) -> bool {
+        let shown = self.tabs.shown();
+        let mut shown = shown.iter().filter_map(|id| self.tabs.get(*id));
+        shown.any(|t| webview::builtin_page_title(&t.url) == Some(title))
+    }
+
     fn logical_size(&self) -> Option<(f64, f64)> {
         let phys = self.window.inner_size();
         if phys.width == 0 || phys.height == 0 {
@@ -311,6 +325,7 @@ struct BrowserApp {
     is_done: bool,
     /// When the user was told that closing stops running downloads.
     warned_at: Option<Instant>,
+    updates: updates::Updates,
 }
 
 impl BrowserApp {
@@ -335,7 +350,10 @@ impl BrowserApp {
         guard.apply(&settings);
 
         pool.set_theme(PageTheme::from_setting(&settings.theme));
-        let downloads = downloads::Downloads::new(storage.list_downloads().unwrap_or_default());
+        let downloads = downloads::Downloads::new(
+            storage.list_downloads().unwrap_or_default(),
+            &config.downloads_dir(),
+        );
 
         Self {
             memory_saver: MemorySaver::from_settings(&settings),
@@ -377,6 +395,7 @@ impl BrowserApp {
             is_exiting: false,
             is_done: false,
             warned_at: None,
+            updates: updates::Updates::default(),
         }
     }
 
@@ -675,7 +694,7 @@ impl BrowserApp {
             let has = |kind: &str| kinds.iter().any(|k| k == kind);
             let (history, cache, cookies) = (has("history"), has("cache"), has("cookies"));
             if history {
-                self.stored(self.storage.clear_history());
+                self.stored(self.storage.clear_history(None));
                 self.forget_sessions();
             }
             if let Some(win) = self.windows.get_mut(&window_id) {
@@ -689,7 +708,7 @@ impl BrowserApp {
                 app.remove_window(window_id);
             });
             if let Some(win) = self.windows.get(&window_id) {
-                win.chrome.clear_browsing_data(history, cache, cookies, done);
+                win.chrome.clear_browsing_data(history, cache, cookies, None, done);
             }
             self.after(MAX_CLEANUP_TIME, move |app| app.remove_window(window_id));
             return;
@@ -815,8 +834,6 @@ impl BrowserApp {
         match panel {
             SidePanelKind::Tabs => self.push_tab_history(window_id),
             SidePanelKind::Bookmarks => self.push_bookmarks(window_id),
-            SidePanelKind::History => self.push_history(window_id, None, 100),
-            SidePanelKind::Downloads => self.list_downloads(window_id),
             SidePanelKind::None => {}
         }
     }
@@ -852,6 +869,24 @@ impl BrowserApp {
         }
     }
 
+    /// Everything goes back to how it was at first, apart from what the user made: the
+    /// shortcuts and widgets of the new tab page and the extensions in the toolbar.
+    fn reset_settings(&mut self, window_id: WindowId) {
+        let old = &self.settings;
+        let mut new = AppSettings::default();
+        new.ntp.links.clone_from(&old.ntp.links);
+        let own = |s: &&NtpSection| matches!(s.kind.as_str(), "note" | "todo" | "countdown");
+        new.ntp.sections.extend(old.ntp.sections.iter().filter(own).cloned());
+        new.pinned_extensions.clone_from(&old.pinned_extensions);
+        self.set_settings(window_id, new);
+        self.say(window_id, "Settings are back to their defaults");
+    }
+
+    fn push_default_browser(&self, window_id: WindowId) {
+        let is_default = setup::is_default_browser();
+        self.emit_to(window_id, &UiEvent::DefaultBrowser { is_default });
+    }
+
     fn set_settings(&mut self, window_id: WindowId, settings: AppSettings) {
         if settings == self.settings {
             return;
@@ -873,6 +908,7 @@ impl BrowserApp {
             || (new.tint && (new.accent != old.accent || new.own_accent != old.own_accent));
         let zoom_changed = new.zoom_percent != old.zoom_percent;
         let addons_changed = new.enabled_builtin_extensions != old.enabled_builtin_extensions;
+        let updates_changed = new.auto_update && !old.auto_update;
         let weather_changed = new.ntp.weather_place != old.ntp.weather_place
             || new.ntp.weather_unit != old.ntp.weather_unit;
 
@@ -901,6 +937,9 @@ impl BrowserApp {
         }
         if zoom_changed {
             self.apply_zoom();
+        }
+        if updates_changed {
+            self.update_if_wanted();
         }
         if addons_changed {
             self.apply_addons();
@@ -1000,8 +1039,8 @@ impl BrowserApp {
             (B::ToggleMute, Some(id)) => self.toggle_mute(window_id, id),
             (B::ToggleBookmark, _) => self.toggle_current_bookmark(window_id),
             (B::ToggleBookmarks, _) => self.toggle_side_panel(window_id, SidePanelKind::Bookmarks),
-            (B::ToggleHistory, _) => self.toggle_side_panel(window_id, SidePanelKind::History),
-            (B::ToggleDownloads, _) => self.toggle_side_panel(window_id, SidePanelKind::Downloads),
+            (B::OpenHistory, _) => self.open_builtin(window_id, "history", ""),
+            (B::OpenDownloads, _) => self.open_builtin(window_id, "downloads", ""),
             (B::ToggleSidebar, _) => {
                 let patch = serde_json::json!({
                     "sidebar_collapsed": !self.settings.sidebar_collapsed
@@ -1016,7 +1055,7 @@ impl BrowserApp {
             (B::ZoomReset, _) => self.change_zoom(window_id, 0),
             (B::ToggleFullscreen, _) => self.toggle_fullscreen(window_id),
             (B::OpenSettings, _) => self.open_settings(window_id, ""),
-            (B::OpenClearBrowsingData, _) => self.open_settings(window_id, "privacy"),
+            (B::OpenClearBrowsingData, _) => self.open_settings(window_id, "data"),
             (B::Reload | B::HardReload, _) => self.reload(window_id, shortcut == B::HardReload),
             (B::GoBack, _) => self.go_through_history(window_id, true),
             (B::GoForward, _) => self.go_through_history(window_id, false),
@@ -1100,6 +1139,8 @@ impl BrowserApp {
                 }
             }
             C::RestartBrowser => self.restart(window_id),
+            C::CheckForUpdates => self.check_for_updates(true),
+            C::InstallUpdate => self.install_update(),
             C::RecordKeys { on: true } => webview::set_shortcuts(Keymap::empty()),
             C::RecordKeys { on: false } => {
                 webview::set_shortcuts(Keymap::new(&self.settings.shortcuts));
@@ -1260,29 +1301,30 @@ impl BrowserApp {
             }
             C::ToggleCurrentBookmark => self.toggle_current_bookmark(window_id),
             C::ListBookmarks => self.push_bookmarks(window_id),
-            C::ListHistory { query, limit } => {
-                self.push_history(window_id, query.as_deref(), limit.unwrap_or(100));
-            }
-            C::DeleteHistoryEntry { id } => {
+            C::ListHistory { query } => self.push_history(window_id, query),
+            C::DeleteVisits { ids } => {
                 if !self.is_private(window_id) {
-                    self.stored(self.storage.delete_history_entry(id));
+                    self.stored(self.storage.delete_visits(&ids));
                 }
                 self.push_ntp_data(window_id);
-            }
-            C::ClearHistory => {
-                if !self.is_private(window_id) {
-                    self.stored(self.storage.clear_history());
-                    self.forget_sessions();
-                }
-                self.push_history(window_id, None, 100);
+                self.history_changed();
             }
             C::DeleteBrowsingData {
                 clear_history,
                 clear_cache,
                 clear_cookies,
-            } => self.delete_browsing_data(window_id, clear_history, clear_cache, clear_cookies),
+                hours,
+            } => self.delete_browsing_data(
+                window_id,
+                clear_history,
+                clear_cache,
+                clear_cookies,
+                hours,
+            ),
 
             C::UpdateSettings { settings } => self.update_settings(window_id, &settings),
+            C::ResetSettings => self.reset_settings(window_id),
+            C::MakeDefaultBrowser => setup::choose_default_browser(),
             C::SleepInactiveTabs => self.sleep_inactive_tabs(),
             C::SetWallpaperPreset { preset } => {
                 let patch = serde_json::json!({ "wallpaper_preset": preset });
@@ -1321,6 +1363,9 @@ impl BrowserApp {
             C::ListDownloads => self.list_downloads(window_id),
             C::ClearDownloads => self.clear_downloads(window_id),
             C::ControlDownload { id, action } => self.control_download(window_id, id, action),
+            C::ControlAllDownloads { action } => self.control_all_downloads(window_id, action),
+            C::DownloadAddress { url } => self.download_address(window_id, &url),
+            C::OpenDownloadDir => self.open_download_dir(window_id),
             C::PickDownloadDir => {
                 let picked = self
                     .windows
@@ -1335,6 +1380,7 @@ impl BrowserApp {
             C::ListExtensions => self.push_extensions(None),
             C::LoadUnpackedExtension { path } => self.load_unpacked(window_id, path),
             C::InstallExtension { source } => self.install_from_store(window_id, &source),
+            C::BrowseStore { text, category } => self.browse_store(window_id, text, category),
             C::InstallExtensionFile => self.install_from_file(window_id),
             C::AnswerInstall { accept } => self.answer_install(window_id, accept),
             C::UpdateExtensions => self.update_extensions(window_id),
@@ -1344,13 +1390,15 @@ impl BrowserApp {
             C::ToggleExtension { id, enabled } => self.toggle_extension(window_id, &id, enabled),
             C::RemoveExtension { id } => self.remove_extension(window_id, &id),
 
-            C::OpenSettings { section } => self.open_settings(window_id, &section),
+            C::OpenBuiltin { page, section } => self.open_builtin(window_id, &page, &section),
             C::SettingsReady => {
                 self.push_extensions(None);
                 self.push_passwords();
                 self.push_memory();
                 self.push_profiles();
                 self.push_site_permissions(window_id);
+                self.push_update_status();
+                self.push_default_browser(window_id);
             }
             C::ListPasswords => self.push_passwords(),
             C::ImportPasswords => self.import_passwords(window_id),
@@ -1388,6 +1436,7 @@ impl BrowserApp {
                 self.after(AFTER_FIRST_PAINT, move |app| {
                     app.end_sketch(window_id);
                     app.push_profiles();
+                    app.schedule_updates();
                     app.refresh_weather(false);
                     if !app.is_private(window_id) {
                         app.load_extensions(window_id);
@@ -1568,6 +1617,7 @@ pub fn run(config: AppConfig) -> Result<(), String> {
             Event::UserEvent(event) => app.handle_event(event, target),
             Event::MainEventsCleared => app.flush_ui(),
             Event::LoopDestroyed => {
+                app.stop_parts();
                 app.flush_stats();
                 app.instance_guard.take();
                 log_info!("closed");

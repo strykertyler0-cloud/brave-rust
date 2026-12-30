@@ -19,6 +19,14 @@ pub const GROUP_COLORS: [&str; 8] = [
     "iris", "oxide", "amber", "fern", "tide", "plum", "rose", "slate",
 ];
 
+/// What the history says about the page in a tab.
+pub struct Visit {
+    pub url: String,
+    pub title: String,
+    /// Later titles of the same page, such as counters, are not worth writing down.
+    pub is_final: bool,
+}
+
 pub struct TabState {
     pub id: TabId,
     pub title: String,
@@ -42,6 +50,8 @@ pub struct TabState {
     pub typed_as: Option<String>,
     /// `None` for pages the browser draws itself and for unloaded tabs.
     pub view: Option<PageView>,
+    /// The page before this one, until it has told where it came from.
+    pub leaving: Option<PageView>,
     pub trail: Trail,
     /// Taken when the page was paused. It is still true, as nothing runs there.
     pub note: Option<Note>,
@@ -51,6 +61,9 @@ pub struct TabState {
     pub has_input: bool,
     /// An unloaded page and how far it was scrolled.
     pub scroll_to: Option<(String, (f64, f64))>,
+    pub visit: Option<Visit>,
+    /// Its address and title are given a moment to settle before the next visit.
+    pub is_settling: bool,
 }
 
 impl TabState {
@@ -74,11 +87,14 @@ impl TabState {
             upgraded_from: None,
             typed_as: None,
             view: None,
+            leaving: None,
             trail: Trail::default(),
             note: None,
             is_asked: false,
             has_input: false,
             scroll_to: None,
+            visit: None,
+            is_settling: false,
         }
     }
 
@@ -115,6 +131,15 @@ impl TabState {
             shields_blocked: self.shields_blocked,
             shields_enabled,
         }
+    }
+
+    /// Whether the history does not know this page yet, or not by this name. Pages that
+    /// only rewrite their address, like maps, keep their title.
+    pub fn is_news(&self) -> bool {
+        self.visit.as_ref().filter(|_| !self.is_loading).is_some_and(|visit| {
+            let is_same = page_key(&visit.url) == page_key(&self.url);
+            visit.title != self.title && !(is_same && visit.is_final)
+        })
     }
 
     /// What a session stores for this tab, or `None` for pages not worth restoring.

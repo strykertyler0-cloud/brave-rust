@@ -1,11 +1,10 @@
 //! The download manager: where files go, how many run at once, and their history.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use super::pages::PageView;
 use super::strip::TabState;
 use super::*;
 use crate::downloads::{category, category_folder, file_name, free_path, Speed};
+use crate::fetch::{self, Plan, Report, Source, Transfer};
 use crate::types::{DownloadAction, DownloadItem, DownloadState};
 use crate::webview::{DownloadControl, DownloadOffer, DownloadProgress, EngineState};
 
@@ -19,6 +18,21 @@ struct Entry {
     /// Kept in memory only, and shown only in private windows.
     is_private: bool,
     speed: Speed,
+    /// The page it was started from.
+    referrer: String,
+    transfer: Loader,
+}
+
+/// Who loads the bytes.
+#[derive(Default)]
+enum Loader {
+    #[default]
+    Engine,
+    /// We asked the server for parts of the file; the engine still waits.
+    Asking,
+    Parts(Transfer),
+    /// Can go on from what is there.
+    Stopped(Box<Plan>),
 }
 
 /// A page without a tab: one that a download was started from again, or whose tab was
@@ -26,8 +40,15 @@ struct Entry {
 struct Fetcher {
     view: PageView,
     window_id: WindowId,
-    /// The failed download this one replaces, until the site offers the file.
-    replaces: Option<u64>,
+    /// What it is for, until the site offers a file.
+    wants: Option<Wanted>,
+}
+
+enum Wanted {
+    /// The file of a failed download, to replace that one.
+    Again(u64),
+    /// A file at an address the user typed.
+    New,
 }
 
 #[derive(Default)]
@@ -39,13 +60,19 @@ pub struct Downloads {
 }
 
 impl Downloads {
-    pub fn new(saved: Vec<DownloadItem>) -> Self {
+    /// `folder` has the notes of the ones that can go on.
+    pub fn new(saved: Vec<DownloadItem>, folder: &Path) -> Self {
         webview::set_last_download_id(saved.iter().map(|d| d.id).max().unwrap_or(0));
-        let entry = |item| Entry {
-            item,
-            window_id: WindowId(0),
-            is_private: false,
-            speed: Speed::default(),
+        let entry = |mut item: DownloadItem| {
+            let is_unfinished = item.state == DownloadState::Failed;
+            let plan = is_unfinished.then(|| Plan::load(&notes_of(folder, item.id))).flatten();
+            let transfer = plan.map_or(Loader::Engine, |plan| {
+                item.state = DownloadState::Paused;
+                item.note = None;
+                item.received_bytes = plan.received();
+                Loader::Stopped(Box::new(plan))
+            });
+            Entry { transfer, ..Entry::new(item, WindowId(0), false) }
         };
         Self {
             list: saved.into_iter().map(entry).collect(),
@@ -77,7 +104,24 @@ impl Downloads {
     }
 }
 
-/// Still in the engine's hands.
+impl Entry {
+    fn new(item: DownloadItem, window_id: WindowId, is_private: bool) -> Self {
+        Self {
+            item,
+            window_id,
+            is_private,
+            speed: Speed::default(),
+            referrer: String::new(),
+            transfer: Loader::Engine,
+        }
+    }
+}
+
+fn notes_of(folder: &Path, id: u64) -> PathBuf {
+    folder.join(format!("{id}.json"))
+}
+
+/// Not over yet.
 fn is_open(state: DownloadState) -> bool {
     !matches!(
         state,
@@ -85,10 +129,22 @@ fn is_open(state: DownloadState) -> bool {
     )
 }
 
-fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
+/// What the page that starts a download would say about itself.
+fn referrer_for(page: &str, url: &str) -> String {
+    let (Ok(page), Ok(url)) = (url::Url::parse(page), url::Url::parse(url)) else {
+        return String::new();
+    };
+    if !matches!(page.scheme(), "http" | "https") || (page.scheme() == "https" && url.scheme() == "http") {
+        return String::new();
+    }
+    if page.origin() == url.origin() {
+        let mut page = page;
+        page.set_fragment(None);
+        let _ = page.set_username("");
+        let _ = page.set_password(None);
+        return page.to_string();
+    }
+    format!("{}/", page.origin().ascii_serialization())
 }
 
 impl BrowserApp {
@@ -112,21 +168,16 @@ impl BrowserApp {
                 DownloadState::Queued
             },
             note,
-            added_at: now(),
+            added_at: unix_now(),
             exists: false,
             bytes_per_second: 0,
             seconds_left: None,
+            connections: 0,
+            open_when_done: false,
         };
         let is_private = self.is_private(window_id);
-        self.downloads.list.insert(
-            0,
-            Entry {
-                item,
-                window_id,
-                is_private,
-                speed: Speed::default(),
-            },
-        );
+        let entry = Entry { referrer: offer.page, ..Entry::new(item, window_id, is_private) };
+        self.downloads.list.insert(0, entry);
         self.downloads.list.truncate(MAX_KEPT);
         self.save_download(offer.id);
         self.start_queued_downloads();
@@ -180,13 +231,219 @@ impl BrowserApp {
             entry.item.state = DownloadState::InProgress;
             entry.item.note = None;
         }
-        if webview::begin_download(id, &path) {
+        if self.can_use_parts(id) {
+            self.save_download(id);
+            self.load_in_parts(id);
+        } else {
+            self.begin_in_engine(id);
+        }
+        self.downloads_changed();
+    }
+
+    fn begin_in_engine(&mut self, id: u64) {
+        let Some(entry) = self.downloads.get_mut(id) else {
+            return;
+        };
+        entry.transfer = Loader::Engine;
+        if webview::begin_download(id, Path::new(&entry.item.save_path)) {
             self.save_download(id);
         } else {
             let note = "Windows does not allow saving to that folder".to_string();
             self.finish_download(id, DownloadState::Failed, Some(note));
         }
+    }
+
+    // ---- Several parts at once -----------------------------------------------------
+
+    /// Whether we may load this one ourselves. The engine does it when that is safer: it
+    /// checks programs with SmartScreen, and only it knows proxies and encrypted DNS.
+    fn can_use_parts(&self, id: u64) -> bool {
+        let Some(entry) = self.downloads.list.iter().find(|e| e.item.id == id) else {
+            return false;
+        };
+        let item = &entry.item;
+        let uses_proxy = || self.extensions.may_use_proxy() || webview::uses_proxy();
+        self.settings.downloads.fast_downloads
+            && item.total_bytes >= fetch::MIN_SIZE
+            && item.category != "programs"
+            && crate::passwords::origin_of(&item.url).is_some()
+            && self.settings.privacy.dns_provider == "system"
+            && !uses_proxy()
+    }
+
+    /// Ask for the file with the user's cookies. The engine's own request waits for the
+    /// outcome, or is long gone when the download goes on after a pause.
+    fn load_in_parts(&mut self, id: u64) {
+        let Some(entry) = self.downloads.get_mut(id) else {
+            return;
+        };
+        let plan = match std::mem::replace(&mut entry.transfer, Loader::Asking) {
+            Loader::Stopped(plan) => Some(*plan),
+            _ => None,
+        };
+        let (url, page) = (entry.item.url.clone(), entry.referrer.clone());
+        let (size, is_private, window_id) = (entry.item.total_bytes, entry.is_private, entry.window_id);
+        let view = self.windows.get(&window_id).filter(|w| w.is_private == is_private);
+        let Some(win) = view.or_else(|| self.windows.values().find(|w| w.is_private == is_private)) else {
+            self.parts_opened(id, plan, Source::default(), Err("There is no window for it".to_string()));
+            return;
+        };
+        let open = self.then(move |app: &mut Self, (cookies, user_agent): (String, String)| {
+            let referrer = referrer_for(&page, &url);
+            let source = Source { url, user_agent, cookies, referrer };
+            app.work(
+                move || {
+                    let opened = fetch::open(&source, size, plan.as_ref());
+                    (opened, source, plan)
+                },
+                move |app, (opened, source, plan)| app.parts_opened(id, plan, source, opened),
+            );
+        });
+        let url = self.downloads.list.iter().find(|e| e.item.id == id).map(|e| e.item.url.clone());
+        win.chrome.identity(&url.unwrap_or_default(), move |cookies, agent| open((cookies, agent)));
+    }
+
+    /// The server has answered. From here on we load the file, or the engine does.
+    fn parts_opened(
+        &mut self,
+        id: u64,
+        plan: Option<Plan>,
+        source: Source,
+        opened: Result<fetch::Opened, String>,
+    ) {
+        let folder = self.config.downloads_dir();
+        let proxy = self.proxy.clone();
+        // Fewer for each when several files share the line.
+        let is_alone = self.downloads.running() <= 1;
+        let connections = if is_alone { fetch::MAX_CONNECTIONS } else { fetch::MAX_CONNECTIONS / 2 };
+        let Some(entry) = self.downloads.get_mut(id) else {
+            if let Some(plan) = plan {
+                plan.discard();
+            }
+            return;
+        };
+        let (is_wanted, is_resumed) = (entry.item.state == DownloadState::InProgress, plan.is_some());
+        if !is_wanted || !matches!(entry.transfer, Loader::Asking) {
+            // Cancelled in the meantime.
+            if let Some(plan) = plan {
+                entry.transfer = Loader::Stopped(Box::new(plan));
+                self.discard_parts(id);
+            }
+            return;
+        }
+        let notes = (!entry.is_private).then(|| notes_of(&folder, id));
+        let path = PathBuf::from(&entry.item.save_path);
+        let size = entry.item.total_bytes;
+        let report = move |report: Report| {
+            let _ = proxy.send_event(AppEvent::Run(Box::new(move |app: &mut Self| app.parts_reported(id, report))));
+        };
+        let kept = plan.clone();
+        let started = opened.and_then(|opened| {
+            fetch::start(opened, source, size, &path, plan, notes, connections, report).map_err(str::to_string)
+        });
+        match started {
+            Ok(transfer) => {
+                entry.transfer = Loader::Parts(transfer);
+                if !is_resumed {
+                    webview::refuse_download(id);
+                }
+                self.save_download(id);
+            }
+            Err(why) if is_resumed => {
+                // What is there stays, in case it was only the connection.
+                entry.transfer = Loader::Engine;
+                if let Some(plan) = kept {
+                    self.keep_parts(id, plan, &why);
+                }
+                self.finish_download(id, DownloadState::Failed, Some(why));
+            }
+            Err(why) => {
+                log_info!("a download is left to the engine: {why}");
+                self.begin_in_engine(id);
+            }
+        }
         self.downloads_changed();
+    }
+
+    fn parts_reported(&mut self, id: u64, report: Report) {
+        let Some(entry) = self.downloads.get_mut(id) else {
+            return;
+        };
+        let item = &mut entry.item;
+        match report {
+            Report::Progress { received, connections } => {
+                if item.state != DownloadState::InProgress {
+                    return;
+                }
+                item.received_bytes = received;
+                item.connections = connections;
+                entry.speed.update(Instant::now(), received);
+                item.bytes_per_second = entry.speed.bytes_per_second();
+                item.seconds_left = entry.speed.seconds_left(received, item.total_bytes);
+            }
+            Report::Done(path) => {
+                item.received_bytes = item.total_bytes;
+                item.filename = file_name(&path);
+                item.save_path = path.display().to_string();
+                item.exists = true;
+                entry.transfer = Loader::Engine;
+                self.finish_download(id, DownloadState::Completed, None);
+            }
+            Report::Stopped(plan) => {
+                entry.transfer = Loader::Stopped(Box::new(plan));
+                // Resumed again before the last connection was closed.
+                if item.state == DownloadState::InProgress {
+                    self.load_in_parts(id);
+                }
+            }
+            Report::Failed(why, plan) => {
+                self.keep_parts(id, plan, &why);
+                self.finish_download(id, DownloadState::Failed, Some(why));
+            }
+        }
+        self.downloads_changed();
+    }
+
+    /// Keep what a failed download has, unless trying again has to start from nothing.
+    fn keep_parts(&mut self, id: u64, plan: Plan, why: &str) {
+        let is_useful = why != fetch::CHANGED && plan.is_usable();
+        if let Some(entry) = self.downloads.get_mut(id) {
+            entry.transfer = Loader::Stopped(Box::new(plan));
+        }
+        if !is_useful {
+            self.discard_parts(id);
+        }
+    }
+
+    /// Delete what an unfinished download has left behind.
+    fn discard_parts(&mut self, id: u64) {
+        let notes = notes_of(&self.config.downloads_dir(), id);
+        if let Some(entry) = self.downloads.get_mut(id) {
+            if let Loader::Stopped(plan) = std::mem::take(&mut entry.transfer) {
+                plan.discard();
+            }
+        }
+        let _ = std::fs::remove_file(notes);
+    }
+
+    /// Let running parts write down how far they are, because the browser is closing.
+    pub(super) fn stop_parts(&mut self) {
+        let mut running = Vec::new();
+        for entry in &self.downloads.list {
+            if let Loader::Parts(transfer) = &entry.transfer {
+                // Private downloads leave nothing behind.
+                if entry.is_private {
+                    transfer.discard();
+                } else {
+                    transfer.stop();
+                }
+                running.push(transfer);
+            }
+        }
+        let until = Instant::now() + Duration::from_secs(3);
+        while running.iter().any(|t| !t.is_over()) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// Where a download is saved. `None` when the user cancels the file dialog.
@@ -266,6 +523,9 @@ impl BrowserApp {
     }
 
     fn finish_download(&mut self, id: u64, state: DownloadState, note: Option<String>) {
+        if state == DownloadState::Cancelled {
+            self.discard_parts(id);
+        }
         if let (DownloadState::Failed, Some(file)) = (state, webview::saved_at(id)) {
             // Half a file under its real name would pass for the whole one.
             let _ = std::fs::remove_file(file);
@@ -278,9 +538,16 @@ impl BrowserApp {
         entry.item.note = note;
         entry.item.bytes_per_second = 0;
         entry.item.seconds_left = None;
+        entry.item.connections = 0;
+        let opens = entry.item.open_when_done && state == DownloadState::Completed;
+        let path = PathBuf::from(&entry.item.save_path);
         let (window_id, filename) = (entry.window_id, entry.item.filename.clone());
         self.save_download(id);
-        if state != DownloadState::Cancelled {
+        if opens {
+            if !webview::open_file(&path) {
+                self.say(window_id, "Windows has no program for this file");
+            }
+        } else if state != DownloadState::Cancelled {
             self.announce_download(window_id, id, filename, state == DownloadState::Completed);
         }
         // The view may be the one whose callback is running right now.
@@ -365,10 +632,42 @@ impl BrowserApp {
         };
         let state = entry.item.state;
         let path = PathBuf::from(&entry.item.save_path);
+        let is_ours = !matches!(entry.transfer, Loader::Engine);
         match action {
             DownloadAction::Accept if state == DownloadState::Asking => {
                 entry.item.state = DownloadState::Queued;
                 self.start_queued_downloads();
+            }
+            DownloadAction::Pause if state == DownloadState::InProgress && is_ours => {
+                // Without notes there is nothing to go on from, so only ask for those.
+                if let Loader::Parts(transfer) = &entry.transfer {
+                    transfer.stop();
+                    self.set_paused(id);
+                    self.start_queued_downloads();
+                }
+            }
+            DownloadAction::Resume if state == DownloadState::Paused && is_ours => {
+                entry.item.state = DownloadState::InProgress;
+                entry.item.note = None;
+                if matches!(entry.transfer, Loader::Stopped(_)) {
+                    self.load_in_parts(id);
+                }
+            }
+            DownloadAction::Retry if state == DownloadState::Failed && is_ours => {
+                entry.item.state = DownloadState::InProgress;
+                entry.item.note = None;
+                entry.speed.reset();
+                self.load_in_parts(id);
+            }
+            DownloadAction::OpenWhenDone if is_open(state) => {
+                entry.item.open_when_done = !entry.item.open_when_done;
+            }
+            DownloadAction::DeleteFile if state == DownloadState::Completed => {
+                if webview::recycle(&path) {
+                    self.list_downloads(window_id);
+                } else {
+                    self.say(window_id, "The file could not be deleted. It may be in use.");
+                }
             }
             DownloadAction::Pause if state == DownloadState::InProgress => {
                 if webview::control_download(id, DownloadControl::Pause) {
@@ -398,6 +697,7 @@ impl BrowserApp {
             }
             DownloadAction::Show => webview::open_download_folder(&path.display().to_string()),
             DownloadAction::Remove if !is_open(state) => {
+                self.discard_parts(id);
                 self.downloads.list.retain(|e| e.item.id != id);
                 self.stored(self.storage.delete_download(id));
             }
@@ -416,7 +716,13 @@ impl BrowserApp {
     }
 
     fn cancel_download(&mut self, id: u64, state: DownloadState) {
-        if matches!(state, DownloadState::Asking | DownloadState::Queued) {
+        let loader = self.downloads.get_mut(id).map(|e| &e.transfer);
+        if let Some(Loader::Parts(transfer)) = loader {
+            transfer.discard();
+            self.finish_download(id, DownloadState::Cancelled, None);
+        } else if matches!(state, DownloadState::Asking | DownloadState::Queued)
+            || matches!(loader, Some(Loader::Asking | Loader::Stopped(_)))
+        {
             webview::refuse_download(id);
             self.finish_download(id, DownloadState::Cancelled, None);
         } else if !webview::control_download(id, DownloadControl::Cancel) {
@@ -434,20 +740,49 @@ impl BrowserApp {
             self.say(window_id, "Start this download again from the website");
             return;
         }
-        let tab_id = self.alloc_tab_id();
-        let Some(view) = self.take_page(window_id, tab_id) else {
-            return;
-        };
-        if view.web.load_url(&url).is_ok() {
-            let fetcher = Fetcher {
-                view,
-                window_id,
-                replaces: Some(id),
-            };
-            self.downloads.fetchers.insert(tab_id, fetcher);
+        if self.ask_for_file(window_id, &url, Wanted::Again(id)) {
             if let Some(entry) = self.downloads.get_mut(id) {
                 entry.item.note = Some("Asking the website again…".to_string());
             }
+        }
+    }
+
+    /// Open an address in a page nobody sees, to get the file it stands for.
+    fn ask_for_file(&mut self, window_id: WindowId, url: &str, wanted: Wanted) -> bool {
+        let tab_id = self.alloc_tab_id();
+        let Some(view) = self.take_page(window_id, tab_id) else {
+            return false;
+        };
+        let is_loading = view.web.load_url(url).is_ok();
+        if is_loading {
+            let fetcher = Fetcher { view, window_id, wants: Some(wanted) };
+            self.downloads.fetchers.insert(tab_id, fetcher);
+        }
+        is_loading
+    }
+
+    pub(super) fn download_address(&mut self, window_id: WindowId, url: &str) {
+        let is_address = crate::passwords::origin_of(url).is_some();
+        if !is_address || !self.ask_for_file(window_id, url, Wanted::New) {
+            self.say(window_id, "That is not the address of a file");
+        }
+    }
+
+    pub(super) fn control_all_downloads(&mut self, window_id: WindowId, action: DownloadAction) {
+        let is_private = self.is_private(window_id);
+        let mine = self.downloads.list.iter().filter(|e| e.is_private == is_private);
+        for id in mine.map(|e| e.item.id).collect::<Vec<_>>() {
+            if matches!(action, DownloadAction::Pause | DownloadAction::Resume) {
+                self.control_download(window_id, id, action);
+            }
+        }
+    }
+
+    pub(super) fn open_download_dir(&mut self, window_id: WindowId) {
+        let chosen = self.settings.downloads.download_dir.as_ref().map(PathBuf::from);
+        let folder = chosen.or_else(dirs::download_dir).filter(|d| d.is_dir());
+        if !folder.is_some_and(|d| webview::open_file(&d)) {
+            self.say(window_id, "The download folder does not exist yet");
         }
     }
 
@@ -458,7 +793,7 @@ impl BrowserApp {
         let window_id = fetcher.window_id;
         match event {
             PageEvent::DownloadOffered(offer) => {
-                if let Some(old) = fetcher.replaces.take() {
+                if let Some(Wanted::Again(old)) = fetcher.wants.take() {
                     self.downloads.list.retain(|e| e.item.id != old);
                     self.stored(self.storage.delete_download(old));
                 }
@@ -487,8 +822,18 @@ impl BrowserApp {
     /// A page came instead of the file.
     fn give_up_on_retry(&mut self, tab_id: TabId) {
         let fetcher = self.downloads.fetchers.get_mut(&tab_id);
-        let Some(old) = fetcher.and_then(|f| f.replaces.take()) else {
+        let Some(fetcher) = fetcher else {
             return;
+        };
+        let window_id = fetcher.window_id;
+        let old = match fetcher.wants.take() {
+            Some(Wanted::Again(old)) => old,
+            Some(Wanted::New) => {
+                self.say(window_id, "There is a page at that address, not a file");
+                self.drop_idle_fetchers();
+                return;
+            }
+            None => return,
         };
         if let Some(entry) = self.downloads.get_mut(old) {
             entry.item.state = DownloadState::Failed;
@@ -512,7 +857,7 @@ impl BrowserApp {
             let fetcher = Fetcher {
                 view,
                 window_id,
-                replaces: None,
+                wants: None,
             };
             self.downloads.fetchers.insert(tab.id, fetcher);
         }
@@ -530,7 +875,7 @@ impl BrowserApp {
         let busy: HashSet<TabId> = downloads.sources.values().copied().collect();
         downloads
             .fetchers
-            .retain(|tab_id, f| f.replaces.is_some() || busy.contains(tab_id));
+            .retain(|tab_id, f| f.wants.is_some() || busy.contains(tab_id));
     }
 
     /// Note the page of a new download. A tab that was only opened for it goes away.
@@ -564,6 +909,11 @@ impl BrowserApp {
             keep
         });
         for id in gone.into_iter().filter(|_| !is_private) {
+            let notes = notes_of(&self.config.downloads_dir(), id);
+            if let Some(plan) = Plan::load(&notes) {
+                plan.discard();
+                let _ = std::fs::remove_file(notes);
+            }
             self.stored(self.storage.delete_download(id));
         }
         self.push_downloads();
@@ -573,6 +923,11 @@ impl BrowserApp {
         let mut open = Vec::new();
         self.downloads.list.retain(|e| {
             if e.is_private && is_open(e.item.state) {
+                match &e.transfer {
+                    Loader::Parts(transfer) => transfer.discard(),
+                    Loader::Stopped(plan) => plan.discard(),
+                    _ => {}
+                }
                 open.push((e.item.id, e.item.state));
             }
             !e.is_private
@@ -591,7 +946,9 @@ impl BrowserApp {
     /// Closing the browser stops downloads. Say so once, and only go on when the user
     /// closes it again.
     pub(super) fn warn_about_downloads(&mut self, window_id: WindowId) -> bool {
-        let running = self.downloads.running();
+        // The ones we load in parts go on after the next start.
+        let is_lost = |e: &&Entry| e.item.state == DownloadState::InProgress && (e.is_private || matches!(e.transfer, Loader::Engine));
+        let running = self.downloads.list.iter().filter(is_lost).count();
         let warned = self
             .warned_at
             .is_some_and(|at| at.elapsed() < CLOSE_AGAIN_WITHIN);

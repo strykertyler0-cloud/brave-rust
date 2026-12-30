@@ -506,6 +506,24 @@ pub fn open_file(path: &Path) -> bool {
     }
 }
 
+/// Put a file in the recycle bin.
+pub fn recycle(path: &Path) -> bool {
+    use windows::Win32::UI::Shell::{
+        SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE,
+        SHFILEOPSTRUCTW,
+    };
+    // A list of names, so it ends with two zeros.
+    let mut from: Vec<u16> = HSTRING::from(path).to_vec();
+    from.extend([0, 0]);
+    let mut job = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: windows_core::PCWSTR(from.as_ptr()),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT).0 as u16,
+        ..Default::default()
+    };
+    unsafe { SHFileOperationW(&mut job) == 0 && !job.fAnyOperationsAborted.as_bool() }
+}
+
 /// Version of the engine, for example `148.0.3967.54`.
 pub fn engine_version() -> String {
     read_text(|p| unsafe { GetAvailableCoreWebView2BrowserVersionString(None, p) })
@@ -837,6 +855,7 @@ pub fn clear_browsing_data<F>(
     clear_history: bool,
     clear_cache: bool,
     clear_cookies: bool,
+    since: Option<i64>,
     on_done: F,
 ) where
     F: FnOnce(Result<(), String>) + 'static,
@@ -873,7 +892,15 @@ pub fn clear_browsing_data<F>(
     }));
     let kinds = COREWEBVIEW2_BROWSING_DATA_KINDS(kinds_bits);
     // `done` may only be taken after a failed call; the engine needs it otherwise.
-    if let Err(e) = unsafe { profile.ClearBrowsingData(kinds, &handler) } {
+    let started = unsafe {
+        match since {
+            Some(since) => {
+                profile.ClearBrowsingDataInTimeRange(kinds, since as f64, f64::MAX, &handler)
+            }
+            None => profile.ClearBrowsingData(kinds, &handler),
+        }
+    };
+    if let Err(e) = started {
         if let Some(done) = done.take() {
             done(Err(e.message()));
         }

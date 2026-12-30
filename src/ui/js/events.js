@@ -5,8 +5,9 @@
   /** Everything that depends on which page is shown. */
   function renderPages() {
     renderToolbar();
+    renderAddThis();
     renderNtp();
-    renderSettingsPage();
+    renderOwnPages();
     renderInsecure();
     renderPanes();
   }
@@ -43,9 +44,7 @@
       S.commandKeys = e.shortcuts;
       S.panel = e.side_panel;
       S.icons = load(ICONS_KEY, {});
-      setText($('data-dir'), e.data_dir);
-      setText($('app-version'), `Version ${e.version}${e.is_portable ? ', portable' : ''}`);
-      setText($('engine-version'), `WebView2 ${e.engine}`);
+      Object.assign(S, { dataDir: e.data_dir, version: e.version, isPortable: e.is_portable, engine: e.engine });
       ntpShown = false; // what is there was drawn from an older state
       S.tabs = e.tabs.map(named);
       S.groups = e.groups;
@@ -94,44 +93,47 @@
       showSuggestions(query, found);
     },
     bookmarks_list(e) { S.bookmarks = e.bookmarks; S.bookmarked = e.is_current_bookmarked; renderBookmarks(); renderBookmarksBar(); renderNtpBookmarks(); renderToolbar(); },
-    history_list(e) { S.history = e.entries; renderHistory(); },
+    history_list(e) { made.history?.receive(e); },
+    history_changed() { made.history?.changed(); },
+    update_status(e) { showUpdate(e.status); },
+    updated(e) { toast(`Brave Rust is now version ${e.version}`, 'See what is new', () => openSettings('about')); },
+    default_browser(e) { S.isDefault = e.is_default; made.settings?.renderDefault(); },
     side_panel_changed(e) {
       S.panel = e.panel;
       renderPanel();
-      if (e.panel === 'history') $('history-filter').value = '';
-      if (e.panel === 'downloads') { $('downloads-filter').value = ''; renderDownloads(); }
       if (e.panel === 'tabs') { $('tabs-filter').value = ''; renderTabsPanel(); $('tabs-filter').focus(); }
     },
     settings_updated(e) { S.settings = e.settings; S.restartNeeded = e.restart_needed; renderSettings(); renderTabs(); },
     window_state_changed(e) { S.maximized = e.is_maximized; renderWindowState(); },
-    memory_updated(e) { renderMemory(e.memory); },
+    memory_updated(e) { S.memory = e.memory; made.settings?.showMemory(); },
     zoom_changed(e) { S.zoom = e.zoom_percent; renderZoom(); },
     fullscreen_changed(e) { S.fullscreen = e.is_fullscreen; renderWindowState(); },
-    downloads_list(e) { S.downloads = e.downloads; renderDownloads(); },
+    downloads_list(e) { takeDownloads(e.downloads); },
     download_finished: downloadFinished,
     extensions_list: renderExtensions,
     ask_install: askInstall,
+    store_offers(e) { made.extensions?.receive(e); },
     tab_history(e) { S.closed = e.closed; S.sessions = e.sessions; renderTabsPanel(); },
     tab_captured: keepShot,
     tab_resources(e) {
       S.resources = e;
       renderTabsPanel();
-      if (settingsShown) renderCosts();
+      if (shownPages().has('settings')) made.settings.renderCosts();
     },
     profiles(e) { S.profiles = e.profiles; renderProfiles(); },
     ask_permission: askPermission,
     permission_withdrawn: withdrawPermission,
-    site_permissions(e) { S.permissions = e.entries; renderPermissions(); renderShields(); },
+    site_permissions(e) { S.permissions = e.entries; made.settings?.renderPermissions(); renderShields(); },
     places: showPlaces,
     weather_updated(e) { S.weather = e.weather; S.weatherError = e.error || ''; renderWeather(); },
     passwords_list(e) {
       S.passwords = e.logins;
       S.never = e.never;
-      renderPasswords();
+      made.settings?.renderPasswords();
       askPageLogins(activeTab(), true);
     },
-    passwords_imported: showImport,
-    password_revealed(e) { S.revealed.set(e.id, e.password); renderPasswords(); },
+    passwords_imported(e) { made.settings?.showImport(e); },
+    password_revealed(e) { S.revealed.set(e.id, e.password); made.settings?.renderPasswords(); },
     page_logins(e) {
       if (e.tab_id !== S.activeId) return;
       S.pageLogins = e.logins;
@@ -144,6 +146,7 @@
       S.settings.wallpaper_dim = e.dim;
       S.wallpaperUrl = e.custom_url;
       renderWallpaper();
+      renderControls();
     },
     open_find_bar: openFind,
     find_result(e) { if (!pops.find.hidden) showFindCount(e.active, e.total); },

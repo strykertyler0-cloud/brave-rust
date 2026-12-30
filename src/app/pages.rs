@@ -4,13 +4,14 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use super::strip::TabState;
-use super::trail::Trail;
+use super::strip::{page_key, TabState, Visit};
 use super::*;
 use crate::guard::Route;
 use crate::passwords::origin_of;
 use crate::types::TabSleepState;
 
+/// How long a page keeps an address and a title before both go into the history.
+const VISIT_DELAY: Duration = Duration::from_millis(1200);
 /// Long enough for the page that used the spare to get going first.
 const SPARE_REFILL_DELAY: Duration = Duration::from_millis(1500);
 /// A spare page costs about 40 MB, so one that nobody needed does not stay.
@@ -277,6 +278,7 @@ impl BrowserApp {
     pub(super) fn go_to(&mut self, window_id: WindowId, tab_id: TabId, url: String) {
         self.flush_stats();
         self.leave_page_fullscreen(window_id);
+        self.remember_step(tab_id, &url);
         let Some(win) = self.windows.get_mut(&window_id) else {
             return;
         };
@@ -338,7 +340,6 @@ impl BrowserApp {
             tab.title = title.to_string();
             tab.favicon = None;
             tab.is_audible = false;
-            tab.trail = Trail::default();
             tab.set_history(false, false);
         }
         if let Some(view) = new_view {
@@ -422,12 +423,19 @@ impl BrowserApp {
             }
             return;
         };
+        // The last words of a page that the tab has left.
+        let has_page = self.tab_mut(tab_id).is_some_and(|t| t.view.is_some());
+        if !has_page && !matches!(event, PageEvent::DownloadOffered(_)) {
+            decline(event);
+            return;
+        }
         match event {
             PageEvent::Title(title) => {
                 if let Some(tab) = self.tab_mut(tab_id).filter(|_| !title.trim().is_empty()) {
                     tab.title = title;
                     tab.restore_scroll();
                 }
+                self.await_visit(window_id, tab_id);
                 self.push_tab(window_id, tab_id);
             }
             PageEvent::LoadStarted(url) => self.load_started(window_id, tab_id, url),
@@ -439,7 +447,7 @@ impl BrowserApp {
                     // A wrong certificate may be an attack: the page saying so stays.
                     t.upgraded_from = t.upgraded_from.take().or(typed.filter(|_| !has_bad_certificate));
                     let secure = t.upgraded_from.as_deref().and_then(|u| shields::maybe_upgrade_https(u, true));
-                    secure.is_some_and(|s| strip::page_key(&s) == strip::page_key(&url))
+                    secure.is_some_and(|s| page_key(&s) == page_key(&url))
                 });
                 if failed_upgrade {
                     self.upgrade_failed(tab_id);
@@ -475,6 +483,7 @@ impl BrowserApp {
                     }
                     keep_zoom(tab, zoom);
                 }
+                self.await_visit(window_id, tab_id);
                 self.tab_changed(window_id, tab_id);
             }
             PageEvent::History { back, forward } => {
@@ -612,17 +621,61 @@ impl BrowserApp {
         if let Some(tab) = self.windows.get(&window_id).and_then(|w| w.tabs.get(tab_id)) {
             self.apply_addons_to(tab);
         }
-        if !self.is_private(window_id) && origin_of(&url).is_some() {
-            if title.is_empty() {
-                title = shields::extract_domain(&url).unwrap_or_else(|| url.clone());
-            }
-            if let Err(e) = self.storage.record_visit(&title, &url) {
-                log_error!("a visit could not be recorded: {e}");
-            }
-        }
+        self.record_visit(window_id, tab_id, url, title);
         self.session_dirty.set(true);
         self.flush_stats();
         self.tab_changed(window_id, tab_id);
+    }
+
+    fn record_visit(&mut self, window_id: WindowId, tab_id: TabId, url: String, title: String) {
+        if self.is_private(window_id) || origin_of(&url).is_none() {
+            return;
+        }
+        let name = match shields::extract_domain(&url) {
+            Some(domain) if title.is_empty() => domain,
+            _ => title.clone(),
+        };
+        if let Err(e) = self.storage.record_visit(&name, &url) {
+            log_error!("a visit could not be recorded: {e}");
+        }
+        if let Some(tab) = self.tab_mut(tab_id) {
+            tab.visit = Some(Visit { url, title, is_final: false });
+        }
+        self.history_changed();
+    }
+
+    /// Many sites go from page to page without loading anything.
+    fn await_visit(&mut self, window_id: WindowId, tab_id: TabId) {
+        if let Some(tab) = self.tab_mut(tab_id).filter(|t| t.is_news() && !t.is_settling) {
+            tab.is_settling = true;
+            self.after(VISIT_DELAY, move |app| app.settle_visit(window_id, tab_id));
+        }
+    }
+
+    fn settle_visit(&mut self, window_id: WindowId, tab_id: TabId) {
+        let Some(tab) = self.tab_mut(tab_id) else {
+            return;
+        };
+        tab.is_settling = false;
+        if !tab.is_news() {
+            return;
+        }
+        let (url, title) = (tab.url.clone(), tab.title.clone());
+        let same = tab.visit.as_mut().filter(|v| page_key(&v.url) == page_key(&url));
+        let Some(visit) = same else {
+            self.record_visit(window_id, tab_id, url, title);
+            if let Some(visit) = self.tab_mut(tab_id).and_then(|t| t.visit.as_mut()) {
+                visit.is_final = true;
+            }
+            return;
+        };
+        visit.is_final = true;
+        visit.title.clone_from(&title);
+        let recorded = visit.url.clone();
+        if let Err(e) = self.storage.rename_page(&recorded, &title) {
+            log_error!("a title could not be recorded: {e}");
+        }
+        self.history_changed();
     }
 
     /// The page zoomed itself, for example with Ctrl and the mouse wheel.

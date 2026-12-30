@@ -96,10 +96,7 @@ impl BrowserApp {
         let is_short = webview::memory_in_use_percent() >= SCARCE_PERCENT;
         let actions = self.memory_saver.evaluate(Instant::now(), &tabs, is_short);
         self.put_to_sleep(&actions, false);
-        let settings_shown = || {
-            let mut active = self.windows.values().filter_map(|w| w.tabs.active_tab());
-            active.any(|t| webview::builtin_page_title(&t.url) == Some("Settings"))
-        };
+        let settings_shown = || self.windows.values().any(|w| w.shows_builtin("Settings"));
         if !actions.is_empty() || (is_tick && settings_shown()) {
             self.push_memory();
         }

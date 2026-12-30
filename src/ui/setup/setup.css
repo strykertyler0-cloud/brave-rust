@@ -47,22 +47,7 @@
 
 .choices { display: grid; grid-template-columns: 84px 1fr; align-items: center; gap: 24px 20px; }
 .choices h2 { color: var(--muted); font-size: 14px; font-weight: 400; }
-.picks { display: flex; gap: 14px; }
-.picks button { display: grid; gap: 9px; justify-items: center; border-radius: var(--radius); }
 .picks .mini { box-sizing: content-box; }
-.mini { position: relative; display: block; width: 128px; height: 80px; border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 1px var(--line); --bg: light-dark(#eceef5, #20202b); --fg: light-dark(#fff, #34343f); --ink: light-dark(#c9ccdb, #4b4b5c); background: var(--bg); }
-.mini::before { content: ""; position: absolute; inset: 20px 6px 6px 38px; border-radius: 5px; background: var(--fg); }
-.mini::after { content: ""; position: absolute; left: 8px; top: 24px; width: 24px; height: 8px; border-radius: 3px; background: var(--accent); box-shadow: 0 13px 0 var(--ink), 0 26px 0 var(--ink); }
-.mini.light { color-scheme: light; }
-.mini.dark { color-scheme: dark; }
-.mini.system { background: linear-gradient(115deg, #eceef5 50%, #20202b 50.2%); }
-.mini.system::before { background: linear-gradient(115deg, #fff 38%, #34343f 38.3%); }
-.mini.system::after { box-shadow: 0 13px 0 #c9ccdb, 0 26px 0 #c9ccdb; }
-.mini.top::before { inset: 26px 6px 6px; }
-.mini.top::after { left: 8px; top: 9px; width: 28px; box-shadow: 34px 0 0 var(--ink), 68px 0 0 var(--ink); }
-.picks [aria-checked="true"] .mini { box-shadow: 0 0 0 1px var(--surface), 0 0 0 3px var(--accent); }
-.picks [aria-checked="true"] { font-weight: 600; }
-.picks button:not([aria-checked="true"]):hover .mini { box-shadow: 0 0 0 2px var(--control-line); }
 .choices .swatches { gap: 14px; }
 .choices .swatches button { width: 28px; height: 28px; }
 .choices .swatches [aria-checked="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text); }
@@ -81,11 +66,4 @@
 .work li .icon.spin { width: 16px; height: 16px; }
 .notes { flex: 1; min-height: 0; overflow: hidden auto; margin-inline: -52px; padding: 0 52px; }
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-
-/* Release notes, here and in the browser's own settings. */
-.notes h3 { margin: 18px 0 6px; font-size: 14px; }
-.notes h3:first-child { margin-top: 0; }
-.notes ul { display: grid; gap: 7px; padding-left: 18px; list-style: disc; }
-.notes li { line-height: 1.5; user-select: text; }
-.notes li::marker { color: var(--accent); }
 .setup-page .card > .setting { flex-wrap: nowrap; }

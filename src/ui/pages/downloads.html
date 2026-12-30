@@ -1,0 +1,31 @@
+<template id="tpl-downloads">
+  <main id="downloads" class="page own" aria-labelledby="downloads-title" hidden>
+    <nav class="rail" aria-label="Downloads">
+      <h1 id="downloads-title">Downloads</h1>
+      <div id="download-kinds" class="rail-list"></div>
+      <div class="rail-foot">
+        <button id="downloads-folder" type="button"><svg aria-hidden="true"><use href="#i-folder" /></svg><span>Open the folder</span></button>
+        <button id="downloads-settings" type="button"><svg aria-hidden="true"><use href="#i-settings" /></svg><span>Download settings</span></button>
+      </div>
+    </nav>
+    <div id="downloads-body" class="own-body">
+      <div class="own-head">
+        <div class="own-tools">
+          <div class="find-box big"><svg aria-hidden="true"><use href="#i-search" /></svg><input id="downloads-filter" type="search" spellcheck="false" placeholder="Search downloads" aria-label="Search downloads" /></div>
+          <button id="downloads-add" class="btn" type="button" aria-expanded="false">From an address</button>
+          <button id="downloads-actions" class="tool" type="button" title="More" aria-label="More" aria-haspopup="menu"><svg><use href="#i-more" /></svg></button>
+        </div>
+      </div>
+      <form id="downloads-form" class="card address-form" hidden>
+        <div class="setting"><input id="downloads-address" class="field" type="text" spellcheck="false" placeholder="https://example.com/file.zip" aria-label="Address of the file" /><button class="btn primary" type="submit">Download</button></div>
+      </form>
+      <section id="downloads-now" hidden>
+        <h2 class="now-head"><span>In progress</span><small id="downloads-speed"></small></h2>
+        <ul id="downloads-open" class="now-list"></ul>
+      </section>
+      <div id="downloads-list"></div>
+      <p id="downloads-empty" class="empty" hidden></p>
+    </div>
+  </main>
+</template>
+

@@ -8,9 +8,10 @@ use std::rc::Rc;
 
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    BytesReceivedChangedEventHandler, DownloadStartingEventHandler, StateChangedEventHandler,
+    BytesReceivedChangedEventHandler, DownloadStartingEventHandler, GetCookiesCompletedHandler,
+    StateChangedEventHandler,
 };
-use windows_core::{Interface, BOOL, HSTRING};
+use windows_core::{w, Interface, BOOL, HSTRING};
 use wry::{WebView, WebViewExtWindows};
 
 use super::windows::read_text;
@@ -24,6 +25,8 @@ pub struct DownloadOffer {
     /// Where the engine would put it.
     pub path: String,
     pub total: u64,
+    /// The page that wants it.
+    pub page: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,7 +87,7 @@ unsafe fn was_interrupted(op: &ICoreWebView2DownloadOperation) -> bool {
 }
 
 pub(super) fn attach(webview: &WebView, report: Report) {
-    let handler = DownloadStartingEventHandler::create(Box::new(move |_, args| {
+    let handler = DownloadStartingEventHandler::create(Box::new(move |sender, args| {
         let Some(args) = args else {
             return Ok(());
         };
@@ -129,6 +132,7 @@ pub(super) fn attach(webview: &WebView, report: Report) {
                 url,
                 path,
                 total: total.max(0) as u64,
+                page: sender.map(|s| read_text(|p| s.Source(p))).unwrap_or_default(),
             }));
         }
         Ok(())
@@ -221,6 +225,102 @@ pub fn control_download(id: u64, control: DownloadControl) -> bool {
 /// Drop the engine's side of a finished download.
 pub fn release_download(id: u64) {
     TRANSFERS.with_borrow_mut(|t| t.list.remove(&id));
+}
+
+/// What the engine sends along when it asks for `url`: the cookies and its own name.
+pub(super) fn identity(webview: &WebView, url: &str, done: impl FnOnce(String, String) + 'static) {
+    let core = webview.webview();
+    let agent = unsafe {
+        core.Settings()
+            .and_then(|s| s.cast::<ICoreWebView2Settings2>())
+            .map(|s| read_text(|p| s.UserAgent(p)))
+            .unwrap_or_default()
+    };
+    let manager = unsafe { core.cast::<ICoreWebView2_2>().and_then(|c| c.CookieManager()) };
+    let done = Rc::new(RefCell::new(Some(done)));
+    let answer = move |cookies: String, agent: String| {
+        if let Some(done) = done.take() {
+            done(cookies, agent);
+        }
+    };
+    let (later, name) = (answer.clone(), agent.clone());
+    let handler = GetCookiesCompletedHandler::create(Box::new(move |_, list| {
+        later(list.map(|l| unsafe { cookie_header(&l) }).unwrap_or_default(), name);
+        Ok(())
+    }));
+    let asked = manager.and_then(|m| unsafe { m.GetCookies(&HSTRING::from(url), &handler) });
+    if asked.is_err() {
+        answer(String::new(), agent);
+    }
+}
+
+unsafe fn cookie_header(list: &ICoreWebView2CookieList) -> String {
+    let mut count = 0;
+    let _ = list.Count(&mut count);
+    let pair = |i| {
+        let cookie = list.GetValueAtIndex(i).ok()?;
+        Some(format!("{}={}", read_text(|p| cookie.Name(p)), read_text(|p| cookie.Value(p))))
+    };
+    (0..count).filter_map(pair).collect::<Vec<_>>().join("; ")
+}
+
+/// Whether Windows sends connections through another server, which only the engine
+/// knows how to do.
+pub fn uses_proxy() -> bool {
+    use windows::Win32::System::Registry::{
+        RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+    };
+    let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings");
+    let (mut on, mut size) = (0u32, 4u32);
+    let script = unsafe {
+        let value = Some((&raw mut on).cast());
+        let _ = RegGetValueW(HKEY_CURRENT_USER, key, w!("ProxyEnable"), RRF_RT_REG_DWORD, None, value, Some(&mut size));
+        RegGetValueW(HKEY_CURRENT_USER, key, w!("AutoConfigURL"), RRF_RT_REG_SZ, None, None, None)
+    };
+    on != 0 || script.is_ok()
+}
+
+/// Do for a file what the engine does for its own: note that it came from the internet
+/// and have it checked. An error means that Windows did not accept it, and it is gone.
+pub fn mark_as_downloaded(path: &Path, url: &str, referrer: &str) -> Result<(), String> {
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::UI::Shell::{AttachmentServices, IAttachmentExecute};
+    const MAX_ADDRESS: usize = 2000;
+    let url = if url.len() < MAX_ADDRESS { url } else { "about:internet" };
+    let saved = unsafe {
+        let is_ready = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let services: windows_core::Result<IAttachmentExecute> =
+            CoCreateInstance(&AttachmentServices, None, CLSCTX_ALL);
+        let saved = services.and_then(|services| {
+            services.SetLocalPath(&HSTRING::from(path))?;
+            services.SetSource(&HSTRING::from(url))?;
+            if !referrer.is_empty() && referrer.len() < MAX_ADDRESS {
+                let _ = services.SetReferrer(&HSTRING::from(referrer));
+            }
+            Ok(services.Save())
+        });
+        if is_ready {
+            CoUninitialize();
+        }
+        saved
+    };
+    match saved {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(e)) => {
+            crate::log_error!("Windows turned a downloaded file away: {e}");
+            let _ = std::fs::remove_file(path);
+            Err("Blocked: the security check did not pass".to_string())
+        }
+        // Without the service, at least leave the mark that Windows itself looks for.
+        Err(_) => {
+            let mut stream = path.as_os_str().to_os_string();
+            stream.push(":Zone.Identifier");
+            let _ = std::fs::write(stream, format!("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={url}\r\n"));
+            Ok(())
+        }
+    }
 }
 
 unsafe fn snapshot(id: u64, op: &ICoreWebView2DownloadOperation) -> DownloadProgress {

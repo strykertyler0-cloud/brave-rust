@@ -56,7 +56,7 @@
 
   // ---------------------------------------------------------------- the look
 
-  const look = { theme: 'system', accent: 'iris', tab_layout: 'vertical' };
+  const look = { theme: 'system', accent: 'iris', tab_layout: 'top' };
   const ACCENTS = { iris: 'Iris', oxide: 'Orange', amber: 'Amber', fern: 'Fern', tide: 'Tide', plum: 'Plum', rose: 'Rose', slate: 'Slate' };
   $('accents').append(...Object.entries(ACCENTS).map(([id, name]) => {
     const dot = el('button');
@@ -180,21 +180,6 @@
   });
   addEventListener('keydown', (e) => { if (e.key === 'Escape') send('close'); });
   addEventListener('contextmenu', (e) => e.preventDefault());
-
-  /** The part of Markdown that release notes use. */
-  function markdown(text) {
-    const out = [];
-    for (const line of text.split('\n')) {
-      const [, heading, item] = /^(?:#+\s+(.+)|[-*]\s+(.+))$/.exec(line.trim()) || [];
-      const plain = (heading || item || '').replace(/[`*]/g, '');
-      if (heading) out.push(el('h3', '', plain));
-      if (item) {
-        if (out.at(-1)?.tagName !== 'UL') out.push(el('ul'));
-        out.at(-1).append(el('li', '', plain));
-      }
-    }
-    return out;
-  }
 
   // ---------------------------------------------------------------- texts
 
