@@ -36,6 +36,10 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked
 
+      - name: Use the browser itself, in ten areas
+        shell: pwsh
+        run: ./scripts/test-app.ps1 target/release/brave-rust.exe -SecondsEach 420
+
       - name: Package Windows release zip & SHA-256 checksum
         shell: pwsh
         run: |

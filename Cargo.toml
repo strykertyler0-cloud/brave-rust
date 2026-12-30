@@ -83,3 +83,8 @@ opt-level = 3
 
 [profile.release.package.libsqlite3-sys]
 opt-level = 3
+
+# The web server that `scripts/test-app.ps1` tests the browser against.
+[[example]]
+name = "test-server"
+path = "tests/app/server.rs"
