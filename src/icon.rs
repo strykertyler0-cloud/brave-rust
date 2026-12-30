@@ -51,12 +51,10 @@ pub fn rasterize_mark(size: u32) -> Vec<u8> {
                 }
             }
         }
-        if covered > 0 {
-            for (out, acc) in pixel.iter_mut().zip(sum) {
-                *out = (acc / covered) as u8;
-            }
-            pixel[3] = (covered * 255 / (GRID * GRID)) as u8;
+        for (out, acc) in pixel.iter_mut().zip(sum) {
+            *out = acc.checked_div(covered).unwrap_or(0) as u8;
         }
+        pixel[3] = (covered * 255 / (GRID * GRID)) as u8;
     }
     rgba
 }
