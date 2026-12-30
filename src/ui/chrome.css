@@ -230,7 +230,7 @@ svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; s
 [data-layout="top"] body::before { content: ""; position: fixed; inset: 0 0 auto; height: var(--tabs-h); background: var(--frame); }
 [data-layout="top"] .tabbar { top: 0; left: 0; right: 138px; height: var(--tabs-h); align-items: center; gap: 4px; padding: 0 48px 0 8px; }
 [data-layout="top"] .tabs { display: flex; gap: 3px; min-width: 0; }
-[data-layout="top"] #tabs { overflow: auto hidden; scrollbar-width: none; padding: 1px; }
+[data-layout="top"] #tabs { overflow: auto hidden; scrollbar-width: none; padding: 4px 1px; }
 [data-layout="top"] #tabs .tab { flex: 0 1 auto; width: 208px; min-width: 76px; }
 [data-layout="top"] #tabs .tab[aria-selected="true"] { min-width: 112px; }
 [data-layout="top"] .tab { height: 30px; }
@@ -240,6 +240,14 @@ svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; s
 [data-layout="top"] .pinned { flex: none; }
 [data-layout="top"] .pinned .tab { padding: 0 9px; }
 [data-layout="top"] .new-tab { height: 30px; padding: 0 7px; }
+/* In a window that fills the screen, the topmost row of pixels belongs to what is below it:
+   push the pointer all the way up and click. */
+[data-layout="top"] body.maximized #tabs .tab::after,
+[data-layout="top"] body.maximized .pinned .tab::before,
+[data-layout="top"] body.maximized :is(.new-tab, #btn-tab-search)::after { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 4px; }
+[data-layout="top"] body.maximized #btn-tab-search::after { left: -8px; }
+[data-layout="top"] body.maximized #tabs .tab .close::after { content: ""; position: absolute; z-index: 1; left: 0; right: 0; bottom: 100%; height: 8px; }
+[data-layout="top"] .new-tab, .tab .close { position: relative; }
 [data-layout="top"] .new-tab span, [data-layout="top"] .foot { display: none; }
 
 /* The page area: the New Tab Page sits exactly where a page would. */
