@@ -10,8 +10,6 @@ mod engine_prefs;
 mod extensions;
 mod fetch;
 mod guard;
-#[cfg(test)]
-mod icon;
 mod instance;
 pub mod logging;
 mod memory_saver;

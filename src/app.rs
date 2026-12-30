@@ -273,6 +273,8 @@ enum FirstTab {
     Open(Option<String>),
     /// The caller fills it.
     Nothing,
+    /// The same, with a tab dragged out of another window.
+    Detached,
 }
 
 struct BrowserApp {
@@ -560,6 +562,7 @@ impl BrowserApp {
         let window_id = WindowId(self.next_window_id);
         self.next_window_id += 1;
 
+        let fills_screen = self.settings.start_maximized && !matches!(first, FirstTab::Detached);
         let builder = WindowBuilder::new()
             .with_title(if is_private {
                 "Brave Rust — Private"
@@ -569,6 +572,7 @@ impl BrowserApp {
             .with_decorations(false)
             .with_theme(self.native_theme(is_private))
             .with_resizable(true)
+            .with_maximized(fills_screen)
             .with_inner_size(LogicalSize::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT))
             .with_min_inner_size(LogicalSize::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT));
         let window = builder

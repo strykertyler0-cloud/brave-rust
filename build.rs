@@ -1,12 +1,12 @@
-//! Zero-dependency Windows `.ico` generator & resource compiler hook for Task Manager / Explorer icon.
+//! Puts the icon, the version and the manifest into the program.
 
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-#[path = "src/icon.rs"]
-mod icon;
+/// Drawn from `assets/brave-rust.svg`, for each size on its own.
+const ICON: &str = "assets/brave-rust.ico";
 
 /// Current system controls, sharp text on every display, and no request for more
 /// rights than the user has.
@@ -32,7 +32,7 @@ const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=src/icon.rs");
+    println!("cargo:rerun-if-changed={ICON}");
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
@@ -56,9 +56,8 @@ fn main() {
     let version = env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION missing");
     let version_commas = format!("{},0", version.replace('.', ","));
 
-    let ico_bytes = build_ico(&[16, 24, 32, 48, 64, 128]);
-    if let Err(err) = fs::write(&ico_path, ico_bytes) {
-        println!("cargo:warning=failed writing brave_rust.ico: {err}");
+    if let Err(err) = fs::copy(ICON, &ico_path) {
+        println!("cargo:warning=failed copying {ICON}: {err}");
         return;
     }
 
@@ -164,83 +163,4 @@ fn find_rc_exe() -> Option<PathBuf> {
         }
     }
     None
-}
-
-fn build_ico(sizes: &[u32]) -> Vec<u8> {
-    let mut images: Vec<(u32, Vec<u8>)> = Vec::with_capacity(sizes.len());
-    for &sz in sizes {
-        let rgba = icon::rasterize_mark(sz);
-        images.push((sz, encode_dib_32bpp(sz, &rgba)));
-    }
-
-    let header_len = 6 + images.len() * 16;
-    let total_len: usize = header_len + images.iter().map(|(_, d)| d.len()).sum::<usize>();
-    let mut out = Vec::with_capacity(total_len);
-
-    // ICONDIR
-    out.extend_from_slice(&0u16.to_le_bytes()); // reserved
-    out.extend_from_slice(&1u16.to_le_bytes()); // type = icon
-    out.extend_from_slice(&(images.len() as u16).to_le_bytes());
-
-    let mut offset = header_len as u32;
-    for (sz, data) in &images {
-        let dim = if *sz >= 256 { 0u8 } else { *sz as u8 };
-        out.push(dim); // width
-        out.push(dim); // height
-        out.push(0); // color count
-        out.push(0); // reserved
-        out.extend_from_slice(&1u16.to_le_bytes()); // planes
-        out.extend_from_slice(&32u16.to_le_bytes()); // bit count
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&offset.to_le_bytes());
-        offset += data.len() as u32;
-    }
-
-    for (_, data) in images {
-        out.extend_from_slice(&data);
-    }
-
-    out
-}
-
-fn encode_dib_32bpp(size: u32, rgba: &[u8]) -> Vec<u8> {
-    let and_row_bytes = (size.div_ceil(32) * 4) as usize;
-    let xor_bytes = (size * size * 4) as usize;
-    let and_bytes = and_row_bytes * size as usize;
-    let mut dib = Vec::with_capacity(40 + xor_bytes + and_bytes);
-
-    // BITMAPINFOHEADER (40 bytes)
-    dib.extend_from_slice(&40u32.to_le_bytes()); // biSize
-    dib.extend_from_slice(&(size as i32).to_le_bytes()); // biWidth
-    dib.extend_from_slice(&((size * 2) as i32).to_le_bytes()); // biHeight (XOR + AND)
-    dib.extend_from_slice(&1u16.to_le_bytes()); // biPlanes
-    dib.extend_from_slice(&32u16.to_le_bytes()); // biBitCount
-    dib.extend_from_slice(&0u32.to_le_bytes()); // biCompression (BI_RGB)
-    dib.extend_from_slice(&((xor_bytes + and_bytes) as u32).to_le_bytes()); // biSizeImage
-    dib.extend_from_slice(&[0u8; 16]); // pels/clr fields
-
-    // XOR mask: bottom-up BGRA
-    for y in (0..size).rev() {
-        for x in 0..size {
-            let idx = ((y * size + x) * 4) as usize;
-            dib.push(rgba[idx + 2]); // B
-            dib.push(rgba[idx + 1]); // G
-            dib.push(rgba[idx]); // R
-            dib.push(rgba[idx + 3]); // A
-        }
-    }
-
-    // AND mask: bottom-up 1bpp transparency mask
-    for y in (0..size).rev() {
-        let mut row = vec![0u8; and_row_bytes];
-        for x in 0..size {
-            let idx = ((y * size + x) * 4) as usize;
-            if rgba[idx + 3] < 128 {
-                row[(x / 8) as usize] |= 1 << (7 - (x % 8));
-            }
-        }
-        dib.extend_from_slice(&row);
-    }
-
-    dib
 }

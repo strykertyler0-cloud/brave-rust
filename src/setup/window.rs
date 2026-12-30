@@ -10,17 +10,16 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::platform::run_return::EventLoopExtRunReturn;
 use tao::window::{Theme, Window, WindowBuilder};
 
-use super::{Installed, Look, Mode, Options, Step, VERSION};
-use crate::types::{TOOLBAR_HEIGHT, TOP_TABS_HEIGHT};
+use super::{Installed, Mode, Options, Step, VERSION};
 use crate::webview::{self, Appearance, ChildWebView, WebViewProfilePool};
 use crate::{notes, ui};
 
-const WIDTH: f64 = 900.0;
-const HEIGHT: f64 = 600.0;
-const INSET: f64 = 6.0;
-const CORNER: f64 = 8.0;
+const WIDTH: f64 = 860.0;
+const HEIGHT: f64 = 540.0;
+/// `--stage` in `setup.css`.
+const STAGE_WIDTH: f64 = 320.0;
 /// How long one step takes when nothing is really done.
-const REHEARSED_STEP: Duration = Duration::from_millis(350);
+const REHEARSED_STEP: Duration = Duration::from_millis(120);
 
 /// What the page asks for.
 #[derive(Deserialize)]
@@ -30,12 +29,10 @@ enum Command {
     Drag,
     Minimize,
     Close,
-    Install { options: Options, look: Option<Look> },
+    Install { options: Options },
     Uninstall { with_data: bool },
     Open,
     MakeDefault,
-    /// The page switched between light and dark.
-    Theme { theme: String },
 }
 
 /// What the page is told.
@@ -59,7 +56,6 @@ struct Start<'a> {
     size_kb: u64,
     /// There are settings from an earlier installation, which are kept.
     has_data: bool,
-    has_desktop_link: bool,
     notes: &'a str,
 }
 
@@ -116,9 +112,7 @@ fn show(mode: &Mode, mut pool: WebViewProfilePool) -> Option<i32> {
     }
     let look = appearance(window.theme() == Theme::Dark);
     webview::apply_window_polish(&window, look);
-    let top = f64::from(TOOLBAR_HEIGHT + TOP_TABS_HEIGHT);
-    let page = (INSET, top, WIDTH - 2.0 * INSET, HEIGHT - top - INSET);
-    webview::sketch::begin_plain(&window, look, page, CORNER);
+    webview::sketch::begin_setup(&window, look.dark, STAGE_WIDTH);
     window.set_visible(true);
 
     let proxy = event_loop.create_proxy();
@@ -188,10 +182,9 @@ fn start_state(mode: &Mode) -> Start<'static> {
         uninstall: mode.uninstall,
         version: VERSION,
         before,
-        folder: places.as_ref().map(|p| p.folder.display().to_string()).unwrap_or_default(),
+        folder: places.map(|p| p.folder.display().to_string()).unwrap_or_default(),
         size_kb: size / 1024,
         has_data,
-        has_desktop_link: places.and_then(|p| p.desktop).is_some_and(|link| link.exists()),
         notes: notes::of(VERSION),
     }
 }
@@ -231,21 +224,11 @@ impl Setup {
             }
             Command::Minimize => self.window.set_minimized(true),
             Command::Close => self.close(),
-            Command::Theme { theme } => {
-                let chosen = match theme.as_str() {
-                    "light" => Some(Theme::Light),
-                    "dark" => Some(Theme::Dark),
-                    _ => None,
-                };
-                self.window.set_theme(chosen);
-                let look = appearance(self.window.theme() == Theme::Dark);
-                webview::apply_window_appearance(&self.window, look);
-            }
             _ if self.is_busy => {}
-            Command::Install { options, look } => {
+            Command::Install { options } => {
                 let done = |i: Installed| News::Installed { was_running: i.was_running };
                 self.start(done, Installed { was_running: false }, move |on_step| {
-                    super::install(options, look.as_ref(), on_step)
+                    super::install(options, on_step)
                 });
             }
             Command::Uninstall { with_data } => {

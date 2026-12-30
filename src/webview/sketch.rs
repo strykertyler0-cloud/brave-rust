@@ -83,20 +83,16 @@ pub fn begin(
     attach(window, shapes);
 }
 
-/// The same for the installer, which has no address bar.
-pub fn begin_plain(
-    window: &Window,
-    look: Appearance,
-    (x, y, w, h): (f64, f64, f64, f64),
-    corner: f64,
-) {
-    let scale = window.scale_factor();
+/// The same for the installer: the brand beside a plain page, as in `setup.css`.
+pub fn begin_setup(window: &Window, dark: bool, stage: f64) {
     let size = window.inner_size();
-    let [bar, _, surface] = colors(look);
-    let page = [x, y, x + w, y + h].map(|v| (v * scale).round() as i32);
+    let (width, height) = (size.width as i32, size.height as i32);
+    let edge = (stage * window.scale_factor()).round() as i32;
+    let paper = if dark { 0x17131f } else { 0xfbfaff };
+    let brand = vec![(0.0, 0x2a0f3d), (0.55, 0x1a0a2a), (1.0, 0x12071f)];
     attach(window, vec![
-        Shape { area: [0, 0, size.width as i32, size.height as i32], radius: 0, paint: bar },
-        Shape { area: page, radius: (corner * scale).round() as i32, paint: surface },
+        Shape { area: [0, 0, width, height], radius: 0, paint: vec![(0.0, paper)] },
+        Shape { area: [0, 0, edge, height], radius: 0, paint: brand },
     ]);
 }
 

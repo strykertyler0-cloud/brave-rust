@@ -36,7 +36,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows_core::{s, w, Interface, BOOL, HRESULT, HSTRING, PCWSTR, PWSTR};
 
 use crate::config::AppConfig;
-use crate::storage::Storage;
 use crate::{instance, webview};
 
 mod window;
@@ -94,7 +93,7 @@ pub fn run(mode: &Mode) -> i32 {
     // Asked not to show anything, or there is no engine that could.
     let result = with_com(|| match (mode.quiet, mode.uninstall) {
         _ if mode.rehearse.is_some() => Ok(()),
-        (true, false) => install(Options::default(), None, &|_| {}).map(drop),
+        (true, false) => install(Options::default(), &|_| {}).map(drop),
         (true, true) => uninstall(false, &|_| {}),
         (false, false) => install_with_dialogs(),
         (false, true) => uninstall_with_dialogs(),
@@ -171,20 +170,12 @@ struct Options {
     desktop_link: bool,
 }
 
-/// The first settings, chosen while installing.
-#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
-struct Look {
-    theme: String,
-    accent: String,
-    tab_layout: String,
-}
-
 struct Installed {
     /// A copy of the version before is still open.
     was_running: bool,
 }
 
-fn install(options: Options, look: Option<&Look>, on_step: &dyn Fn(Step)) -> Result<Installed, String> {
+fn install(options: Options, on_step: &dyn Fn(Step)) -> Result<Installed, String> {
     let places = Places::find()?;
     on_step(Step::Prepare);
     end_waiting_browsers();
@@ -205,27 +196,7 @@ fn install(options: Options, look: Option<&Look>, on_step: &dyn Fn(Step)) -> Res
     if let (true, Some(desktop)) = (options.desktop_link, &places.desktop) {
         link(&places.exe, desktop).map_err(|e| format!("No shortcut on the desktop: {}", e.message()))?;
     }
-    if let Some(look) = look {
-        remember_look(look);
-    }
     Ok(Installed { was_running })
-}
-
-/// Start the browser with the look that was chosen. Settings that exist already stay.
-fn remember_look(look: &Look) {
-    let config = AppConfig::with_portable(false);
-    let path = config.db_path();
-    if path.exists() || config.ensure_dirs().is_err() {
-        return;
-    }
-    let saved = serde_json::to_value(look).ok().and_then(|patch| {
-        let storage = Storage::open(&path).ok()?;
-        let settings = storage.get_settings().ok()?.merged_with(&patch)?;
-        storage.save_settings(&settings).ok()
-    });
-    if saved.is_none() {
-        crate::log_error!("setup: the chosen look could not be saved");
-    }
 }
 
 fn open_browser() -> Result<(), String> {
@@ -278,7 +249,7 @@ fn install_with_dialogs() -> Result<(), String> {
     if choice != 1 {
         return Ok(());
     }
-    let done = install(Options { desktop_link }, None, &|_| {})?;
+    let done = install(Options { desktop_link }, &|_| {})?;
     if webview::engine_version().is_empty() {
         offer_runtime();
         return Ok(());

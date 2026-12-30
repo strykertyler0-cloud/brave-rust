@@ -444,7 +444,7 @@ impl BrowserApp {
             return;
         }
         let next = next_after(&win.tabs, tab_id);
-        let new_id = match self.create_window(target, win.is_private, FirstTab::Nothing) {
+        let new_id = match self.create_window(target, win.is_private, FirstTab::Detached) {
             Ok(id) => id,
             Err(e) => {
                 log_error!("{e}");

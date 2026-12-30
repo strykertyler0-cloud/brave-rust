@@ -12,6 +12,9 @@ const PAGES_HTML: &str = concat!(
     include_str!("pages/extensions.html"),
 );
 const PAGES_SLOT: &str = "<!--pages-->";
+/// The logo, drawn into the page's set of icons.
+const MARK_SVG: &str = include_str!("../../assets/brave-rust.svg");
+const MARK_SLOT: &str = "<!--mark-->";
 const CHROME_CSS: &str = concat!(include_str!("chrome.css"), include_str!("pages.css"));
 /// One script in one scope, kept in a file per area.
 const CHROME_JS: &str = concat!(
@@ -38,6 +41,12 @@ const MARKDOWN_JS: &str = include_str!("js/markdown.js");
 
 const BOOT_SLOT: &str = "/*boot*/";
 
+/// What is inside the logo's `<svg>`.
+fn mark() -> &'static str {
+    let inner = MARK_SVG.split_once('>').map_or("", |(_, rest)| rest);
+    inner.split_once("</svg>").map_or("", |(inner, _)| inner)
+}
+
 /// Build the UI page with its styles and script inlined, so it loads in a single
 /// request, and with the look already set, so the first paint is the right one.
 pub fn render_chrome_page(settings: &AppSettings, is_private: bool) -> String {
@@ -56,6 +65,7 @@ pub fn render_chrome_page(settings: &AppSettings, is_private: bool) -> String {
     );
     CHROME_HTML
         .replacen(PAGES_SLOT, PAGES_HTML, 1)
+        .replacen(MARK_SLOT, mark(), 1)
         .replacen(r#"<html lang="en""#, &attributes, 1)
         .replacen(
             r#"<link rel="stylesheet" href="chrome.css" />"#,
@@ -76,9 +86,12 @@ pub fn render_setup_page(start: &impl serde::Serialize) -> Result<String, serde_
         .split_once("<svg class=\"sprite\"")
         .and_then(|(_, rest)| rest.split_once("\n  </svg>"))
         .map_or("", |(icons, _)| icons);
+    let icons = icons.replacen(MARK_SLOT, mark(), 1);
     let start = sanitize_json_for_inline_script(&serde_json::to_string(start)?);
     Ok(SETUP_HTML
         .replacen("<!--icons-->", &format!("<svg class=\"sprite\"{icons}</svg>"), 1)
+        // Here the logo's parts move on their own, which a referenced icon cannot.
+        .replacen(MARK_SLOT, mark(), 1)
         .replacen(
             r#"<link rel="stylesheet" href="setup.css" />"#,
             &format!("<style>{CHROME_CSS}{SETUP_CSS}</style>"),

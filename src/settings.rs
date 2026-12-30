@@ -431,6 +431,8 @@ pub struct AppSettings {
     /// `newtab`, `restore` to reopen the previous session, or `pages`.
     #[serde(default = "default_startup_mode")]
     pub startup_mode: String,
+    /// New windows fill the screen.
+    pub start_maximized: bool,
     #[serde(default = "default_zoom_percent")]
     pub zoom_percent: u16,
     #[serde(default = "default_builtin_extensions")]
@@ -497,6 +499,7 @@ impl Default for AppSettings {
             tab_layout: default_tab_layout(),
             sidebar_collapsed: false,
             startup_mode: default_startup_mode(),
+            start_maximized: true,
             zoom_percent: default_zoom_percent(),
             enabled_builtin_extensions: default_builtin_extensions(),
             offer_to_save_passwords: true,
