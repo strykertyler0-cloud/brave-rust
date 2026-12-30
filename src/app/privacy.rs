@@ -159,6 +159,7 @@ impl BrowserApp {
         if history && !self.is_private(window_id) {
             is_history_gone = self.stored(self.storage.clear_history(since));
             is_history_gone &= self.forget_sessions();
+            self.icons.forget(since);
             self.history_changed();
         }
         let chosen = [(history, "history"), (cache, "cache"), (cookies, "cookies")];

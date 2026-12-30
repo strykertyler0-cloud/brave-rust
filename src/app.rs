@@ -19,6 +19,7 @@ use wry::Rect;
 
 use crate::config::{self, AppConfig};
 use crate::guard::Guard;
+use crate::icons::Icons;
 use crate::instance::{self, Request};
 use crate::memory_saver::MemorySaver;
 use crate::shields::{self, ShieldsEngine};
@@ -281,6 +282,7 @@ enum FirstTab {
 }
 
 struct BrowserApp {
+    icons: Icons,
     /// Names of the former profiles that this start brought over.
     is_first_start: bool,
     merged: Vec<String>,
@@ -385,6 +387,7 @@ impl BrowserApp {
                 .flat_map(|site| [format!("https://{site}"), format!("http://{site}")])
                 .collect(),
             previous_session: storage.get_session().unwrap_or_default(),
+            icons: Icons::new(&config.data_dir),
             fingerprint_salt: RandomState::new().build_hasher().finish(),
             engine_settings: settings.clone(),
             config,
@@ -611,7 +614,7 @@ impl BrowserApp {
         let shows_ntp = matches!(first, FirstTab::Open(None)) && !is_private;
         self.sketch_window(&window, appearance, logical, shows_ntp);
 
-        let wallpaper = self.wallpaper_loader();
+        let pictures = self.picture_loader();
         let (ipc, keys) = (self.proxy.clone(), self.proxy.clone());
         let boot: Arc<Mutex<String>> = Arc::default();
         let (page, state) = (ui::render_chrome_page(&self.settings, is_private), Arc::clone(&boot));
@@ -624,7 +627,7 @@ impl BrowserApp {
                 let state = state.lock().map(|mut s| std::mem::take(&mut *s));
                 ui::with_boot_state(&page, &state.unwrap_or_default())
             },
-            wallpaper,
+            pictures,
             move |raw| {
                 let _ = ipc.send_event(AppEvent::Ipc { window_id, raw });
             },
@@ -723,6 +726,7 @@ impl BrowserApp {
             let (history, cache, cookies) = (has("history"), has("cache"), has("cookies"));
             if history {
                 self.stored(self.storage.clear_history(None));
+                self.icons.forget(None);
                 self.forget_sessions();
             }
             if let Some(win) = self.windows.get_mut(&window_id) {
@@ -754,6 +758,7 @@ impl BrowserApp {
         }
         if win.is_private && !self.windows.values().any(|w| w.is_private) {
             self.guard.forget_private();
+            self.icons.forget_private();
             self.forget_private_downloads();
         }
         let tao_id = win.tao_id;
@@ -1448,6 +1453,7 @@ impl BrowserApp {
                 self.request_secret(window_id, logins::SecretAction::Copy(id));
             }
             C::FillPassword { id } => self.fill_password(window_id, id),
+            C::AdoptIcons { icons } => self.adopt_icons(window_id, icons),
             C::ListPageLogins => self.push_page_logins(window_id),
             C::AnswerSavePassword { answer } => self.answer_save_offer(window_id, answer),
             C::AllowPasswordSite { origin } => {
@@ -1713,19 +1719,6 @@ fn match_tao_shortcut(code: KeyCode, mods: ModifiersState) -> Option<BrowserShor
     webview::match_shortcut(vk, mods.control_key(), mods.shift_key(), mods.alt_key())
 }
 
-fn is_valid_favicon_url(url: &str) -> bool {
-    let lower = url.trim().to_ascii_lowercase();
-    lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("data:")
-}
-
-fn fallback_favicon_url(page_url: &str) -> Option<String> {
-    let page = url::Url::parse(page_url).ok()?;
-    if !matches!(page.scheme(), "http" | "https") {
-        return None;
-    }
-    Some(page.join("/favicon.ico").ok()?.into())
-}
-
 /// The two halves of a split view, with a gap to drag between them.
 fn split_area((x, y, w, h): Area, ratio: u16) -> (Area, Area) {
     let gap = f64::from(PAGE_INSET);
@@ -1814,24 +1807,6 @@ mod tests {
         };
         let (_, _, w, h) = compute_content_bounds(200.0, 40.0, prefs, true, false);
         assert_eq!((w, h), (0.0, 0.0));
-    }
-
-    #[test]
-    fn favicon_helpers_validate_and_fallback_cleanly() {
-        assert!(is_valid_favicon_url("https://github.com/favicon.ico"));
-        assert!(is_valid_favicon_url("data:image/png;base64,AAAA"));
-        assert!(!is_valid_favicon_url("javascript:alert(1)"));
-        assert!(!is_valid_favicon_url(""));
-
-        assert_eq!(
-            fallback_favicon_url("https://github.com/brave/adblock-rust"),
-            Some("https://github.com/favicon.ico".to_string())
-        );
-        assert_eq!(
-            fallback_favicon_url("http://localhost:3000/app"),
-            Some("http://localhost:3000/favicon.ico".to_string())
-        );
-        assert_eq!(fallback_favicon_url("brave://newtab"), None);
     }
 
     #[test]

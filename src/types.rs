@@ -716,6 +716,10 @@ pub enum IpcCommand {
         id: i64,
     },
     ListPageLogins,
+    /// Addresses of icons that versions before 0.8 loaded from their websites, by host.
+    AdoptIcons {
+        icons: std::collections::HashMap<String, String>,
+    },
     AnswerSavePassword {
         answer: SaveAnswer,
     },
@@ -752,6 +756,11 @@ pub enum IpcCommand {
 // Built once per window and written out as JSON right away, never kept or moved around.
 #[allow(clippy::large_enum_variant)]
 pub enum UiEvent {
+    /// The icon of a site is there now.
+    IconKept {
+        host: String,
+        icon: String,
+    },
     InitState {
         window_id: WindowId,
         is_private: bool,

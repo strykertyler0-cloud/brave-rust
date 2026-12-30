@@ -1,12 +1,10 @@
 //! One running browser per data folder. Starting it again hands the request to the
 //! running one over a loopback socket, guarded by a token in that folder.
 
-use std::collections::hash_map::RandomState;
-use std::hash::{BuildHasher, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use crate::config;
 
@@ -113,7 +111,7 @@ where
 {
     let listener = TcpListener::bind(("127.0.0.1", 0)).ok()?;
     let port = listener.local_addr().ok()?.port();
-    let token = new_token();
+    let token = crate::webview::random_token();
     let content = format!("{port}:{token}");
     let lock_path = data_dir.join(LOCK_FILE);
     std::fs::write(&lock_path, &content).ok()?;
@@ -158,20 +156,6 @@ fn read_lock(data_dir: &Path) -> Option<(u16, String)> {
     let port: u16 = port.parse().ok().filter(|p| *p != 0)?;
     let valid = token.len() >= 16 && token.bytes().all(|b| b.is_ascii_hexdigit());
     valid.then(|| (port, token.to_string()))
-}
-
-fn new_token() -> String {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    // `RandomState` is seeded from the operating system's random source.
-    let part = |salt: u32| {
-        let mut h = RandomState::new().build_hasher();
-        h.write_u128(now);
-        h.write_u32(std::process::id() ^ salt);
-        h.finish()
-    };
-    format!("{:016x}{:016x}", part(1), part(2))
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {

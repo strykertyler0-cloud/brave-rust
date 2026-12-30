@@ -286,13 +286,12 @@ impl BrowserApp {
             return false;
         };
         let item = &entry.item;
-        let uses_proxy = || self.extensions.may_use_proxy() || webview::uses_proxy();
         self.settings.downloads.fast_downloads
             && item.total_bytes >= fetch::MIN_SIZE
             && item.category != "programs"
             && crate::passwords::origin_of(&item.url).is_some()
             && self.settings.privacy.dns_provider == "system"
-            && !uses_proxy()
+            && !self.uses_proxy()
     }
 
     /// Ask for the file with the user's cookies. The engine's own request waits for the
@@ -824,6 +823,11 @@ impl BrowserApp {
             self.control_download(window_id, id, action);
         }
         self.start_queued_downloads();
+    }
+
+    /// Connections of our own would not go where those of the engine go.
+    pub(super) fn uses_proxy(&self) -> bool {
+        self.extensions.may_use_proxy() || webview::uses_proxy()
     }
 
     pub(super) fn open_download_dir(&mut self, window_id: WindowId) {

@@ -318,13 +318,20 @@
       return;
     }
     if (isInsecure(url)) url = url.slice(INSECURE.length);
+    // A window that a page has opened shows no address before its site is there.
+    if (url === 'about:blank' && activeTab().is_loading) url = '';
     omni.value = url;
     const u = pageOf(url) ? null : parseUrl(url);
     if (!u || !u.host) { display.replaceChildren(h('b', null, url)); return; }
     const rest = url.slice(url.indexOf(u.host) + u.host.length).replace(/^\/$/, '');
     let tail = rest;
     try { tail = decodeURI(rest); } catch { /* keep it encoded */ }
-    display.replaceChildren(h('b', null, u.host.replace(/^www\./, '')), tail);
+    // Spaces and invisible characters could push the site out of sight or turn it around.
+    tail = tail.replace(/[\p{C}\p{Z}]/gu, encodeURIComponent);
+    // The end of a long name says whose site it is.
+    const host = u.host.replace(/^www\./, '');
+    const name = host.length > MAX_HOST ? `…${host.slice(1 - MAX_HOST)}` : host;
+    display.replaceChildren(h('b', null, name), h('span', null, tail));
   }
 
   function showSuggestions(query, found) {

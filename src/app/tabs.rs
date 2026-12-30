@@ -121,7 +121,9 @@ impl BrowserApp {
         let tab_id = self.alloc_tab_id();
         view.tab.set(tab_id);
         let title = shields::extract_domain(&url).unwrap_or_else(|| "New Tab".to_string());
-        let mut tab = TabState::new(tab_id, url, title);
+        // Until the site is there, the page that opened the window can write into it. The
+        // address must not name the site before that.
+        let mut tab = TabState::new(tab_id, webview::BLANK_URL.to_string(), title);
         tab.is_loading = true;
         tab.view = Some(view);
         let (index, group) = self
@@ -143,7 +145,7 @@ impl BrowserApp {
         let tab_id = self.alloc_tab_id();
         if let Some(win) = self.windows.get_mut(&window_id) {
             let mut tab = TabState::new(tab_id, saved.url, saved.title);
-            tab.favicon = saved.favicon.filter(|f| is_valid_favicon_url(f));
+            tab.favicon = saved.favicon.filter(|f| crate::icons::is_address(f));
             tab.is_pinned = saved.is_pinned;
             tab.is_locked = saved.is_locked;
             tab.group = saved.group;

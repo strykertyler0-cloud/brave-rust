@@ -128,7 +128,7 @@ fn show(mode: &Mode, mut pool: WebViewProfilePool) -> Option<i32> {
         look,
         webview::make_logical_rect(0.0, 0.0, WIDTH, HEIGHT),
         move || html.clone(),
-        std::sync::Arc::new(|| None),
+        std::sync::Arc::new(|_| None),
         move |raw| {
             if let Ok(command) = serde_json::from_str(&raw) {
                 let _ = ipc.send_event(Wake::Command(command));

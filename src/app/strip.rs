@@ -153,7 +153,7 @@ impl TabState {
             url: self.url.clone(),
             title: self.title.clone(),
             // Inline icons can be large; they come back with the page anyway.
-            favicon: self.favicon.clone().filter(|f| !f.starts_with("data:")),
+            favicon: self.favicon.clone(),
             is_pinned: self.is_pinned,
             is_locked: self.is_locked,
             group: self.group,

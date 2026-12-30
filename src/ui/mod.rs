@@ -42,6 +42,8 @@ const SETUP_JS: &str = include_str!("setup/setup.js");
 const MARKDOWN_JS: &str = include_str!("js/markdown.js");
 
 const BOOT_SLOT: &str = "/*boot*/";
+/// Only the script that knows this password of the page may run.
+const NONCE_SLOT: &str = "{nonce}";
 
 /// What is inside the logo's `<svg>`.
 fn mark() -> &'static str {
@@ -76,7 +78,7 @@ pub fn render_chrome_page(settings: &AppSettings, is_private: bool) -> String {
         )
         .replacen(
             r#"<script src="chrome.js"></script>"#,
-            &format!("<script>{CHROME_JS}</script>"),
+            &format!(r#"<script nonce="{NONCE_SLOT}">{CHROME_JS}</script>"#),
             1,
         )
 }
@@ -101,9 +103,10 @@ pub fn render_setup_page(start: &impl serde::Serialize) -> Result<String, serde_
         )
         .replacen(
             r#"<script src="setup.js"></script>"#,
-            &format!("<script>const START = {start};{MARKDOWN_JS}{SETUP_JS}</script>"),
+            &format!(r#"<script nonce="{NONCE_SLOT}">const START = {start};{MARKDOWN_JS}{SETUP_JS}</script>"#),
             1,
-        ))
+        )
+        .replacen(NONCE_SLOT, &crate::webview::random_token(), 2))
 }
 
 /// Tell the installer's page something.
@@ -112,9 +115,10 @@ pub fn setup_event_script(news: &impl serde::Serialize) -> Result<String, serde_
     Ok(format!("window.__SETUP__ && window.__SETUP__({json});"))
 }
 
-/// Fill in the events the page handles before it draws anything, see `head.js`.
+/// Fill in what is new each time the page loads: the password of its script and the events
+/// it handles before it draws anything, see `head.js`.
 pub fn with_boot_state(page: &str, state: &str) -> String {
-    page.replacen(BOOT_SLOT, state, 1)
+    page.replacen(NONCE_SLOT, &crate::webview::random_token(), 2).replacen(BOOT_SLOT, state, 1)
 }
 
 /// `events` as the content of a JS array, for [`with_boot_state`].
@@ -204,6 +208,8 @@ mod tests {
         assert!(page.contains(r#"const BOOT = [{"event":"open_find_bar"},{"event":"toast""#));
         assert!(page.contains("\\u003c/script\\u003e[x]\"}];"));
         assert!(!with_boot_state(&page, "x").contains(BOOT_SLOT));
+        assert!(!page.contains(NONCE_SLOT), "both places are filled in");
+        assert_eq!(page.matches("nonce").count(), CHROME_JS.matches("nonce").count() + 2);
         assert_eq!(boot_state(&[]).unwrap(), "");
     }
 

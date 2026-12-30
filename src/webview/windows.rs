@@ -7,6 +7,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::mpsc;
 
+use serde_json::json;
 use tao::platform::windows::WindowExtWindows;
 use tao::window::Window;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -16,7 +17,7 @@ use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler,
     CallDevToolsProtocolMethodCompletedHandler, ClearBrowsingDataCompletedHandler,
     ContainsFullScreenElementChangedEventHandler, ExecuteScriptCompletedHandler,
-    FaviconChangedEventHandler,
+    FaviconChangedEventHandler, GetFaviconCompletedHandler,
     FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler,
     FindStartCompletedHandler, FocusChangedEventHandler, HistoryChangedEventHandler,
     NewWindowRequestedEventHandler,
@@ -76,6 +77,8 @@ use wry::{MemoryUsageLevel, WebView, WebViewExtWindows};
 
 use super::{is_internal_or_chrome_url, Appearance, EngineHistory, PageEvent, PopupEvent, ZOrder};
 use crate::guard::Guard;
+use crate::config::decode_base64_image;
+use crate::icons::{is_picture, MAX_BYTES};
 use crate::shields::extract_host_slice;
 use crate::shortcuts::{BrowserShortcut, Keymap};
 use crate::types::OverlayRect;
@@ -1286,11 +1289,96 @@ pub fn set_scripts_allowed(core: &ICoreWebView2, allowed: bool) {
     }
 }
 
-/// Read the current tab's favicon URI from `ICoreWebView2_15::FaviconUri`,
-/// returning `None` if unavailable or empty.
-pub fn favicon_uri(webview: &WebView) -> Option<String> {
-    let core = webview.webview();
-    unsafe { read_favicon_uri(&core) }
+/// The address of the page's icon.
+pub fn icon_address(page: &ICoreWebView2) -> Option<String> {
+    let page = page.cast::<ICoreWebView2_15>().ok()?;
+    let address = read_text(|p| unsafe { page.FaviconUri(p) });
+    (!address.is_empty()).then_some(address)
+}
+
+/// Have the engine load the page's icon, mostly from what it has kept already. This way
+/// it takes the same route as the page, whatever proxy or DNS that uses.
+pub fn fetch_icon(page: &ICoreWebView2, done: impl FnOnce(Vec<u8>) + 'static) {
+    let Some(address) = icon_address(page).filter(|a| a.starts_with("http")) else {
+        return small_icon(page, done);
+    };
+    let owner = page.clone();
+    devtools(page, "Page.getFrameTree", &json!({}), move |tree| {
+        let frame = &tree["frameTree"]["frame"]["id"];
+        let options = json!({ "disableCache": false, "includeCredentials": false });
+        let what = json!({ "frameId": frame, "url": address, "options": options });
+        let page = owner.clone();
+        devtools(&owner, "Network.loadNetworkResource", &what, move |found| {
+            let found = &found["resource"];
+            let stream = found["stream"].as_str().filter(|_| found["httpStatusCode"] == 200);
+            let Some(stream) = stream.map(String::from) else {
+                return small_icon(&page, done);
+            };
+            let owner = page.clone();
+            let part = json!({ "handle": stream, "size": MAX_BYTES + 1 });
+            devtools(&page, "IO.read", &part, move |part| {
+                devtools(&owner, "IO.close", &json!({ "handle": stream }), |_| {});
+                let data = part["data"].as_str().unwrap_or_default();
+                let bytes = if part["base64Encoded"] == true {
+                    decode_base64_image(data, MAX_BYTES).unwrap_or_default()
+                } else {
+                    data.as_bytes().to_vec()
+                };
+                if is_picture(&bytes) {
+                    done(bytes);
+                } else {
+                    small_icon(&owner, done);
+                }
+            });
+        });
+    });
+}
+
+/// The icon as the engine draws it, which is small but always there.
+fn small_icon(page: &ICoreWebView2, done: impl FnOnce(Vec<u8>) + 'static) {
+    let Ok(page) = page.cast::<ICoreWebView2_15>() else {
+        return;
+    };
+    let mut done = Some(done);
+    let handler = GetFaviconCompletedHandler::create(Box::new(move |_, picture| {
+        let (Some(picture), Some(done)) = (picture, done.take()) else {
+            return Ok(());
+        };
+        let mut bytes = vec![0; MAX_BYTES + 1];
+        let mut length = 0;
+        while length < bytes.len() {
+            let rest = &mut bytes[length..];
+            let mut read = 0;
+            let size = rest.len() as u32;
+            let result = unsafe { picture.Read(rest.as_mut_ptr().cast(), size, Some(&mut read)) };
+            if result.is_err() || read == 0 {
+                break;
+            }
+            length += read as usize;
+        }
+        bytes.truncate(length);
+        done(bytes);
+        Ok(())
+    }));
+    let _ = unsafe { page.GetFavicon(COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, &handler) };
+}
+
+/// Ask the engine through its tools for developers. The answer is null when it fails.
+fn devtools(
+    page: &ICoreWebView2,
+    method: &str,
+    params: &serde_json::Value,
+    done: impl FnOnce(serde_json::Value) + 'static,
+) {
+    let mut done = Some(done);
+    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |_, answer| {
+        if let Some(done) = done.take() {
+            done(serde_json::from_str(&answer).unwrap_or_default());
+        }
+        Ok(())
+    }));
+    let params = HSTRING::from(params.to_string());
+    let _ = unsafe { page.CallDevToolsProtocolMethod(&HSTRING::from(method), &params, &handler) };
 }
 
 /// Report what changes about a page: address, history, sound, icon, zoom, focus.
@@ -1304,9 +1392,6 @@ pub fn attach_state_hooks(webview: &WebView, report: &Rc<dyn Fn(PageEvent)>) {
         let source = SourceChangedEventHandler::create(Box::new(move |page, _| {
             if let Some(page) = page {
                 on(PageEvent::Source(read_text(|p| page.Source(p))));
-                if let Some(icon) = read_favicon_uri(&page) {
-                    on(PageEvent::Favicon(Some(icon)));
-                }
             }
             Ok(())
         }));
@@ -1342,7 +1427,9 @@ pub fn attach_state_hooks(webview: &WebView, report: &Rc<dyn Fn(PageEvent)>) {
 
         let on = to(report);
         let icon = FaviconChangedEventHandler::create(Box::new(move |page, _| {
-            on(PageEvent::Favicon(page.and_then(|p| read_favicon_uri(&p))));
+            if let Some(address) = page.and_then(|p| icon_address(&p)) {
+                on(PageEvent::IconAddress(address));
+            }
             Ok(())
         }));
         if let Ok(core) = core.cast::<ICoreWebView2_15>() {
@@ -1513,19 +1600,6 @@ unsafe fn read_source_url(webview: &ICoreWebView2) -> Option<String> {
     let mut pwstr = PWSTR::null();
     webview.Source(&mut pwstr).ok()?;
     Some(take_pwstr(pwstr))
-}
-
-unsafe fn read_favicon_uri(webview: &ICoreWebView2) -> Option<String> {
-    let wv15 = webview.cast::<ICoreWebView2_15>().ok()?;
-    let mut pwstr = PWSTR::null();
-    wv15.FaviconUri(&mut pwstr).ok()?;
-    let uri = take_pwstr(pwstr);
-    let trimmed = uri.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_string())
-    }
 }
 
 fn map_resource_context(ctx: COREWEBVIEW2_WEB_RESOURCE_CONTEXT) -> &'static str {

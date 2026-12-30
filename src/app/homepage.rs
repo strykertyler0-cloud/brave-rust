@@ -3,7 +3,7 @@
 use super::*;
 use crate::types::{Weather, WeatherPlace};
 use crate::weather;
-use crate::webview::WallpaperLoader;
+use crate::webview::PictureLoader;
 
 const FREQUENT_PAGES: usize = 8;
 const RECENT_PAGES: usize = 8;
@@ -101,10 +101,13 @@ impl BrowserApp {
 
     // ---- Wallpapers ----------------------------------------------------------------
 
-    pub(super) fn wallpaper_loader(&self) -> WallpaperLoader {
-        let config = self.config.clone();
+    pub(super) fn picture_loader(&self) -> PictureLoader {
+        let (config, icons) = (self.config.clone(), self.icons.clone());
         let file = Arc::clone(&self.shared_wallpaper_file);
-        Arc::new(move || {
+        Arc::new(move |uri| {
+            if !webview::is_wallpaper_route(uri) {
+                return icons.load(uri).map(|(kind, bytes)| (kind, bytes.to_vec()));
+            }
             let name = file.read().ok()?.clone()?;
             config.load_custom_wallpaper(&name)
         })

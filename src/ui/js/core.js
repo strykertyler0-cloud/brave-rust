@@ -2,7 +2,9 @@
   // into one script, in the order `ui/mod.rs` lists them.
 
   const ICONS_KEY = 'brave_rust_site_icons';
-  const MAX_ICONS = 120;
+  const MAX_ICONS = 240;
+  /** Longest name of a site that the address bar shows in full. */
+  const MAX_HOST = 50;
   const NEWTAB = 'brave://newtab';
   const INSECURE = 'brave://insecure/';
   const ENGINES = {
@@ -144,7 +146,7 @@
     };
     const icon = src || S.icons[host] || S.icons[Object.keys(S.icons).find((known) => host && known.endsWith(`.${host}`))];
     if (!icon) { letter(); return box; }
-    const img = h('img', { alt: '', draggable: 'false', referrerpolicy: 'no-referrer' });
+    const img = h('img', { alt: '', draggable: 'false' });
     img.addEventListener('error', letter, { once: true });
     img.src = icon;
     box.append(img);
@@ -171,8 +173,7 @@
     let changed = false;
     for (const tab of S.tabs) {
       const host = hostOf(tab.url);
-      // Only plain addresses: inline icons would fill the storage quota.
-      if (!host || !isWeb(tab.favicon) || S.icons[host] === tab.favicon) continue;
+      if (!host || !tab.favicon || S.icons[host] === tab.favicon) continue;
       delete S.icons[host];
       S.icons[host] = tab.favicon;
       changed = true;
@@ -182,6 +183,16 @@
     for (const host of hosts.slice(0, Math.max(0, hosts.length - MAX_ICONS))) delete S.icons[host];
     store(ICONS_KEY, S.icons);
     return true;
+  }
+
+  /** Icons that were loaded from their websites before 0.8 move into the browser. */
+  function adoptIcons() {
+    if (S.isPrivate) return;
+    const old = Object.entries(S.icons).filter(([, icon]) => isWeb(icon));
+    if (!old.length) return;
+    for (const [host] of old) delete S.icons[host];
+    store(ICONS_KEY, S.icons);
+    send('adopt_icons', { icons: Object.fromEntries(old) });
   }
 
   /** Remembered icons name the sites they came from, so they go with history. */

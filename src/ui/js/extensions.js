@@ -3,7 +3,7 @@
   const SOURCES = { store: 'Chrome Web Store', file: 'Installed from a file', folder: 'Loaded from a folder' };
   const mine = () => S.extensions.filter((x) => !x.is_builtin);
   const isPinned = (id) => (S.settings.pinned_extensions || []).includes(id);
-  const extensionIcon = (x) => (x.icon ? h('span', { class: 'icon' }, h('img', { src: x.icon, alt: '', draggable: 'false' })) : h('span', { class: 'icon letter', 'aria-hidden': 'true' }, [...x.name][0]));
+  const extensionIcon = (x) => (x.icon ? h('span', { class: 'icon' }, h('img', { referrerpolicy: 'no-referrer', src: x.icon, alt: '', draggable: 'false' })) : h('span', { class: 'icon letter', 'aria-hidden': 'true' }, [...x.name][0]));
 
   function pinExtension(id, on) {
     const list = (S.settings.pinned_extensions || []).filter((x) => x !== id);

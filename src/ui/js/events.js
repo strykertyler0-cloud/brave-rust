@@ -56,6 +56,13 @@
       renderZoom();
       applyTabs(e);
       takeOldLinks();
+      adoptIcons();
+    },
+    icon_kept({ host, icon }) {
+      S.icons[host] = icon;
+      store(ICONS_KEY, S.icons);
+      renderBookmarksBar();
+      if (ntpShown) renderNtpSections();
     },
     tabs_updated: applyTabs,
     tab_updated({ tab, is_current_bookmarked: bookmarked }) {

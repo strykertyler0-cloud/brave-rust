@@ -12,6 +12,7 @@ mod extensions;
 mod fetch;
 mod former;
 mod guard;
+mod icons;
 mod instance;
 pub mod logging;
 mod memory_saver;

@@ -150,6 +150,7 @@ svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; s
 .omnibox-field input { user-select: text; cursor: text; }
 .omnibox-display { color: var(--muted); pointer-events: none; text-overflow: ellipsis; }
 .omnibox-display b { color: var(--text); font-weight: 400; }
+.omnibox-display > * { unicode-bidi: isolate; direction: ltr; }
 /* :focus-within also holds while the window itself is in the background. */
 .omnibox-field:not(:focus-within) input { opacity: 0; }
 .omnibox-field:focus-within .omnibox-display { visibility: hidden; }

@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use super::strip::{page_key, TabState, Visit};
 use super::*;
 use crate::guard::Route;
+use crate::icons::MAX_BYTES;
 use crate::shields::BlockKind;
 use crate::passwords::origin_of;
 use crate::types::TabSleepState;
@@ -21,6 +22,9 @@ const SPARE_LASTS: Duration = Duration::from_secs(45);
 const CLICK_LASTS: Duration = Duration::from_secs(2);
 /// How long a site may take to answer over `https` before `http` is tried.
 const UPGRADE_PATIENCE: Duration = Duration::from_secs(4);
+/// As many as versions before 0.8 remembered.
+const MAX_ADOPTED: usize = 120;
+const ICON_PATIENCE: Duration = Duration::from_secs(6);
 const INSECURE_URL: &str = "brave://insecure/";
 
 /// A page and the tab it belongs to. A spare page gets its tab when it is used.
@@ -482,7 +486,6 @@ impl BrowserApp {
                             if let Some(view) = &tab.view {
                                 let _ = view.web.load_url(&secure);
                             }
-                            tab.url = secure;
                         }
                         return;
                     }
@@ -515,15 +518,7 @@ impl BrowserApp {
                 self.push_tab(window_id, tab_id);
                 self.update_power_state();
             }
-            PageEvent::Favicon(icon) => {
-                let icon = icon.filter(|u| is_valid_favicon_url(u));
-                if let (Some(tab), Some(icon)) = (self.tab_mut(tab_id), icon) {
-                    if tab.favicon.as_ref() != Some(&icon) && !tab.is_internal() {
-                        tab.favicon = Some(icon);
-                        self.push_tab(window_id, tab_id);
-                    }
-                }
-            }
+            PageEvent::IconAddress(address) => self.show_icon(window_id, tab_id, address),
             PageEvent::Zoom(percent) => self.page_zoomed(window_id, tab_id, percent),
             PageEvent::Fullscreen(on) => {
                 let changed = self
@@ -552,6 +547,10 @@ impl BrowserApp {
                 background,
                 is_wanted,
             } => {
+                if webview::is_off_limits(&url) {
+                    webview::refuse_new_window(id);
+                    return;
+                }
                 if !is_wanted {
                     webview::refuse_new_window(id);
                     self.emit_to(window_id, &UiEvent::PopupBlocked { url });
@@ -615,7 +614,7 @@ impl BrowserApp {
 
     fn load_finished(&mut self, window_id: WindowId, tab_id: TabId, url: String) {
         let zoom = self.settings.zoom_percent;
-        let mut title = String::new();
+        let (mut title, mut icon) = (String::new(), None);
         if let Some(tab) = self.tab_mut(tab_id) {
             tab.is_loading = false;
             tab.upgraded_from = None;
@@ -626,10 +625,9 @@ impl BrowserApp {
                 view.web.use_white_background();
                 let (back, forward) = (view.web.can_go_back(), view.web.can_go_forward());
                 if !tab.is_internal() {
-                    let icon = view.web.favicon_uri();
-                    tab.favicon = icon
-                        .or_else(|| tab.favicon.take())
-                        .or_else(|| fallback_favicon_url(&url));
+                    if tab.favicon.is_none() {
+                        icon = view.web.icon_address();
+                    }
                 }
                 tab.set_history(back, forward);
                 tab.restore_scroll();
@@ -638,6 +636,9 @@ impl BrowserApp {
         }
         if let Some(tab) = self.windows.get(&window_id).and_then(|w| w.tabs.get(tab_id)) {
             self.apply_addons_to(tab);
+        }
+        if let Some(icon) = icon {
+            self.show_icon(window_id, tab_id, icon);
         }
         self.record_visit(window_id, tab_id, url, title);
         self.session_dirty.set(true);
@@ -719,6 +720,62 @@ impl BrowserApp {
         if self.active_tab_id(window_id) == Some(tab_id) {
             self.push_active_shields(window_id);
         }
+    }
+
+    /// Give a tab the icon that is at `address`.
+    fn show_icon(&mut self, window_id: WindowId, tab_id: TabId, address: String) {
+        let is_private = self.is_private(window_id);
+        if let Some(icon) = self.icons.known(&address, is_private) {
+            self.set_icon(window_id, tab_id, icon);
+            return;
+        }
+        let site = self.tab_mut(tab_id).and_then(|t| origin_of(&t.url));
+        // The tab may be somewhere else by the time it is there.
+        let done = self.then(move |app, picture: Vec<u8>| {
+            let Some(icon) = app.icons.keep(&address, &picture, is_private) else {
+                return;
+            };
+            if app.tab_mut(tab_id).is_some_and(|t| origin_of(&t.url) == site) {
+                app.set_icon(window_id, tab_id, icon);
+            }
+        });
+        if let Some(view) = self.tab_mut(tab_id).and_then(|t| t.view.as_ref()) {
+            view.web.fetch_icon(done);
+        }
+    }
+
+    fn set_icon(&mut self, window_id: WindowId, tab_id: TabId, icon: String) {
+        let Some(tab) = self.tab_mut(tab_id).filter(|t| !t.is_internal()) else {
+            return;
+        };
+        if tab.favicon.as_ref() != Some(&icon) {
+            tab.favicon = Some(icon);
+            self.push_tab(window_id, tab_id);
+        }
+    }
+
+    /// Fetch icons that so far were loaded from their websites again and again, once.
+    pub(super) fn adopt_icons(&self, window_id: WindowId, found: HashMap<String, String>) {
+        // These requests would not go through the proxy of an extension.
+        if self.is_private(window_id) || self.uses_proxy() {
+            return;
+        }
+        let icons = self.icons.clone();
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            for (host, url) in found.into_iter().take(MAX_ADOPTED) {
+                if !url.starts_with("https://") {
+                    continue;
+                }
+                let picture = crate::net::get(&url, MAX_BYTES as u64, ICON_PATIENCE);
+                if let Some(icon) = picture.ok().and_then(|p| icons.keep(&url, &p, false)) {
+                    let event = UiEvent::IconKept { host, icon };
+                    let _ = proxy.send_event(AppEvent::Run(Box::new(move |app: &mut Self| {
+                        app.emit_to(window_id, &event);
+                    })));
+                }
+            }
+        });
     }
 
     // ---- Commands for the active page ----------------------------------------------

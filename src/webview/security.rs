@@ -11,9 +11,9 @@ use webview2_com::{
     SetPermissionStateCompletedHandler,
 };
 use windows::Win32::Security::Cryptography::{
-    BCryptDestroyKey, BCryptHash, BCryptVerifySignature, CryptDecodeObjectEx,
+    BCryptDestroyKey, BCryptGenRandom, BCryptHash, BCryptVerifySignature, CryptDecodeObjectEx,
     CryptImportPublicKeyInfoEx2, BCRYPT_KEY_HANDLE, BCRYPT_PAD_PKCS1, BCRYPT_PKCS1_PADDING_INFO,
-    BCRYPT_SHA256_ALGORITHM, BCRYPT_SHA256_ALG_HANDLE, CERT_PUBLIC_KEY_INFO,
+    BCRYPT_SHA256_ALGORITHM, BCRYPT_SHA256_ALG_HANDLE, BCRYPT_USE_SYSTEM_PREFERRED_RNG, CERT_PUBLIC_KEY_INFO,
     CRYPT_IMPORT_PUBLIC_KEY_FLAGS, X509_ASN_ENCODING, X509_PUBLIC_KEY_INFO,
 };
 use windows_core::{Interface, BOOL, HSTRING};
@@ -222,6 +222,14 @@ impl ChildWebView {
     }
 }
 
+/// 32 characters that nobody can guess.
+pub fn random_token() -> String {
+    let mut bytes = [0; 16];
+    let status = unsafe { BCryptGenRandom(None, &mut bytes, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
+    assert!(status.is_ok(), "Windows has no random numbers");
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     let mut hash = [0; 32];
     let _ = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut hash) };
@@ -276,6 +284,7 @@ mod tests {
     #[test]
     fn hashes_and_refuses_bad_signatures() {
         assert_eq!(sha256(b"abc")[..4], [0xba, 0x78, 0x16, 0xbf]);
+        assert!(random_token().len() == 32 && random_token() != random_token());
         assert!(!verify_rsa(b"no key", &sha256(b"abc"), b"no signature"));
     }
 }

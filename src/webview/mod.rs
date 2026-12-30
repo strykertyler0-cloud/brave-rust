@@ -16,7 +16,7 @@ pub use downloads::{
 pub use extensions::{EngineExtension, ExtensionChange};
 pub use games::{game_in_front, is_in_front, set_memory_priority_low, watch_foreground, Game};
 pub use resources::{process_cost, CpuMeter, EngineProcess};
-pub use security::{answer_permission, sha256, verify_rsa};
+pub use security::{answer_permission, random_token, sha256, verify_rsa};
 pub use windows::{
     engine_version, hide_window_outline, match_shortcut, notify, refuse_new_window, set_shortcuts,
     show_taskbar_progress, wait_for_exit,
@@ -176,11 +176,13 @@ pub enum PopupEvent {
 }
 
 const MIDDLE_CLICK_WINDOW: Duration = Duration::from_millis(1500);
+/// What a window shows before anything has loaded.
+pub const BLANK_URL: &str = "about:blank";
 pub const PAGE_WHITE: (u8, u8, u8, u8) = (255, 255, 255, 255);
 const FILL_SCRIPT: &str = include_str!("fill.js");
 
-/// Loader callback used by the `chrome-ui` custom protocol to serve `/wallpaper`.
-pub type WallpaperLoader = Arc<dyn Fn() -> Option<(&'static str, Vec<u8>)> + Send + Sync + 'static>;
+/// Finds the wallpaper or website icon that an address of the UI stands for.
+pub type PictureLoader = Arc<dyn Fn(&str) -> Option<(&'static str, Vec<u8>)> + Send + Sync + 'static>;
 
 /// Deterministic child HWND stacking order for sibling WebViews.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -399,7 +401,7 @@ pub enum PageEvent {
         back: bool,
     },
     Audio(bool),
-    Favicon(Option<String>),
+    IconAddress(String),
     Zoom(u16),
     Fullscreen(bool),
     /// `active` is the 1-based highlighted match.
@@ -471,7 +473,7 @@ impl ChildWebView {
         appearance: Appearance,
         bounds: Rect,
         page: impl Fn() -> String + Send + Sync + 'static,
-        wallpaper_loader: WallpaperLoader,
+        pictures: PictureLoader,
         on_ipc: FIpc,
         on_shortcut: FShortcut,
     ) -> wry::Result<Self>
@@ -495,17 +497,14 @@ impl ChildWebView {
             .with_url(CHROME_UI_ORIGIN)
             .with_custom_protocol("chrome-ui".to_string(), move |_id, request| {
                 let uri = request.uri().to_string();
-                if is_wallpaper_route(&uri) {
-                    return match wallpaper_loader() {
-                        Some((mime, bytes)) => build_asset_response(mime, Cow::Owned(bytes)),
-                        None => build_not_found_response(),
-                    };
-                }
                 if ui::is_chrome_page(&uri) {
                     let html = Cow::Owned(page().into_bytes());
                     return build_asset_response("text/html; charset=utf-8", html);
                 }
-                build_not_found_response()
+                match pictures(&uri) {
+                    Some((mime, bytes)) => build_asset_response(mime, Cow::Owned(bytes)),
+                    None => build_not_found_response(),
+                }
             })
             .with_navigation_handler(|url| is_chrome_ui_url(&url))
             .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
@@ -592,6 +591,10 @@ impl ChildWebView {
                 }
             })
             .with_navigation_handler(move |url| {
+                // The browser UI's own address, where no website can be.
+                if is_chrome_ui_url(&url) {
+                    return false;
+                }
                 if let Some(cleaned) = routes.clean(&url) {
                     on_plain(PageEvent::Cleaned(cleaned));
                     return false;
@@ -883,9 +886,12 @@ impl ChildWebView {
         windows::is_playing_audio(&self.inner)
     }
 
-    /// Returns the page's current favicon URI from WebView2, if available.
-    pub fn favicon_uri(&self) -> Option<String> {
-        windows::favicon_uri(&self.inner)
+    pub fn icon_address(&self) -> Option<String> {
+        windows::icon_address(&self.inner.webview())
+    }
+
+    pub fn fetch_icon(&self, done: impl FnOnce(Vec<u8>) + 'static) {
+        windows::fetch_icon(&self.inner.webview(), done);
     }
 }
 
@@ -1117,6 +1123,13 @@ pub fn is_builtin_page(url: &str) -> bool {
     builtin_page_title(url).is_some()
 }
 
+/// Whether an address belongs to the browser itself, so that no website may open it.
+pub fn is_off_limits(url: &str) -> bool {
+    let scheme = url.trim().split_once(':').map_or("", |(scheme, _)| scheme);
+    let is_ours = ["brave", "chrome", "edge", "chrome-ui"].iter().any(|s| scheme.eq_ignore_ascii_case(s));
+    is_ours || is_chrome_ui_url(url)
+}
+
 /// The question that stands in for an unencrypted page. It is never gone back to.
 pub fn is_warning(url: &str) -> bool {
     builtin_page_title(url) == Some("Not encrypted")
@@ -1143,6 +1156,7 @@ fn build_asset_response(mime: &'static str, body: Cow<'static, [u8]>) -> Respons
         .status(StatusCode::OK)
         .header("Content-Type", mime)
         .header("Cache-Control", "no-store")
+        .header("X-Content-Type-Options", "nosniff")
         .body(body)
         .unwrap_or_else(|_| Response::new(Cow::Borrowed(&[])))
 }
@@ -1186,6 +1200,9 @@ mod tests {
         assert_eq!(builtin_page_title("brave://flags"), None);
         assert_eq!(builtin_page_title("brävé://history"), None);
         assert!(!is_builtin_page("https://brave.com/settings"));
+        assert!(is_off_limits(" Brave://settings/passwords"));
+        assert!(is_off_limits("http://chrome-ui.app/index.html"));
+        assert!(!is_off_limits("https://brave.com/") && !is_off_limits("") && !is_off_limits("about:blank"));
 
         assert!(is_internal_or_chrome_url("http://chrome-ui.app/index.html"));
         assert!(is_internal_or_chrome_url("about:blank"));
