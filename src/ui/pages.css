@@ -56,6 +56,7 @@ input[type="search"]::-webkit-search-cancel-button { appearance: none; width: 14
 /* Small pictures of a look to choose from, here and in the installer */
 .picks { display: flex; flex-wrap: wrap; gap: 16px; }
 .picks button { display: grid; gap: 9px; justify-items: center; border-radius: var(--radius); }
+.picks button:focus-visible { outline-offset: 4px; }
 .mini { position: relative; display: block; width: 128px; height: 80px; border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 1px var(--line); --bg: light-dark(#eceef5, #20202b); --fg: light-dark(#fff, #34343f); --ink: light-dark(#c9ccdb, #4b4b5c); background: var(--bg); }
 .mini::before { content: ""; position: absolute; inset: 20px 6px 6px 38px; border-radius: 5px; background: var(--fg); }
 .mini::after { content: ""; position: absolute; left: 8px; top: 24px; width: 24px; height: 8px; border-radius: 3px; background: var(--accent); box-shadow: 0 13px 0 var(--ink), 0 26px 0 var(--ink); }

@@ -49,7 +49,8 @@
     $('address').textContent = `brave://setup/${flow[at][0] === 'work' ? 'install' : flow[at][0]}`;
     const screen = document.querySelector(`.screen[data-step="${step}"]`);
     $('live').textContent = screen.querySelector('h1').textContent;
-    screen.querySelector('.btn.primary:not([hidden]), .btn.large:not([hidden])')?.focus({ focusVisible: false });
+    const main = ['.btn.primary:not([hidden])', '.btn.large:not([hidden])'].map((s) => screen.querySelector(s)).find(Boolean);
+    main?.focus({ focusVisible: false });
   }
   for (const btn of all('[data-back]')) btn.onclick = () => go(flow[at - 1][0]);
   for (const btn of all('[data-next]')) btn.onclick = () => go(flow[at + 1][0]);

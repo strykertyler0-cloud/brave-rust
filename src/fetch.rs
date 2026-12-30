@@ -822,8 +822,9 @@ mod tests {
     fn servers_without_parts_are_left_to_the_engine() {
         let server = serve(5000, 8);
         assert!(open(&source(&server, "/file"), 5001, None).is_err(), "another size");
-        let single = serve(5000, 1);
-        assert!(open(&source(&single, "/file"), 5000, None).is_err(), "one at a time");
+        // Large enough that the first answer is still under way at the second request.
+        let (single, large) = (serve(MIN_SIZE * 2, 1), MIN_SIZE * 2);
+        assert!(open(&source(&single, "/file"), large, None).is_err(), "one at a time");
         *server.tag.lock().unwrap() = "W/\"weak\"".to_string();
         assert!(open(&source(&server, "/file"), 5000, None).is_err(), "no dependable mark");
         assert_eq!(divide(MIN_SIZE, 8).len(), 2);
