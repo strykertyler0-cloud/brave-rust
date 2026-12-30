@@ -107,6 +107,7 @@ impl Appearance {
 /// - no crash reporter, telemetry upload, sync or first-run work
 /// - one renderer per site, and hard timer throttling in background tabs
 /// - a bounded 512 MB disk cache, so revisits stay fast
+/// - no advertising interfaces (Topics, Protected Audience and the like), no link pings
 /// - no prerendering, spare renderer, casting or Edge-only overlays
 ///
 /// Component updates stay on (WebView2 needs them to fetch Widevine for DRM
@@ -117,10 +118,11 @@ const BROWSER_ARGS: &str = concat!(
     "--disable-sync ",
     "--metrics-recording-only ",
     "--no-first-run ",
+    "--no-pings ",
     "--process-per-site ",
     "--disk-cache-size=536870912 ",
     "--enable-features=IntensiveWakeUpThrottling ",
-    "--disable-features=SpareRendererForSitePerProcess,Prerender2,OptimizationHints,MediaRouter,DialMediaRouteProvider,msEdgeMouseGestureSupported,msEdgeMiniMenu,msWebOOUI,msPdfOOUI,Translate"
+    "--disable-features=SpareRendererForSitePerProcess,Prerender2,OptimizationHints,BrowsingTopics,PrivacySandboxAdsAPIs,AdInterestGroupAPI,Fledge,AttributionReporting,SharedStorageAPI,PrivateAggregationApi,FencedFrames,MediaRouter,DialMediaRouteProvider,msEdgeMouseGestureSupported,msEdgeMiniMenu,msWebOOUI,msPdfOOUI,Translate"
 );
 
 /// Middle-clicks open links in the background, but WebView2's new-window request
@@ -132,6 +134,19 @@ const MOUSE_SCRIPT: &str = "addEventListener('mousedown',e=>{if(e.button===1&&wi
 addEventListener('mouseup',e=>{const m={3:'mouse-back',4:'mouse-forward'}[e.button];if(m&&e.isTrusted&&window.ipc)window.ipc.postMessage(m)},true);";
 const MIDDLE_CLICK_MESSAGE: &str = "middle-click";
 const MAX_LOGIN_HINT: usize = 8 * 1024;
+const MAX_NAMES: usize = 512 * 1024;
+
+/// See `shields/hide.js`.
+#[derive(serde::Deserialize)]
+struct NamesMessage {
+    hide: Names,
+}
+
+#[derive(serde::Deserialize)]
+struct Names {
+    classes: Vec<String>,
+    ids: Vec<String>,
+}
 
 /// What a page says about its login form. Not `Debug`: it can hold a password.
 #[derive(serde::Deserialize)]
@@ -390,7 +405,15 @@ pub enum PageEvent {
         total: u32,
         active: u32,
     },
-    Blocked(BlockKind),
+    /// A request to this host was blocked.
+    Blocked(BlockKind, String),
+    /// The address had something in it that follows people. This is it without.
+    Cleaned(String),
+    /// Names that the page's elements have, to look up which are ads.
+    Names {
+        classes: Vec<String>,
+        ids: Vec<String>,
+    },
     /// The page wants a window and waits until [`answer_new_window`] gives it a view.
     NewWindow {
         id: u64,
@@ -545,6 +568,12 @@ impl ChildWebView {
                     on_message(PageEvent::MouseStep {
                         back: body == "mouse-back",
                     });
+                } else if body.starts_with("{\"hide\"") {
+                    if body.len() <= MAX_NAMES {
+                        if let Ok(NamesMessage { hide }) = serde_json::from_str(body) {
+                            on_message(PageEvent::Names { classes: hide.classes, ids: hide.ids });
+                        }
+                    }
                 } else if body.len() <= MAX_LOGIN_HINT {
                     if let Ok(hint) = serde_json::from_str::<LoginMessage>(body) {
                         on_message(PageEvent::Login {
@@ -561,6 +590,10 @@ impl ChildWebView {
                 }
             })
             .with_navigation_handler(move |url| {
+                if let Some(cleaned) = routes.clean(&url) {
+                    on_plain(PageEvent::Cleaned(cleaned));
+                    return false;
+                }
                 let secure = match routes.route(&url) {
                     Route::Load => return true,
                     Route::Upgrade(secure) => Some(secure),
@@ -662,6 +695,11 @@ impl ChildWebView {
     }
 
     /// Replace the script that runs before every page's own, from the next load on.
+    /// Holds for the next page this view loads.
+    pub fn set_scripts_allowed(&self, allowed: bool) {
+        windows::set_scripts_allowed(&self.inner.webview(), allowed);
+    }
+
     pub fn set_start_script(&self, script: &str) {
         windows::set_start_script(&self.inner, &self.start_script, script);
     }

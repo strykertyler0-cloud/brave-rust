@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rusqlite::{params, Connection, OptionalExtension, Result};
 
 use crate::passwords::decrypt;
+use crate::shields::rules::{Level, SiteRule};
 use crate::types::{
     AppSettings, AutocompleteSource, AutocompleteSuggestion, Bookmark, DownloadItem, DownloadState,
     HistoryEntry, HistoryQuery, SavedLogin, SavedSession, SessionWindow, ShieldStats, SitePermission,
@@ -17,7 +18,7 @@ const SESSION_KEY: &str = "last_session";
 /// The former profiles whose data is in here already.
 const MERGED_KEY: &str = "merged_profiles";
 /// Raise this together with a step in `migrate` when a table's columns change.
-const SCHEMA_VERSION: i64 = 6;
+const SCHEMA_VERSION: i64 = 7;
 /// The local day a time belongs to, such as 20261230.
 const DAY_OF: &str = "CAST(strftime('%Y%m%d', ?1, 'unixepoch', 'localtime') AS INTEGER)";
 const MAX_DOWNLOADS: i64 = 500;
@@ -93,10 +94,11 @@ impl Storage {
             CREATE TABLE IF NOT EXISTS shields_exceptions (
                 domain TEXT PRIMARY KEY,
                 shields_enabled INTEGER NOT NULL DEFAULT 0,
-                updated_at INTEGER NOT NULL
+                updated_at INTEGER NOT NULL,
+                level INTEGER,
+                block_scripts INTEGER NOT NULL DEFAULT 0,
+                forget INTEGER NOT NULL DEFAULT 0
             );
-            CREATE INDEX IF NOT EXISTS idx_shields_disabled
-                ON shields_exceptions (shields_enabled, domain);
 
             CREATE TABLE IF NOT EXISTS stats (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -171,6 +173,22 @@ impl Storage {
                 )
                 .replace("?1", "last_visited_at"),
                 [],
+            )?;
+        }
+        if found < 7 {
+            // Before 0.7 Shields were on or off for a site. A new database has the columns.
+            let has_level = self.conn.prepare("SELECT level FROM shields_exceptions").is_ok();
+            if !has_level {
+                self.conn.execute_batch(
+                    "ALTER TABLE shields_exceptions ADD COLUMN level INTEGER;
+                     ALTER TABLE shields_exceptions ADD COLUMN block_scripts INTEGER NOT NULL DEFAULT 0;
+                     ALTER TABLE shields_exceptions ADD COLUMN forget INTEGER NOT NULL DEFAULT 0;",
+                )?;
+            }
+            self.conn.execute_batch(
+                "UPDATE shields_exceptions SET level = 0 WHERE shields_enabled = 0;
+                 DELETE FROM shields_exceptions WHERE shields_enabled = 1;
+                 DROP INDEX IF EXISTS idx_shields_disabled;",
             )?;
         }
         if found < SCHEMA_VERSION {
@@ -757,47 +775,46 @@ impl Storage {
     }
 
     // -------------------------------------------------------------------------
-    // Shields Per-Domain Exceptions
+    // Shields rules for single sites
     // -------------------------------------------------------------------------
 
-    pub fn set_site_shields(&self, domain: &str, enabled: bool) -> Result<()> {
+    pub fn set_site_rule(&self, domain: &str, rule: SiteRule) -> Result<()> {
         let domain = ascii_lower_cow(domain.trim());
         if domain.is_empty() {
             return Ok(());
         }
-        let now = unix_timestamp();
-        let mut stmt = self.conn.prepare_cached(
-            "INSERT INTO shields_exceptions (domain, shields_enabled, updated_at)
-             VALUES (?1, ?2, ?3)
-             ON CONFLICT(domain) DO UPDATE SET
-                shields_enabled = excluded.shields_enabled,
-                updated_at = excluded.updated_at",
-        )?;
-        stmt.execute(params![domain.as_ref(), i64::from(enabled), now])?;
-        Ok(())
+        if rule.is_empty() {
+            let sql = "DELETE FROM shields_exceptions WHERE domain = ?1";
+            return self.conn.execute(sql, [domain.as_ref()]).map(drop);
+        }
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO shields_exceptions
+                 (domain, shields_enabled, updated_at, level, block_scripts, forget)
+                 VALUES (?1, ?2, unixepoch(), ?3, ?4, ?5)",
+                params![
+                    domain.as_ref(),
+                    rule.level != Some(Level::Off),
+                    rule.level.map(|l| l as u8),
+                    rule.block_scripts,
+                    rule.forget,
+                ],
+            )
+            .map(drop)
     }
 
-    #[cfg(test)]
-    pub fn is_site_shields_enabled(&self, domain: &str, default_enabled: bool) -> Result<bool> {
-        let domain = ascii_lower_cow(domain.trim());
-        let mut stmt = self
-            .conn
-            .prepare_cached("SELECT shields_enabled FROM shields_exceptions WHERE domain = ?1")?;
-        let val: Option<i64> = stmt
-            .query_row(params![domain.as_ref()], |row| row.get(0))
-            .optional()?;
-        Ok(match val {
-            Some(v) => v != 0,
-            None => default_enabled,
-        })
-    }
-
-    pub fn list_disabled_shield_domains(&self) -> Result<Vec<String>> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT domain FROM shields_exceptions WHERE shields_enabled = 0 ORDER BY domain ASC",
-        )?;
-        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-        rows.collect()
+    pub fn list_site_rules(&self) -> Result<Vec<(String, SiteRule)>> {
+        self.conn
+            .prepare("SELECT domain, level, block_scripts, forget FROM shields_exceptions")?
+            .query_map([], |row| {
+                let rule = SiteRule {
+                    level: row.get::<_, Option<u8>>(1)?.map(Level::from_number),
+                    block_scripts: row.get(2)?,
+                    forget: row.get(3)?,
+                };
+                Ok((row.get(0)?, rule))
+            })?
+            .collect()
     }
 
     // -------------------------------------------------------------------------
@@ -1340,20 +1357,27 @@ mod tests {
     }
 
     #[test]
-    fn shields_per_domain_toggle_works() {
+    fn site_rules_are_kept_and_old_switches_become_levels() {
         let db = Storage::open_in_memory().unwrap();
-        assert!(db.is_site_shields_enabled("example.com", true).unwrap());
+        let rule = SiteRule { level: Some(Level::Strict), block_scripts: true, forget: false };
+        db.set_site_rule("Example.COM", rule).unwrap();
+        assert_eq!(db.list_site_rules().unwrap(), [("example.com".to_string(), rule)]);
+        db.set_site_rule("example.com", SiteRule::default()).unwrap();
+        assert!(db.list_site_rules().unwrap().is_empty());
 
-        db.set_site_shields("Example.COM", false).unwrap();
-        assert!(!db.is_site_shields_enabled("example.com", true).unwrap());
-        assert_eq!(
-            db.list_disabled_shield_domains().unwrap(),
-            vec!["example.com".to_string()]
-        );
-
-        db.set_site_shields("example.com", true).unwrap();
-        assert!(db.is_site_shields_enabled("example.com", true).unwrap());
-        assert!(db.list_disabled_shield_domains().unwrap().is_empty());
+        // As 0.6 left it.
+        db.conn
+            .execute_batch(
+                "DROP TABLE shields_exceptions;
+                 CREATE TABLE shields_exceptions (domain TEXT PRIMARY KEY,
+                    shields_enabled INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
+                 INSERT INTO shields_exceptions VALUES ('off.example', 0, 1), ('on.example', 1, 1);
+                 PRAGMA user_version = 6;",
+            )
+            .unwrap();
+        db.migrate().unwrap();
+        let off = SiteRule { level: Some(Level::Off), ..SiteRule::default() };
+        assert_eq!(db.list_site_rules().unwrap(), [("off.example".to_string(), off)]);
     }
 
     #[test]

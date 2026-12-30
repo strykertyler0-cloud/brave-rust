@@ -1,12 +1,12 @@
 //! Filter-list compilation, binary `.dat` snapshot persistence (<30ms startup),
-//! and background EasyList + EasyPrivacy updater.
+//! and the updater for the lists.
 
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use adblock::lists::{FilterSet, ParseOptions, RuleTypes};
+use adblock::lists::{FilterSet, ParseOptions};
 use adblock::regex_manager::RegexManagerDiscardPolicy;
 use adblock::Engine;
 
@@ -17,6 +17,15 @@ pub const EASYLIST_URL: &str = "https://easylist.to/easylist/easylist.txt";
 
 /// Upstream EasyPrivacy filter URL.
 pub const EASYPRIVACY_URL: &str = "https://easylist.to/easylist/easyprivacy.txt";
+
+/// Lists the user can add, by the name that the settings use.
+pub const MORE_LISTS: [(&str, &str); 2] = [
+    ("cookies", "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt"),
+    ("social", "https://easylist.to/easylist/fanboy-social.txt"),
+];
+
+/// Starts the first line of a snapshot; the lists in it follow.
+const SNAPSHOT: &str = "brave-rust-shields-2";
 
 /// Skip remote download when cached `adblock.dat` is younger than 24 hours.
 pub const CACHE_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -30,17 +39,6 @@ const MAX_REMOTE_LIST_BYTES: u64 = 16 * 1024 * 1024;
 /// Upper bound on cached `adblock.dat` snapshot size (32 MiB) to guard against
 /// corrupt or runaway cache files before reading into memory.
 const MAX_CACHE_BYTES: u64 = 32 * 1024 * 1024;
-
-/// Network-only parse options: skips cosmetic (`##`) rules that WebView2's
-/// `WebResourceRequested` blocker never queries, cutting compiled `.dat` size
-/// and in-memory RAM roughly in half.
-#[inline]
-fn network_only_parse_options() -> ParseOptions {
-    ParseOptions {
-        rule_types: RuleTypes::NetworkOnly,
-        ..ParseOptions::default()
-    }
-}
 
 #[cfg(test)]
 /// Compile an iterator of Adblock filter lines into an `adblock::Engine`.
@@ -73,7 +71,7 @@ where
     S: Into<String>,
 {
     let mut filter_set = FilterSet::new(false);
-    let opts = network_only_parse_options();
+    let opts = ParseOptions::default();
     for list in lists {
         filter_set.add_filter_list(list.into(), opts);
     }
@@ -116,18 +114,33 @@ pub fn load_engine_from_cache(cache_path: &Path) -> Result<Engine, String> {
         .map_err(|e| format!("failed to stat {}: {e}", cache_path.display()))?;
     let len = meta.len();
     if len == 0 || len > MAX_CACHE_BYTES {
-        return Err(format!(
-            "invalid cache size ({len} bytes) for {}",
-            cache_path.display()
-        ));
+        return Err(format!("invalid cache size ({len} bytes) for {}", cache_path.display()));
     }
-    let bytes = fs::read(cache_path)
+    let mut bytes = fs::read(cache_path)
         .map_err(|e| format!("failed to read {}: {e}", cache_path.display()))?;
+    // Snapshots from before 0.7 have no first line. They still block.
+    if bytes.starts_with(SNAPSHOT.as_bytes()) {
+        let end = bytes.iter().position(|b| *b == b'\n').map_or(0, |at| at + 1);
+        bytes.drain(..end);
+    }
     deserialize_engine(&bytes)
 }
 
+fn first_line(lists: &[String]) -> String {
+    format!("{SNAPSHOT} {}\n", lists.join(","))
+}
+
+/// When the snapshot was made, if it holds just these lists.
+pub fn updated_at(cache_path: &Path, lists: &[String]) -> Option<i64> {
+    let mut line = String::new();
+    let file = File::open(cache_path).ok()?;
+    let modified = file.metadata().ok()?.modified().ok()?;
+    BufReader::new(file.take(200)).read_line(&mut line).ok()?;
+    (line == first_line(lists)).then(|| modified.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64))
+}
+
 /// Atomically write a compiled engine snapshot to `cache_path` (`adblock.dat`).
-pub fn save_engine_to_cache(cache_path: &Path, engine: &Engine) -> Result<(), String> {
+pub fn save_engine_to_cache(cache_path: &Path, engine: &Engine, lists: &[String]) -> Result<(), String> {
     if let Some(parent) = cache_path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("failed to create cache dir {}: {e}", parent.display()))?;
@@ -138,7 +151,8 @@ pub fn save_engine_to_cache(cache_path: &Path, engine: &Engine) -> Result<(), St
         let bytes = serialize_engine(engine)?;
         let mut file = File::create(&tmp_path)
             .map_err(|e| format!("failed to create temp cache {}: {e}", tmp_path.display()))?;
-        file.write_all(&bytes)
+        file.write_all(first_line(lists).as_bytes())
+            .and_then(|()| file.write_all(&bytes))
             .map_err(|e| format!("failed to write temp cache {}: {e}", tmp_path.display()))?;
         // `bytes` is dropped immediately after writing, before rename.
     }
@@ -179,47 +193,26 @@ pub fn is_cache_fresh(cache_path: &Path, max_age: Duration) -> bool {
     }
 }
 
-/// Refresh EasyList + EasyPrivacy, swap the live [`ShieldsEngine`] and persist
-/// `adblock.dat`. Returns without touching the network if the cache is under 24h
-/// old. Blocks, so call it from a worker thread.
-pub fn refresh_if_stale(cache_path: &Path, engine: &ShieldsEngine) {
-    if is_cache_fresh(cache_path, CACHE_MAX_AGE) {
-        return;
-    }
-    if let Err(err) = refresh_lists_blocking(cache_path, engine) {
-        eprintln!("[shields] background filter update skipped: {err}");
-    }
+/// Whether the snapshot is old, or was made with other lists.
+pub fn is_stale(cache_path: &Path, lists: &[String]) -> bool {
+    !is_cache_fresh(cache_path, CACHE_MAX_AGE) || updated_at(cache_path, lists).is_none()
 }
 
-/// Blocking implementation of the filter-list refresh.
-///
-/// Streams EasyList and EasyPrivacy sequentially, strips comment/blank lines on
-/// the fly, compiles into a network-only `Engine`, and immediately drops all
-/// raw text buffers before serializing the compact `.dat` snapshot.
-pub fn refresh_lists_blocking(cache_path: &Path, engine: &ShieldsEngine) -> Result<(), String> {
+/// Fetch the lists, put them to work and keep them. Blocks, so call it from a worker
+/// thread. The text is dropped as soon as it is compiled.
+pub fn refresh(cache_path: &Path, engine: &ShieldsEngine, lists: &[String]) -> Result<(), String> {
     let agent = crate::net::agent(FETCH_TIMEOUT);
-
-    let compiled = {
-        let opts = network_only_parse_options();
-        let mut filter_set = FilterSet::new(false);
-        filter_set.add_filter_list(bundled_rules::BUNDLED_RULES.to_string(), opts);
-
-        // Fetch and move each list directly into `FilterSet` without cloning.
-        let easylist = fetch_compact_filter_list(&agent, EASYLIST_URL)?;
-        filter_set.add_filter_list(easylist, opts);
-
-        let easyprivacy = fetch_compact_filter_list(&agent, EASYPRIVACY_URL)?;
-        filter_set.add_filter_list(easyprivacy, opts);
-
-        // Consumes `filter_set`, dropping all raw list Strings before returning.
-        let engine = Engine::new_with_filter_set(filter_set);
-        apply_low_ram_policy(&engine);
-        engine
-    };
-
-    let _ = save_engine_to_cache(cache_path, &compiled);
+    let opts = ParseOptions::default();
+    let mut filter_set = FilterSet::new(false);
+    filter_set.add_filter_list(bundled_rules::BUNDLED_RULES.to_string(), opts);
+    let more = MORE_LISTS.iter().filter(|(name, _)| lists.iter().any(|l| l == name));
+    for url in [EASYLIST_URL, EASYPRIVACY_URL].into_iter().chain(more.map(|(_, url)| *url)) {
+        filter_set.add_filter_list(fetch_compact_filter_list(&agent, url)?, opts);
+    }
+    let compiled = Engine::new_with_filter_set(filter_set);
+    let saved = save_engine_to_cache(cache_path, &compiled, lists);
     engine.swap_engine(compiled);
-    Ok(())
+    saved
 }
 
 /// Stream a remote filter list line-by-line, discarding empty/comment/header
@@ -274,8 +267,10 @@ mod tests {
         assert!(!is_cache_fresh(&cache_path, CACHE_MAX_AGE));
 
         let engine = compile_bundled_engine();
-        save_engine_to_cache(&cache_path, &engine).expect("save cache");
-        assert!(is_cache_fresh(&cache_path, CACHE_MAX_AGE));
+        let lists = vec!["social".to_string()];
+        save_engine_to_cache(&cache_path, &engine, &lists).expect("save cache");
+        assert!(!is_stale(&cache_path, &lists));
+        assert!(is_stale(&cache_path, &[]), "other lists were chosen");
 
         let loaded = load_engine_from_cache(&cache_path).expect("load cache");
         let req = adblock::request::Request::new(
@@ -299,9 +294,7 @@ mod tests {
         ));
         let _ = fs::create_dir_all(&tmp_dir);
         let cache_path = tmp_dir.join("adblock.dat");
-        save_engine_to_cache(&cache_path, &compile_bundled_engine()).unwrap();
-
-        // Fresh cache, so the loader never goes to the network.
+        save_engine_to_cache(&cache_path, &compile_bundled_engine(), &[]).unwrap();
         let shields = ShieldsEngine::load_in_background(cache_path);
         let decision = shields.check_request(
             "https://ad.doubleclick.net/pixel.gif",

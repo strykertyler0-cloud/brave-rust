@@ -21,7 +21,7 @@ use webview2_com::{
     FindStartCompletedHandler, FocusChangedEventHandler, HistoryChangedEventHandler,
     NewWindowRequestedEventHandler,
     IsDocumentPlayingAudioChangedEventHandler, SourceChangedEventHandler,
-    TrySuspendCompletedHandler, WebResourceRequestedEventHandler,
+    NavigationStartingEventHandler, TrySuspendCompletedHandler, WebResourceRequestedEventHandler,
     WindowCloseRequestedEventHandler, ZoomFactorChangedEventHandler,
 };
 use windows::Win32::Foundation::{CloseHandle, FILETIME, HINSTANCE, HWND, LPARAM, WPARAM};
@@ -76,6 +76,7 @@ use wry::{MemoryUsageLevel, WebView, WebViewExtWindows};
 
 use super::{is_internal_or_chrome_url, Appearance, EngineHistory, PageEvent, PopupEvent, ZOrder};
 use crate::guard::Guard;
+use crate::shields::extract_host_slice;
 use crate::shortcuts::{BrowserShortcut, Keymap};
 use crate::types::OverlayRect;
 
@@ -1180,6 +1181,17 @@ pub fn attach_shields_hook(webview: &WebView, guard: Guard, report: Rc<dyn Fn(Pa
             );
         }
 
+        let rules = guard.clone();
+        let starting = NavigationStartingEventHandler::create(Box::new(move |sender, args| {
+            if let (Some(core), Some(args)) = (sender, args) {
+                let mut uri = PWSTR::null();
+                args.Uri(&mut uri)?;
+                set_scripts_allowed(&core, rules.allows_scripts(&take_pwstr(uri)));
+            }
+            Ok(())
+        }));
+        let _ = core.add_NavigationStarting(&starting, &mut 0);
+
         let mut token: i64 = 0;
         let handler = WebResourceRequestedEventHandler::create(Box::new(move |sender, args| {
             let Some(args) = args else {
@@ -1232,7 +1244,8 @@ pub fn attach_shields_hook(webview: &WebView, guard: Guard, report: Rc<dyn Fn(Pa
                 if let Ok(resp) = env.CreateWebResourceResponse(None, 204, &reason, &headers) {
                     let _ = args.SetResponse(&resp);
                 }
-                report(PageEvent::Blocked(kind));
+                let host = extract_host_slice(&uri).unwrap_or_default().to_string();
+                report(PageEvent::Blocked(kind, host));
             } else if guard.sends_gpc() {
                 if let Ok(headers) = request.Headers() {
                     let _ = headers.SetHeader(windows_core::w!("Sec-GPC"), windows_core::w!("1"));
@@ -1243,6 +1256,19 @@ pub fn attach_shields_hook(webview: &WebView, guard: Guard, report: Rc<dyn Fn(Pa
         }));
 
         let _ = core.add_WebResourceRequested(&handler, &mut token);
+    }
+}
+
+/// Whether pages may run scripts. The browser's own still do.
+pub fn set_scripts_allowed(core: &ICoreWebView2, allowed: bool) {
+    unsafe {
+        let Ok(settings) = core.Settings() else {
+            return;
+        };
+        let mut now = BOOL::default();
+        if settings.IsScriptEnabled(&mut now).is_ok() && now.as_bool() != allowed {
+            let _ = settings.SetIsScriptEnabled(allowed);
+        }
     }
 }
 

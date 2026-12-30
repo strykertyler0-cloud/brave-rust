@@ -7,7 +7,7 @@
   $('btn-home').onauxclick = (e) => { if (e.button === 1) follow(NEWTAB, e); };
   $('btn-reload').onclick = () => send(activeTab()?.is_loading ? 'stop_loading' : 'reload');
   $('btn-star').onclick = () => send('toggle_current_bookmark');
-  $('btn-shields').onclick = () => togglePop('shields');
+  $('btn-shields').onclick = () => { if (pops.shields.hidden) openBlocked(false); togglePop('shields'); };
   $('btn-zoom').onclick = () => togglePop('zoom');
   $('btn-tab-search').onclick = () => togglePanel('tabs');
   $('btn-menu').onclick = () => {
@@ -95,14 +95,44 @@
     $('shields-count').hidden = !on || !here;
     setText($('shields-count'), here > 999 ? '999+' : String(here));
     if (!web) { closePop('shields'); return; }
+    const { level, default_level: usual, block_scripts: noScripts, forget } = S.shields;
     setText($('shields-site'), S.shields.domain || hostOf(tab.url));
-    setText($('shields-state'), on ? 'Ads and trackers are blocked' : 'Nothing is blocked on this site');
-    $('shields-toggle').setAttribute('aria-checked', on);
+    setText($('shields-state'), !on ? 'Nothing is blocked on this site' : level === 'strict' ? 'Shields are up, and strict' : 'Shields are up');
+    pops.shields.dataset.level = level;
+    for (const btn of $('shields-level').children) btn.setAttribute('aria-checked', btn.dataset.value === level);
+    setText($('shields-hint'), on
+      ? `${LEVEL_HINTS[level]}${level === usual ? '' : ' Only on this site.'}`
+      : 'Shields stay up on all other sites.');
+    $('shields-up').hidden = !on;
     setText($('shields-here'), number(here));
-    setText($('shields-ads'), number(S.stats.ads_blocked));
-    setText($('shields-trackers'), number(S.stats.trackers_blocked));
+    $('shields-more').disabled = !here;
+    $('shields-scripts').setAttribute('aria-checked', noScripts);
+    $('shields-forget').setAttribute('aria-checked', forget);
+    if (!pops.shields.hidden && !$('shields-hosts').hidden) send('list_blocked');
     renderSitePermissions(tab);
   }
+  const LEVEL_HINTS = {
+    standard: 'Ads and trackers are blocked. If a page looks broken, turn Shields off here.',
+    strict: 'Ads, trackers and reports to other sites are blocked. If a page looks broken, try Standard.',
+  };
+
+  /** Who was kept out, the busiest first. */
+  function renderBlocked(hosts) {
+    $('shields-hosts').replaceChildren(...hosts.map((b) => h('li', null,
+      h('span', { class: 'host' }, b.host || 'Tracker in a link'), h('small', null, b.is_ad ? 'Ad' : 'Tracker'), h('b', null, number(b.count)))));
+    place('shields');
+    syncOverlays();
+  }
+  function openBlocked(open) {
+    $('shields-hosts').hidden = !open;
+    $('shields-more').setAttribute('aria-expanded', open);
+    if (open) send('list_blocked');
+    else { place('shields'); syncOverlays(); }
+  }
+  const siteRule = (change) => {
+    const domain = S.shields.domain || parseUrl(activeTab()?.url)?.hostname;
+    if (domain) send('set_site_shields', { domain, ...change });
+  };
 
   const originOf = (url) => parseUrl(url)?.origin || '';
   const PERMISSIONS = {
@@ -173,10 +203,11 @@
     $('insecure-go').onclick = () => { send('select_tab', { tab_id: tab.id }); send('open_insecure', { url }); };
     $('insecure-back').onclick = () => { send('select_tab', { tab_id: tab.id }); send('navigate', { input: NEWTAB }); };
   }
-  $('shields-toggle').onclick = () => {
-    const domain = S.shields.domain || parseUrl(activeTab()?.url)?.hostname;
-    if (domain) send('toggle_site_shields', { domain, enabled: $('shields-toggle').getAttribute('aria-checked') !== 'true' });
-  };
+  $('shields-level').onclick = (e) => { const level = e.target.closest('button')?.dataset.value; if (level) siteRule({ level }); };
+  $('shields-more').onclick = () => openBlocked($('shields-hosts').hidden);
+  $('shields-scripts').onclick = () => siteRule({ block_scripts: !S.shields.block_scripts });
+  $('shields-forget').onclick = () => siteRule({ forget: !S.shields.forget });
+  $('btn-shields-settings').onclick = () => { closePop('shields'); openSettings('privacy'); };
 
   function renderZoom() {
     const label = `${S.zoom}%`;

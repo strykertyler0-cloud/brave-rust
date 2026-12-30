@@ -172,6 +172,7 @@ pub fn delete(root: &Path, merged: &[String]) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::passwords::{decrypt, encrypt};
+    use crate::shields::rules::{Level, SiteRule};
 
     #[test]
     fn a_former_profile_is_brought_over_once_and_loses_nothing() {
@@ -195,7 +196,7 @@ mod tests {
         old.save_logins(&[login("ada", "other"), login("bob", "same"), login("cy", "new")]).unwrap();
         old.set_site_permission("https://a.com", "camera", Some(true)).unwrap();
         old.set_site_permission("https://a.com", "microphone", Some(false)).unwrap();
-        old.set_site_shields("a.com", false).unwrap();
+        old.set_site_rule("a.com", SiteRule { level: Some(Level::Off), ..SiteRule::default() }).unwrap();
         old.upsert_unpacked_extension(&ext.to_string_lossy(), true).unwrap();
         drop(old);
 
@@ -220,7 +221,7 @@ mod tests {
         // What was blocked stays blocked. What was allowed is asked again.
         let permissions = new.list_site_permissions().unwrap();
         assert!(permissions.len() == 1 && permissions[0].kind == "microphone");
-        assert!(new.is_site_shields_enabled("a.com", true).unwrap());
+        assert!(new.list_site_rules().unwrap().is_empty());
         // An extension waits until it is switched on here.
         let moved = root.join("extensions").join("abc");
         assert_eq!(new.list_unpacked_extensions().unwrap(), [(moved.to_string_lossy().into_owned(), false)]);

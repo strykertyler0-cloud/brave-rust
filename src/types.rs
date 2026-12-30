@@ -1,3 +1,4 @@
+use crate::shields::rules::Level;
 use serde::{Deserialize, Serialize};
 
 pub use crate::settings::*;
@@ -328,6 +329,13 @@ pub struct MemoryInfo {
     pub unloaded_tabs: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockedHost {
+    pub host: String,
+    pub is_ad: bool,
+    pub count: u32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ShieldStats {
     pub total_blocked: u64,
@@ -512,10 +520,14 @@ pub enum IpcCommand {
     },
 
     // Brave Shields
-    ToggleSiteShields {
+    SetSiteShields {
         domain: String,
-        enabled: bool,
+        level: Option<String>,
+        block_scripts: Option<bool>,
+        forget: Option<bool>,
     },
+    ListBlocked,
+    UpdateFilterLists,
 
     // Site permissions and security
     AnswerPermission {
@@ -771,9 +783,22 @@ pub enum UiEvent {
     ShieldsUpdated {
         tab_id: TabId,
         domain: String,
-        site_enabled: bool,
+        level: Level,
+        default_level: Level,
+        block_scripts: bool,
+        forget: bool,
         tab_blocked: u64,
         stats: ShieldStats,
+    },
+    BlockedHosts {
+        tab_id: TabId,
+        hosts: Vec<BlockedHost>,
+    },
+    FilterLists {
+        /// `None` while there are only the rules that come with the program.
+        updated_at: Option<i64>,
+        is_busy: bool,
+        has_failed: bool,
     },
     StatsUpdated {
         stats: ShieldStats,

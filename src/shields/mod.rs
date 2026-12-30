@@ -1,20 +1,27 @@
-//! Brave Shields engine: thread-safe `adblock-rust` wrapper, per-domain
-//! exceptions, HTTPS auto-upgrade, and cached `.dat` filter updater.
+//! Brave Shields engine: thread-safe `adblock-rust` wrapper, rules for single sites,
+//! HTTPS auto-upgrade, cleaner links, and cached `.dat` filter updater.
 
 pub mod bundled_rules;
 pub mod fingerprint;
+pub mod links;
+pub mod rules;
 pub mod updater;
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::IpAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 
 use adblock::request::Request;
 use adblock::Engine;
 use url::Url;
+
+use rules::{Level, SiteRule};
+
+/// Runs in each page as it begins to load.
+const HIDE_SCRIPT: &str = include_str!("hide.js");
 
 /// Classification for a blocked network request (used for Shields counters).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,19 +64,19 @@ impl ReadyLatch {
 pub struct ShieldsEngine {
     engine: Arc<RwLock<Engine>>,
     ready: Arc<ReadyLatch>,
-    /// Global default for whether Shields is enabled on sites without an explicit override.
-    default_enabled: Arc<AtomicBool>,
-    /// Fast atomic flag avoiding `exceptions` lock acquisition when no site exceptions exist.
-    has_exceptions: Arc<AtomicBool>,
-    /// Lowercase hostnames for which Shields is explicitly disabled.
-    exceptions: Arc<RwLock<HashSet<String>>>,
+    /// The [`Level`] of sites without a rule of their own.
+    default_level: Arc<AtomicU8>,
+    /// Spares taking the lock when there are no rules.
+    has_rules: Arc<AtomicBool>,
+    /// By lowercase hostname.
+    rules: Arc<RwLock<HashMap<String, SiteRule>>>,
 }
 
 impl std::fmt::Debug for ShieldsEngine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let count = self.exceptions.read().map(|e| e.len()).unwrap_or(0);
+        let count = self.rules.read().map(|e| e.len()).unwrap_or(0);
         f.debug_struct("ShieldsEngine")
-            .field("disabled_domains_count", &count)
+            .field("rules", &count)
             .finish()
     }
 }
@@ -82,28 +89,23 @@ impl ShieldsEngine {
         Self::from_engine(engine)
     }
 
-    /// Load the engine on a background thread so the window can appear first, then
-    /// refresh the filter lists if they are stale. The first request check waits
-    /// until the engine is ready, so nothing is ever let through unfiltered.
+    /// Load the engine on a background thread so the window can appear first. The first
+    /// request check waits until it is ready, so nothing is ever let through unfiltered.
     pub fn load_in_background(cache_path: PathBuf) -> Self {
         let shields = Self {
             ready: Arc::default(),
             ..Self::from_engine(Engine::default())
         };
         let worker = shields.clone();
+        let load = move || {
+            worker.swap_engine(updater::load_engine_or_bundled(&cache_path));
+            worker.ready.open();
+        };
         let spawned = std::thread::Builder::new()
             .name("shields-loader".to_string())
-            .spawn({
-                let cache_path = cache_path.clone();
-                move || {
-                    worker.swap_engine(updater::load_engine_or_bundled(&cache_path));
-                    worker.ready.open();
-                    updater::refresh_if_stale(&cache_path, &worker);
-                }
-            });
+            .spawn(load.clone());
         if spawned.is_err() {
-            shields.swap_engine(updater::load_engine_or_bundled(&cache_path));
-            shields.ready.open();
+            load();
         }
         shields
     }
@@ -126,88 +128,101 @@ impl ShieldsEngine {
         Self {
             engine: Arc::new(RwLock::new(engine)),
             ready: Arc::new(ready),
-            default_enabled: Arc::new(AtomicBool::new(true)),
-            has_exceptions: Arc::new(AtomicBool::new(false)),
-            exceptions: Arc::new(RwLock::new(HashSet::new())),
+            default_level: Arc::new(AtomicU8::new(Level::Standard as u8)),
+            has_rules: Arc::default(),
+            rules: Arc::default(),
         }
     }
 
-    /// Configure the global default Shields state (`AppSettings::shields_enabled_default`).
-    pub fn set_default_enabled(&self, enabled: bool) {
-        self.default_enabled.store(enabled, Ordering::Relaxed);
+    pub fn set_default_level(&self, level: Level) {
+        self.default_level.store(level as u8, Ordering::Relaxed);
     }
 
-    /// Returns whether Shields is globally enabled by default.
-    pub fn default_enabled(&self) -> bool {
-        self.default_enabled.load(Ordering::Relaxed)
+    pub fn default_level(&self) -> Level {
+        Level::from_number(self.default_level.load(Ordering::Relaxed))
     }
 
-    /// Replace the full set of Shields-disabled domains (e.g. loaded from SQLite on boot).
-    pub fn set_exceptions<I, S>(&self, domains: I)
-    where
-        I: IntoIterator<Item = S>,
-        S: AsRef<str>,
-    {
-        if let Ok(mut guard) = self.exceptions.write() {
-            guard.clear();
-            for raw in domains {
-                if let Some(domain) = extract_domain(raw.as_ref()) {
-                    guard.insert(domain);
-                }
-            }
-            guard.shrink_to_fit();
-            self.has_exceptions.store(!guard.is_empty(), Ordering::Release);
+    /// Replace all rules with those from the database.
+    pub fn set_rules(&self, rules: impl IntoIterator<Item = (String, SiteRule)>) {
+        if let Ok(mut guard) = self.rules.write() {
+            *guard = rules.into_iter().filter(|(_, rule)| !rule.is_empty()).collect();
+            self.has_rules.store(!guard.is_empty(), Ordering::Release);
         }
     }
 
-    /// Enable or disable Shields for a site (accepts a full URL or bare hostname).
-    pub fn set_site_shields(&self, domain_or_url: &str, enabled: bool) {
-        let Some(domain) = extract_domain(domain_or_url) else {
+    /// Set the rule for a site, given as an address or a hostname.
+    pub fn set_rule(&self, site: &str, rule: SiteRule) {
+        let Some(host) = extract_domain(site) else {
             return;
         };
-        if let Ok(mut guard) = self.exceptions.write() {
-            if enabled {
-                guard.remove(&domain);
-                if guard.is_empty() {
-                    guard.shrink_to_fit();
-                }
+        if let Ok(mut guard) = self.rules.write() {
+            if rule.is_empty() {
+                guard.remove(&host);
             } else {
-                guard.insert(domain);
+                guard.insert(host, rule);
             }
-            self.has_exceptions.store(!guard.is_empty(), Ordering::Release);
+            self.has_rules.store(!guard.is_empty(), Ordering::Release);
         }
     }
 
-    /// Returns `true` if Shields is enabled for `domain_or_url`.
-    ///
-    /// Fast path: zero allocations and zero lock acquisitions when no site
-    /// exceptions are configured, and zero allocations via `Cow::Borrowed` when
-    /// `domain_or_url` already has a lowercase ASCII hostname.
-    pub fn is_shields_enabled_for(&self, domain_or_url: &str) -> bool {
-        if !self.default_enabled.load(Ordering::Relaxed) {
-            return false;
+    /// The rule for a site. Asked for every request, so it neither locks nor allocates
+    /// while there are no rules.
+    pub fn rule(&self, site: &str) -> SiteRule {
+        if !self.has_rules.load(Ordering::Acquire) {
+            return SiteRule::default();
         }
-        if !self.has_exceptions.load(Ordering::Acquire) {
-            return true;
-        }
-        let Some(domain) = extract_host_cow(domain_or_url) else {
-            return true;
+        let Some(host) = extract_host_cow(site) else {
+            return SiteRule::default();
         };
-        self.exceptions
-            .read()
-            .map(|guard| !guard.contains(domain.as_ref()))
-            .unwrap_or(true)
+        let rules = self.rules.read();
+        rules.ok().and_then(|r| r.get(host.as_ref()).copied()).unwrap_or_default()
     }
 
-    /// Return a sorted list of domains where Shields is currently disabled.
-    pub fn disabled_domains(&self) -> Vec<String> {
-        let mut out: Vec<String> = self
-            .exceptions
-            .read()
-            .map(|guard| guard.iter().cloned().collect())
-            .unwrap_or_default();
-        out.sort();
-        out
+    pub fn level(&self, site: &str) -> Level {
+        self.rule(site).level.unwrap_or_else(|| self.default_level())
+    }
+
+    /// Whether Shields do anything on a site.
+    pub fn is_up(&self, site: &str) -> bool {
+        self.level(site) != Level::Off
+    }
+
+    /// The sites that have a level of their own.
+    pub fn levels(&self) -> BTreeMap<String, u8> {
+        let rules = self.rules.read();
+        let level_of = |(host, rule): (&String, &SiteRule)| Some((host.clone(), rule.level? as u8));
+        rules.map(|r| r.iter().filter_map(level_of).collect()).unwrap_or_default()
+    }
+
+    /// The sites whose data goes when they are closed.
+    pub fn forgotten_sites(&self) -> Vec<String> {
+        let rules = self.rules.read();
+        let is_forgotten = |(host, rule): (&String, &SiteRule)| rule.forget.then(|| host.clone());
+        rules.map(|r| r.iter().filter_map(is_forgotten).collect()).unwrap_or_default()
+    }
+
+    /// The script that hides empty ad boxes on a page, and the names it must leave
+    /// alone: `None` when rules for any site do not apply there.
+    pub fn hide_script(&self, url: &str) -> Option<(String, Option<HashSet<String>>)> {
+        if !is_http_or_https(url) || !self.is_up(url) {
+            return None;
+        }
+        self.ready.wait();
+        let found = self.engine.read().ok()?.url_cosmetic_resources(url);
+        let list = serde_json::to_string(&found.hide_selectors).ok()?;
+        let is_generic = !found.generichide;
+        let script = format!("{}({list}, {is_generic});", HIDE_SCRIPT.trim());
+        Some((script, is_generic.then_some(found.exceptions)))
+    }
+
+    /// The script that hides boxes known by one of these names.
+    pub fn hide_named(&self, classes: &[String], ids: &[String], except: &HashSet<String>) -> Option<String> {
+        let found = self.engine.read().ok()?.hidden_class_id_selectors(classes, ids, except);
+        if found.is_empty() {
+            return None;
+        }
+        let list = serde_json::to_string(&found).ok()?;
+        Some(format!("{}({list}, false);", HIDE_SCRIPT.trim()))
     }
 
     /// Atomically swap the underlying compiled `adblock::Engine` (called by the
@@ -272,7 +287,8 @@ impl ShieldsEngine {
         } else {
             url
         };
-        if !self.is_shields_enabled_for(site_ref) {
+        let level = self.level(site_ref);
+        if level == Level::Off {
             return None;
         }
 
@@ -288,6 +304,12 @@ impl ShieldsEngine {
         let Ok(request) = Request::new(url, effective_source, request_type, method) else {
             return None;
         };
+
+        // Messages that a page sends without waiting for an answer.
+        let is_report = matches!(request_type, "ping" | "csp");
+        if level == Level::Strict && is_report && request.is_third_party {
+            return Some(BlockKind::Tracker);
+        }
 
         let result = {
             let Ok(engine) = self.engine.read() else {
@@ -679,12 +701,13 @@ mod tests {
         let page_url = "https://example.com/post/1";
 
         // Enabled by default -> blocked.
-        assert!(shields.is_shields_enabled_for(page_url));
+        assert!(shields.is_up(page_url));
         assert!(shields.check_request(ad_url, page_url, "image").is_some());
 
         // Disable shields for example.com -> bypassed.
-        shields.set_site_shields(page_url, false);
-        assert!(!shields.is_shields_enabled_for("example.com"));
+        let off = SiteRule { level: Some(Level::Off), ..SiteRule::default() };
+        shields.set_rule(page_url, off);
+        assert!(!shields.is_up("example.com"));
         assert!(!shields.check_request(ad_url, page_url, "image").is_some());
 
         // Other sites remain protected.
@@ -695,9 +718,33 @@ mod tests {
         );
 
         // Re-enable shields for example.com -> blocked again.
-        shields.set_site_shields("example.com", true);
-        assert!(shields.is_shields_enabled_for(page_url));
+        shields.set_rule("example.com", SiteRule::default());
+        assert!(shields.is_up(page_url));
         assert!(shields.check_request(ad_url, page_url, "image").is_some());
+    }
+
+    #[test]
+    fn strict_sites_send_no_reports_elsewhere() {
+        let shields = ShieldsEngine::new_bundled();
+        let (page, other) = ("https://shop.example/", "https://log.other.example/r");
+        assert!(shields.check_request(other, page, "ping").is_none());
+        shields.set_rule(page, SiteRule { level: Some(Level::Strict), ..SiteRule::default() });
+        assert_eq!(shields.check_request(other, page, "ping"), Some(BlockKind::Tracker));
+        assert!(shields.check_request("https://log.shop.example/r", page, "ping").is_none());
+        assert!(shields.check_request(other, page, "image").is_none());
+    }
+
+    #[test]
+    fn hides_ad_boxes_where_the_rules_say_so() {
+        let shields = ShieldsEngine::from_rules(["##.ad-box", "a.example##.promo", "b.example#@#.ad-box", "##[data-ad]"]);
+        let (script, except) = shields.hide_script("https://a.example/").unwrap();
+        assert!(script.contains(".promo") && script.contains("[data-ad]") && !script.contains("\".ad-box"));
+        let named = |except: &HashSet<String>| shields.hide_named(&["ad-box".into()], &[], except);
+        assert!(named(&except.unwrap()).unwrap().contains(".ad-box"));
+        let (_, except) = shields.hide_script("https://b.example/").unwrap();
+        assert!(named(&except.unwrap()).is_none());
+        shields.set_default_level(Level::Off);
+        assert!(shields.hide_script("https://a.example/").is_none());
     }
 
     #[test]
@@ -856,7 +903,7 @@ mod tests {
                 .is_some()
         );
 
-        shields.set_default_enabled(false);
+        shields.set_default_level(Level::Off);
         assert!(
             !shields
                 .check_request("https://ads-b.example/x.js", "https://site.example/", "script")

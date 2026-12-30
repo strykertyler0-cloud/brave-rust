@@ -202,7 +202,7 @@
           </div>
           <div class="setting"><span>Accent color</span><div class="swatches" role="radiogroup" aria-label="Accent color" data-setting="accent"></div></div>
           <div class="setting"><span>Bookmarks bar</span><button class="switch" type="button" role="switch" data-toggle="show_bookmarks_bar" aria-label="Bookmarks bar"></button></div>
-          <div class="setting"><span>Block ads and trackers</span><button class="switch" type="button" role="switch" data-toggle="shields_enabled_default" aria-label="Block ads and trackers"></button></div>
+          <div class="setting"><span id="lbl-quick-shields">Shields</span><div class="seg" role="radiogroup" aria-labelledby="lbl-quick-shields" data-setting="shields_level"><button type="button" role="radio" data-value="off">Off</button><button type="button" role="radio" data-value="standard">Standard</button><button type="button" role="radio" data-value="strict">Strict</button></div></div>
         </div>
       </div>
     </aside>
@@ -251,15 +251,17 @@
   <div id="pop-suggest" class="pop suggest" hidden><ul id="suggest-list" role="listbox" aria-label="Suggestions"></ul></div>
 
   <div id="pop-shields" class="pop shields-pop" role="dialog" aria-label="Shields" hidden>
-    <div class="setting"><span><b id="shields-site"></b><small id="shields-state"></small></span><button id="shields-toggle" class="switch" type="button" role="switch" aria-label="Shields for this site"></button></div>
-    <dl class="figures">
-      <div><dt>Blocked here</dt><dd id="shields-here">0</dd></div>
-      <div><dt>Ads in total</dt><dd id="shields-ads">0</dd></div>
-      <div><dt>Trackers in total</dt><dd id="shields-trackers">0</dd></div>
-    </dl>
-    <p class="hint" id="shields-hint">If a page looks broken, turn Shields off for this site. The page reloads.</p>
+    <div class="shields-head"><span class="shields-sign" aria-hidden="true"><svg><use href="#i-shield" /></svg></span><span><b id="shields-site"></b><small id="shields-state"></small></span></div>
+    <div id="shields-level" class="seg" role="radiogroup" aria-label="Shields for this site"><button type="button" role="radio" data-value="off">Off</button><button type="button" role="radio" data-value="standard">Standard</button><button type="button" role="radio" data-value="strict">Strict</button></div>
+    <p class="hint" id="shields-hint"></p>
+    <div id="shields-up">
+      <button id="shields-more" class="shields-tally" type="button" aria-expanded="false" aria-controls="shields-hosts"><b id="shields-here">0</b><span>blocked on this page</span><svg aria-hidden="true"><use href="#i-down" /></svg></button>
+      <ul id="shields-hosts" class="shields-hosts" hidden></ul>
+      <div class="setting"><span id="lbl-site-scripts">Block scripts<small>Many pages stop working without them</small></span><button id="shields-scripts" class="switch" type="button" role="switch" aria-labelledby="lbl-site-scripts"></button></div>
+    </div>
+    <div class="setting"><span id="lbl-site-forget">Forget this site when I close it<small>Signs you out and deletes what it stored</small></span><button id="shields-forget" class="switch" type="button" role="switch" aria-labelledby="lbl-site-forget"></button></div>
     <ul id="site-permissions" class="rows selects"></ul>
-    <button id="btn-site-data" class="item-link" type="button">Delete this site's data</button>
+    <div class="shields-foot"><button id="btn-site-data" class="item-link" type="button">Delete its data now</button><button id="btn-shields-settings" class="item-link" type="button">All settings</button></div>
   </div>
 
   <div id="pop-logins" class="pop logins-pop" role="dialog" aria-label="Saved logins" hidden>

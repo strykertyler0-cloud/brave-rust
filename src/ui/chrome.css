@@ -399,8 +399,29 @@ kbd { font: inherit; font-size: 12px; color: var(--muted); }
 .menu .zoom { display: flex; align-items: center; gap: 2px; height: 32px; padding: 0 2px 0 34px; }
 .menu .zoom span { flex: 1; }
 .menu .zoom output { min-width: 42px; text-align: center; font-variant-numeric: tabular-nums; }
-.shields-pop { width: 340px; padding: 10px 16px 14px; }
-.shields-pop b { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
+.shields-pop { width: 344px; padding: 14px 16px 10px; }
+.shields-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.shields-head > span:last-child { min-width: 0; }
+.shields-head :is(b, small) { display: block; }
+.shields-head b { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.shields-sign { display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 50%; background: var(--accent); color: var(--on-accent); }
+.shields-sign svg { width: 20px; height: 20px; }
+[data-level="off"] .shields-sign { background: var(--press); color: var(--muted); }
+.shields-pop > .hint { margin: 8px 2px; }
+.shields-tally { display: flex; align-items: center; gap: 8px; width: calc(100% + 16px); height: 40px; margin: 0 -8px; padding: 0 8px; border-radius: var(--radius); text-align: left; }
+.shields-tally:enabled:hover { background: var(--hover); }
+.shields-tally b { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.shields-tally span { flex: 1; }
+.shields-tally svg { width: 16px; height: 16px; color: var(--muted); }
+.shields-tally[aria-expanded="true"] svg { transform: rotate(180deg); }
+.shields-tally:disabled svg { visibility: hidden; }
+.shields-hosts { max-height: 190px; margin: 2px 0 6px; overflow-y: auto; }
+.shields-hosts li { display: flex; align-items: baseline; gap: 10px; padding: 3px 2px; }
+.shields-hosts .host { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shields-hosts small { color: var(--muted); }
+.shields-hosts b { min-width: 24px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.shields-foot { display: flex; justify-content: space-between; margin: 4px -8px 0; }
+.shields-foot .item-link { width: auto; }
 .find { display: flex; align-items: center; gap: 2px; width: 340px; height: 42px; padding: 0 7px 0 12px; }
 .find input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; user-select: text; }
 .find-count { padding: 0 6px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }

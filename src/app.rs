@@ -42,6 +42,7 @@ mod logins;
 mod memory;
 mod pages;
 mod privacy;
+mod shields_ui;
 mod former;
 mod standby;
 mod strip;
@@ -283,6 +284,10 @@ struct BrowserApp {
     config: AppConfig,
     storage: Storage,
     shields: ShieldsEngine,
+    lists: shields_ui::Lists,
+    keeps_lists: bool,
+    /// Origins that were open and whose data goes with their last tab.
+    to_forget: HashSet<String>,
     guard: Guard,
     memory_saver: MemorySaver,
     settings: AppSettings,
@@ -346,8 +351,8 @@ impl BrowserApp {
         timers: mpsc::Sender<(Instant, Job)>,
     ) -> Self {
         webview::set_shortcuts(Keymap::new(&settings.shortcuts));
-        shields.set_default_enabled(settings.shields_enabled_default);
-        shields.set_exceptions(storage.list_disabled_shield_domains().unwrap_or_default());
+        shields.set_default_level(settings.shields_level());
+        shields.set_rules(storage.list_site_rules().unwrap_or_default());
         let guard = Guard::new(
             shields.clone(),
             storage.list_site_permissions().unwrap_or_default(),
@@ -365,6 +370,14 @@ impl BrowserApp {
             shared_wallpaper_file: Arc::new(RwLock::new(settings.custom_wallpaper_file.clone())),
             stats: storage.get_stats().unwrap_or_default(),
             merged,
+            lists: shields_ui::Lists::default(),
+            keeps_lists: false,
+            // Those of a browser that was closed with the site still open.
+            to_forget: shields
+                .forgotten_sites()
+                .iter()
+                .flat_map(|site| [format!("https://{site}"), format!("http://{site}")])
+                .collect(),
             previous_session: storage.get_session().unwrap_or_default(),
             fingerprint_salt: RandomState::new().build_hasher().finish(),
             engine_settings: settings.clone(),
@@ -909,7 +922,8 @@ impl BrowserApp {
         let wallpaper_changed = new.wallpaper_preset != old.wallpaper_preset
             || new.wallpaper_dim != old.wallpaper_dim
             || new.custom_wallpaper_file != old.custom_wallpaper_file;
-        let shields_changed = new.shields_enabled_default != old.shields_enabled_default;
+        let shields_changed = new.shields_level != old.shields_level;
+        let lists_changed = new.filter_lists != old.filter_lists;
         let scripts_changed = shields_changed || new.privacy != old.privacy;
         let theme_changed = new.theme != old.theme
             || new.tint != old.tint
@@ -923,7 +937,7 @@ impl BrowserApp {
         if let Ok(mut file) = self.shared_wallpaper_file.write() {
             file.clone_from(&new.custom_wallpaper_file);
         }
-        self.shields.set_default_enabled(new.shields_enabled_default);
+        self.shields.set_default_level(new.shields_level());
         self.guard.apply(new);
         self.memory_saver = MemorySaver::from_settings(new);
         if new.shortcuts != old.shortcuts {
@@ -956,6 +970,9 @@ impl BrowserApp {
         self.emit_to_all(&self.settings_event());
         if scripts_changed {
             self.apply_start_scripts();
+        }
+        if lists_changed {
+            self.update_lists(false);
         }
         if shields_changed {
             for id in self.window_ids() {
@@ -1260,9 +1277,11 @@ impl BrowserApp {
             }
             C::ToggleSidePanel { panel } => self.toggle_side_panel(window_id, panel),
 
-            C::ToggleSiteShields { domain, enabled } => {
-                self.toggle_site_shields(window_id, &domain, enabled);
+            C::SetSiteShields { domain, level, block_scripts, forget } => {
+                self.set_site_shields(window_id, &domain, level, block_scripts, forget);
             }
+            C::ListBlocked => self.push_blocked_hosts(window_id),
+            C::UpdateFilterLists => self.update_lists(true),
             C::AnswerPermission {
                 id,
                 allow,
@@ -1389,6 +1408,7 @@ impl BrowserApp {
                 self.push_passwords();
                 self.push_memory();
                 self.push_former_profiles();
+                self.push_lists();
                 self.push_site_permissions(window_id);
                 self.push_update_status();
                 self.push_default_browser(window_id);
@@ -1429,6 +1449,10 @@ impl BrowserApp {
                 self.after(AFTER_FIRST_PAINT, move |app| {
                     app.end_sketch(window_id);
                     app.announce_merge(window_id);
+                    if !std::mem::replace(&mut app.keeps_lists, true) {
+                        app.keep_lists_fresh();
+                        app.forget_closed_sites();
+                    }
                     app.schedule_updates();
                     app.refresh_weather(false);
                     if !app.is_private(window_id) {

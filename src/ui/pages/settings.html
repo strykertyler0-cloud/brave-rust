@@ -92,7 +92,7 @@
               <button type="button" role="radio" data-value="newtab">New tab</button><button type="button" role="radio" data-value="restore">Last tabs</button><button type="button" role="radio" data-value="pages">Certain pages</button>
             </div>
           </div>
-          <div class="setting"><span>Block ads and trackers</span><button class="switch" type="button" role="switch" data-toggle="shields_enabled_default" aria-label="Block ads and trackers"></button></div>
+          <div class="setting"><span id="lbl-start-shields">Shields</span><div class="seg" role="radiogroup" aria-labelledby="lbl-start-shields" data-setting="shields_level"><button type="button" role="radio" data-value="off">Off</button><button type="button" role="radio" data-value="standard">Standard</button><button type="button" role="radio" data-value="strict">Strict</button></div></div>
           <div class="setting"><span>Offer to save passwords</span><button class="switch" type="button" role="switch" data-toggle="offer_to_save_passwords" aria-label="Offer to save passwords"></button></div>
         </div>
       </section>
@@ -158,7 +158,7 @@
               <button type="button" role="radio" data-value="newtab">Open a new tab</button><button type="button" role="radio" data-value="restore">Continue where I left off</button><button type="button" role="radio" data-value="pages">Open certain pages</button>
             </div>
           </div>
-          <div class="setting"><span id="lbl-maximized">Fill the screen<small>New windows open maximized</small></span><button class="switch" type="button" role="switch" data-setting="start_maximized" aria-labelledby="lbl-maximized"></button></div>
+          <div class="setting"><span id="lbl-maximized">Fill the screen<small>New windows open maximized</small></span><button class="switch" type="button" role="switch" data-toggle="start_maximized" aria-labelledby="lbl-maximized"></button></div>
         </div>
         <div class="card" id="startup-pages" hidden>
           <ul id="startup-list" class="rows"></ul>
@@ -194,11 +194,25 @@
       <section class="block" data-section="privacy">
         <h2>Shields and privacy</h2>
         <div class="card">
-          <div class="setting"><span><b>Block ads and trackers</b><small>On every site, unless you turn it off there</small></span><button class="switch" type="button" role="switch" data-toggle="shields_enabled_default" aria-label="Block ads and trackers"></button></div>
+          <div class="setting stack"><span><b id="lbl-level">Shields</b><small>For every site without a level of its own. Set one with the shield in the address bar.</small></span>
+            <div class="levels" role="radiogroup" aria-labelledby="lbl-level" data-setting="shields_level">
+              <button type="button" role="radio" data-value="off"><b>Off</b><small>Nothing is blocked</small></button>
+              <button type="button" role="radio" data-value="standard"><b>Standard</b><small>Blocks ads and trackers. Sites look and work as they should.</small></button>
+              <button type="button" role="radio" data-value="strict"><b>Strict</b><small>Also stops reports to other sites and hides more about this PC. Some sites may break.</small></button>
+            </div>
+          </div>
+          <div class="setting"><span><b>Hide empty ad spaces</b><small>Closes the gaps that blocked ads leave in a page</small></span><button class="switch" type="button" role="switch" data-toggle="hide_ad_space" aria-label="Hide empty ad spaces"></button></div>
+          <div class="setting"><span><b>Take trackers out of links</b><small>Removes the numbers that advertisers add to addresses, and skips the page that only counts your click</small></span><button class="switch" type="button" role="switch" data-toggle="clean_links" aria-label="Take trackers out of links"></button></div>
           <div class="setting"><span><b>Make fingerprinting harder</b><small>Adds noise to what sites can read back from drawings and sound, different for every site and session. Your address, screen size and language stay visible, so this does not make you anonymous.</small></span><button class="switch" type="button" role="switch" data-toggle="fingerprint_protection" aria-label="Make fingerprinting harder"></button></div>
           <div class="setting"><span><b>Block third-party cookies</b><small>Keeps sites from following you through the parts they place in other sites</small></span><button class="switch" type="button" role="switch" data-toggle="block_third_party_cookies" aria-label="Block third-party cookies"></button></div>
           <div class="setting"><span><b>Ask sites not to sell or share my data</b><small>Sends the Global Privacy Control signal, which some laws make binding</small></span><button class="switch" type="button" role="switch" data-toggle="send_gpc" aria-label="Ask sites not to sell or share my data"></button></div>
           <div class="setting"><span><b>Hide my local address</b><small>Keeps video calls from revealing addresses inside your network or VPN</small></span><button class="switch" type="button" role="switch" data-toggle="hide_local_addresses" aria-label="Hide my local address"></button></div>
+        </div>
+        <h3>Filter lists</h3>
+        <div class="card">
+          <div class="setting"><span><b>Ads and trackers</b><small id="lists-text">EasyList and EasyPrivacy</small></span><button id="btn-lists" class="btn" type="button">Update now</button></div>
+          <label class="setting"><span><b>Cookie banners</b><small>Hides the notes that ask about cookies. Without an answer, sites have to do without your consent</small></span><input type="checkbox" data-list="filter_lists" value="cookies" /></label>
+          <label class="setting"><span><b>Social media buttons</b><small>Blocks the like and share buttons of other sites, which see every page they are on</small></span><input type="checkbox" data-list="filter_lists" value="social" /></label>
         </div>
       </section>
 

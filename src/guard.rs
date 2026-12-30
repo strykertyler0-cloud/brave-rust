@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 use crate::shields::{self, ShieldsEngine};
 use crate::types::{AppSettings, SitePermission};
 
-/// A site that sends an upgraded page straight back to `http` has no secure version.
+/// A site that asks for what was taken out of its address gets it.
+/// Likewise a site that sends an upgraded page straight back to `http` has no secure version.
 const LOOP_WINDOW: Duration = Duration::from_secs(10);
 
 /// What to do with an address a tab is about to load.
@@ -27,6 +28,7 @@ struct Rules {
     upgrade: bool,
     https_only: bool,
     send_gpc: bool,
+    clean_links: bool,
     blocked_kinds: Vec<String>,
     /// Answers by origin and kind; private windows have their own.
     permissions: HashMap<(String, String), bool>,
@@ -34,6 +36,7 @@ struct Rules {
     /// Hosts that may stay on `http` until the browser closes.
     plain_hosts: HashSet<String>,
     last_upgrade: Option<(String, Instant)>,
+    last_clean: Option<(String, Instant)>,
 }
 
 #[derive(Clone)]
@@ -66,6 +69,7 @@ impl Guard {
         r.upgrade = settings.https_upgrade_enabled;
         r.https_only = settings.privacy.https_only;
         r.send_gpc = settings.privacy.send_gpc;
+        r.clean_links = settings.privacy.clean_links;
         r.blocked_kinds.clone_from(&settings.privacy.blocked_permissions);
     }
 
@@ -77,8 +81,30 @@ impl Guard {
         self.rules.borrow().https_only
     }
 
+    /// The address without what follows people, if there was any of it.
+    pub fn clean(&self, url: &str) -> Option<String> {
+        let mut r = self.rules.borrow_mut();
+        if !r.clean_links {
+            return None;
+        }
+        let cleaned = shields::links::clean(url)?;
+        if !self.shields.is_up(&cleaned) {
+            return None;
+        }
+        let came_back = r
+            .last_clean
+            .as_ref()
+            .is_some_and(|(url, at)| *url == cleaned && at.elapsed() < LOOP_WINDOW);
+        r.last_clean = (!came_back).then(|| (cleaned.clone(), Instant::now()));
+        (!came_back).then_some(cleaned)
+    }
+
+    pub fn allows_scripts(&self, url: &str) -> bool {
+        !self.shields.rule(url).block_scripts
+    }
+
     fn secure_form(&self, r: &Rules, url: &str) -> Option<String> {
-        let wanted = r.https_only || (r.upgrade && self.shields.is_shields_enabled_for(url));
+        let wanted = r.https_only || (r.upgrade && self.shields.is_up(url));
         shields::maybe_upgrade_https(url, wanted)
     }
 
@@ -176,6 +202,7 @@ impl Guard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shields::rules::{Level, SiteRule};
 
     fn guard(https_only: bool) -> Guard {
         let guard = Guard::new(ShieldsEngine::new_bundled(), Vec::new());
@@ -200,14 +227,27 @@ mod tests {
         assert_eq!(g.route("http://a.example/other"), Route::Load);
         assert_eq!(g.route("http://127.0.0.1:80/"), Route::Load);
 
-        g.shields().set_site_shields("off.example", false);
+        let off = SiteRule { level: Some(Level::Off), ..SiteRule::default() };
+        g.shields().set_rule("off.example", off);
         assert_eq!(g.route("http://off.example/"), Route::Load);
+    }
+
+    #[test]
+    fn a_link_is_cleaned_once_in_a_row() {
+        let g = guard(false);
+        let link = "https://a.example/?gclid=1";
+        assert_eq!(g.clean(link).as_deref(), Some("https://a.example/"));
+        // The site insists on it: going round in circles helps nobody.
+        assert_eq!(g.clean(link), None);
+        assert!(g.clean(link).is_some());
+        assert_eq!(g.clean("https://a.example/"), None);
     }
 
     #[test]
     fn https_only_warns_until_the_user_accepts() {
         let g = guard(true);
-        g.shields().set_site_shields("a.example", false);
+        let off = SiteRule { level: Some(Level::Off), ..SiteRule::default() };
+        g.shields().set_rule("a.example", off);
         assert!(matches!(g.route("http://a.example/"), Route::Upgrade(_)));
         assert_eq!(g.route("http://a.example/"), Route::Warn);
         g.allow_plain("http://a.example/");

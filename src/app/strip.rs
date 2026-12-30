@@ -6,6 +6,8 @@ use std::time::Instant;
 
 use super::pages::PageView;
 use super::trail::{Note, Trail};
+use super::shields_ui::PageShields;
+use crate::shields::rules::Level;
 use crate::shields::ShieldsEngine;
 use crate::types::{
     GroupId, SessionTab, SessionWindow, Split, TabGroup, TabId, TabSleepState, TabSummary,
@@ -42,7 +44,7 @@ pub struct TabState {
     pub can_go_forward: bool,
     pub sleep_state: TabSleepState,
     pub last_active: Instant,
-    pub shields_blocked: u64,
+    pub shields: PageShields,
     /// The unencrypted address behind an upgrade that has not succeeded yet.
     pub upgraded_from: Option<String>,
     /// The `http` form of a typed address that did not say `https`; used when nothing
@@ -83,7 +85,7 @@ impl TabState {
             can_go_forward: false,
             sleep_state: TabSleepState::Active,
             last_active: Instant::now(),
-            shields_blocked: 0,
+            shields: PageShields::default(),
             upgraded_from: None,
             typed_as: None,
             view: None,
@@ -109,9 +111,9 @@ impl TabState {
 
     fn to_summary(&self, is_active: bool, shields: &ShieldsEngine) -> TabSummary {
         let shields_enabled = if webview::is_internal_or_chrome_url(&self.url) {
-            shields.default_enabled()
+            shields.default_level() != Level::Off
         } else {
-            shields.is_shields_enabled_for(&self.url)
+            shields.is_up(&self.url)
         };
         TabSummary {
             id: self.id,
@@ -128,7 +130,7 @@ impl TabState {
             can_go_back: self.can_go_back,
             can_go_forward: self.can_go_forward,
             sleep_state: self.sleep_state,
-            shields_blocked: self.shields_blocked,
+            shields_blocked: self.shields.blocked,
             shields_enabled,
         }
     }

@@ -509,6 +509,7 @@ impl BrowserApp {
             self.keep_for_downloads(tab);
         }
         self.withdraw_permissions(tab_id);
+        self.forget_closed_sites();
 
         let Some(next) = next else {
             self.close_window(window_id);

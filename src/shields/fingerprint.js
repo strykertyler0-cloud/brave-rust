@@ -1,4 +1,4 @@
-((salt, offHosts, protect, gpc) => {
+((salt, base, levels, protect, gpc) => {
   // Adds a little noise to what pages can read back from drawings and sound, different
   // for every site and session, so that those readings cannot be used to follow you.
   // It does not make you anonymous: your address, screen, language and logins remain.
@@ -30,7 +30,8 @@
   let host = location.hostname;
   // Frames share the identity of the site in the address bar.
   if (parents && parents.length) try { host = new URL(parents[parents.length - 1]).hostname; } catch { /* opaque origin */ }
-  if (!protect || offHosts.includes(host)) { if (gpc) patchPrint(); return; }
+  const level = Object.hasOwn(levels, host) ? levels[host] : base;
+  if (!protect || !level) { if (gpc) patchPrint(); return; }
 
   let seed = 2166136261;
   for (const c of salt + host) seed = Math.imul(seed ^ c.charCodeAt(0), 16777619);
@@ -159,6 +160,21 @@
     }
   };
   for (const name of ['getFloatFrequencyData', 'getByteFrequencyData', 'getFloatTimeDomainData', 'getByteTimeDomainData']) wrap('AnalyserNode', name, nudgeLevels);
+
+  // Strict: say what most PCs would say instead of what this one is.
+  if (level > 1) {
+    const cores = navigator.hardwareConcurrency;
+    wrap('Navigator', 'hardwareConcurrency', (run) => { run(); return Math.min(cores, 8); });
+    wrap('Navigator', 'deviceMemory', (run) => { run(); return 8; });
+    // The name of the graphics card, and of its maker.
+    const card = { 37445: 'Google Inc. (Microsoft)', 37446: 'ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0, D3D11)' };
+    for (const type of ['WebGLRenderingContext', 'WebGL2RenderingContext']) {
+      wrap(type, 'getParameter', (run, self, args) => { const value = run(); return typeof value === 'string' && card[args[0]] || value; });
+    }
+    // Only what every request tells anyway.
+    wrap('NavigatorUAData', 'getHighEntropyValues', (run, self) => run().then(() => ({ brands: self.brands, mobile: self.mobile, platform: self.platform })));
+    wrap('SpeechSynthesis', 'getVoices', (run) => run().filter((voice) => voice.default));
+  }
 
   // Brave leaves this one out as well.
   delete Navigator.prototype.getBattery;

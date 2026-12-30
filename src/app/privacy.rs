@@ -1,4 +1,4 @@
-//! Site permissions, Shields switches and clearing data.
+//! Site permissions and clearing data.
 
 use super::*;
 use crate::passwords::origin_of;
@@ -120,28 +120,6 @@ impl BrowserApp {
                 }
             });
             win.chrome.take_engine_permissions(done);
-        }
-    }
-
-    pub(super) fn toggle_site_shields(&mut self, window_id: WindowId, domain: &str, enabled: bool) {
-        self.flush_stats();
-        self.shields.set_site_shields(domain, enabled);
-        self.apply_start_scripts();
-        if !self.is_private(window_id) {
-            self.stored(self.storage.set_site_shields(domain, enabled));
-        }
-        let affected = self
-            .windows
-            .get(&window_id)
-            .and_then(|w| w.tabs.active_tab())
-            .and_then(|t| shields::extract_domain(&t.url))
-            .is_some_and(|d| d.eq_ignore_ascii_case(domain));
-        if affected {
-            self.reload(window_id, false);
-        }
-        for id in self.window_ids() {
-            self.push_tabs(id);
-            self.push_active_shields(id);
         }
     }
 

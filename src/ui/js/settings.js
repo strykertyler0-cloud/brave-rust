@@ -175,7 +175,7 @@
       const rows = [
         ['i-info', news.title, news.text, 'about'],
         S.isDefault != null && ['i-globe', S.isDefault ? 'Your default browser' : 'Not your default browser', S.isDefault ? 'Links in other programs open here' : 'Links in other programs open somewhere else', 'about'],
-        ['i-shield', S.settings.shields_enabled_default ? 'Shields are up' : 'Shields are off', `${plural(S.stats.total_blocked, 'ad or tracker', 'ads and trackers')} blocked so far`, 'privacy'],
+        ['i-shield', { off: 'Shields are off', standard: 'Shields are up', strict: 'Shields are up, and strict' }[S.settings.shields_level], `${plural(S.stats.total_blocked, 'ad or tracker', 'ads and trackers')} blocked so far`, 'privacy'],
         ['i-key', count ? `${plural(count, 'saved password', 'saved passwords')}` : 'No saved passwords', count ? 'Encrypted with your Windows account' : 'You can import them from Brave', 'passwords'],
         ['i-gauge', S.memory ? `${megabytes(S.memory.total_private_mb)} of memory in use` : 'Memory', S.memory ? `${plural(S.memory.active_tabs, 'tab', 'tabs')} awake, ${number(S.memory.suspended_tabs + S.memory.unloaded_tabs)} asleep` : '', 'performance'],
       ].filter(Boolean);
@@ -471,6 +471,15 @@
       $('import-done').hidden = false;
     }
 
+    function renderLists() {
+      const { updated_at: at, is_busy: busy, has_failed: failed } = S.lists;
+      setText($('lists-text'), busy ? 'Getting the newest lists…'
+        : failed ? 'The lists could not be reached. The ones from before are in use.'
+        : at ? `EasyList and EasyPrivacy, updated ${whenShort(at)}` : 'Only the short list that comes with the browser, until the others are here');
+      $('btn-lists').disabled = busy;
+    }
+    $('btn-lists').onclick = () => send('update_filter_lists');
+
     // What is left of the profiles that earlier versions had
     function renderFormer() {
       const done = S.former.filter((p) => p.is_merged);
@@ -560,6 +569,7 @@
         renderPasswords();
         renderPermissions();
         renderFormer();
+        renderLists();
         renderUpdate();
         renderDefault();
         send('settings_ready');
@@ -573,7 +583,7 @@
         found?.clear();
         watchResources();
       },
-      render, renderControls: renderOwnControls, renderOverview, renderPasswords, renderPermissions, renderFormer, renderUpdate, renderDefault,
+      render, renderControls: renderOwnControls, renderOverview, renderPasswords, renderPermissions, renderFormer, renderLists, renderUpdate, renderDefault,
       renderCosts, showMemory, showImport, showsCosts,
     };
   };

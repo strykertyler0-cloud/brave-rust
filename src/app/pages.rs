@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use super::strip::{page_key, TabState, Visit};
 use super::*;
 use crate::guard::Route;
+use crate::shields::BlockKind;
 use crate::passwords::origin_of;
 use crate::types::TabSleepState;
 
@@ -316,6 +317,7 @@ impl BrowserApp {
         else {
             return;
         };
+        let url = self.guard.clean(&url).unwrap_or(url);
         let (url, upgraded_from) = match self.guard.route(&url) {
             Route::Load => (url, None),
             Route::Upgrade(secure) => {
@@ -337,7 +339,7 @@ impl BrowserApp {
         let Some(tab) = self.tab_mut(tab_id) else {
             return;
         };
-        tab.shields_blocked = 0;
+        tab.shields.clear();
         tab.sleep_state = TabSleepState::Active;
         tab.upgraded_from = upgraded_from;
         tab.typed_as = None;
@@ -462,6 +464,13 @@ impl BrowserApp {
                     self.push_tab(window_id, tab_id);
                 }
             }
+            PageEvent::Cleaned(url) => {
+                self.count_blocked(window_id, tab_id, BlockKind::Tracker, "");
+                if let Some(view) = self.tab_mut(tab_id).and_then(|t| t.view.as_ref()) {
+                    let _ = view.web.load_url(&url);
+                }
+            }
+            PageEvent::Names { classes, ids } => self.hide_named(tab_id, classes, ids),
             PageEvent::PlainHttp { url, secure } => {
                 let next = match secure {
                     Some(secure) => {
@@ -536,7 +545,7 @@ impl BrowserApp {
                     self.emit_to(window_id, &UiEvent::FindResult { active, total });
                 }
             }
-            PageEvent::Blocked(kind) => self.count_blocked(window_id, tab_id, kind),
+            PageEvent::Blocked(kind, host) => self.count_blocked(window_id, tab_id, kind, &host),
             PageEvent::NewWindow {
                 id,
                 url,
@@ -596,9 +605,11 @@ impl BrowserApp {
             }
             tab.is_loading = true;
             leave_site(tab, &url);
-            tab.url = url;
+            tab.url.clone_from(&url);
             keep_zoom(tab, zoom);
         }
+        self.hide_ad_space(tab_id);
+        self.note_open_sites();
         self.tab_changed(window_id, tab_id);
     }
 
@@ -719,7 +730,7 @@ impl BrowserApp {
         let Some(tab) = win.tabs.active_tab_mut() else {
             return;
         };
-        tab.shields_blocked = 0;
+        tab.shields.clear();
         match &tab.view {
             Some(view) if without_cache => view.web.hard_reload(),
             Some(view) => {
@@ -763,7 +774,7 @@ impl BrowserApp {
 
 fn leave_site(tab: &mut TabState, next: &str) {
     if shields::extract_domain(&tab.url) != shields::extract_domain(next) {
-        tab.shields_blocked = 0;
+        tab.shields.clear();
         tab.favicon = None;
     }
 }

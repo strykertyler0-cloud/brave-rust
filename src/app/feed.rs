@@ -58,9 +58,9 @@ impl BrowserApp {
         self.stats_changed(window_id, tab_id);
     }
 
-    pub(super) fn count_blocked(&mut self, window_id: WindowId, tab_id: TabId, kind: BlockKind) {
+    pub(super) fn count_blocked(&mut self, window_id: WindowId, tab_id: TabId, kind: BlockKind, host: &str) {
         if let Some(tab) = self.tab_mut(tab_id) {
-            tab.shields_blocked += 1;
+            tab.shields.note(host, kind);
         }
         let kept = u64::from(!self.is_private(window_id));
         match kind {
@@ -187,16 +187,16 @@ impl BrowserApp {
             true => String::new(),
             false => shields::extract_domain(&tab.url).unwrap_or_default(),
         };
-        let site_enabled = if domain.is_empty() {
-            self.shields.default_enabled()
-        } else {
-            self.shields.is_shields_enabled_for(&domain)
-        };
+        let rule = self.shields.rule(&domain);
+        let default_level = self.shields.default_level();
         win.emit(&UiEvent::ShieldsUpdated {
             tab_id,
             domain,
-            site_enabled,
-            tab_blocked: tab.shields_blocked,
+            level: rule.level.unwrap_or(default_level),
+            default_level,
+            block_scripts: rule.block_scripts,
+            forget: rule.forget,
+            tab_blocked: tab.shields.blocked,
             stats: self.stats,
         });
     }

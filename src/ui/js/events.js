@@ -72,9 +72,11 @@
     shields_updated(e) {
       S.stats = e.stats;
       const tab = tabById(e.tab_id);
-      if (tab) { tab.shields_blocked = e.tab_blocked; if (e.domain) tab.shields_enabled = e.site_enabled; }
+      if (tab) { tab.shields_blocked = e.tab_blocked; if (e.domain) tab.shields_enabled = e.level !== 'off'; }
       if (e.tab_id === S.activeId) { S.shields = e; renderShields(); }
     },
+    blocked_hosts(e) { if (e.tab_id === S.activeId) renderBlocked(e.hosts); },
+    filter_lists(e) { S.lists = e; made.settings?.renderLists(); },
     stats_updated(e) {
       const before = S.stats.total_blocked;
       S.stats = e.stats;

@@ -3,6 +3,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::shields::rules::Level;
+use crate::shields::updater::MORE_LISTS;
 use serde::{Deserialize, Serialize};
 
 const MAX_STARTUP_PAGES: usize = 12;
@@ -103,6 +105,8 @@ pub const PERMISSION_KINDS: [&str; 10] = [
 #[serde(default)]
 pub struct PrivacySettings {
     pub fingerprint_protection: bool,
+    /// Take what follows people out of links.
+    pub clean_links: bool,
     /// Tell sites not to sell or share data (Global Privacy Control).
     pub send_gpc: bool,
     pub https_only: bool,
@@ -122,6 +126,7 @@ impl Default for PrivacySettings {
     fn default() -> Self {
         Self {
             fingerprint_protection: true,
+            clean_links: true,
             send_gpc: true,
             https_only: false,
             block_third_party_cookies: true,
@@ -401,7 +406,13 @@ fn default_builtin_extensions() -> Vec<String> {
 pub struct AppSettings {
     pub search_engine: SearchEngine,
     pub https_upgrade_enabled: bool,
-    pub shields_enabled_default: bool,
+    /// `off`, `standard` or `strict`, for sites without a level of their own.
+    #[serde(alias = "shields_enabled_default", deserialize_with = "level_name")]
+    pub shields_level: String,
+    /// Hide the empty boxes that blocked ads leave behind.
+    pub hide_ad_space: bool,
+    /// Filter lists beyond the usual ones: `cookies`, `social`.
+    pub filter_lists: Vec<String>,
     pub memory_saver_enabled: bool,
     /// Closing the last window leaves the browser waiting, to open at once next time.
     pub keep_ready: bool,
@@ -475,6 +486,21 @@ pub struct AppSettings {
 
 const DEFAULTS_VERSION: u8 = 5;
 
+/// Before 0.7 this was a switch.
+fn level_name<'de, D: serde::Deserializer<'de>>(source: D) -> Result<String, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Either {
+        Switch(bool),
+        Name(String),
+    }
+    Ok(match Either::deserialize(source)? {
+        Either::Switch(false) => "off".to_string(),
+        Either::Switch(true) => "standard".to_string(),
+        Either::Name(name) => name,
+    })
+}
+
 fn default_true() -> bool {
     true
 }
@@ -484,7 +510,9 @@ impl Default for AppSettings {
         Self {
             search_engine: SearchEngine::Google,
             https_upgrade_enabled: true,
-            shields_enabled_default: true,
+            shields_level: "standard".to_string(),
+            hide_ad_space: true,
+            filter_lists: Vec::new(),
             memory_saver_enabled: true,
             keep_ready: false,
             suspend_after_secs: 300,
@@ -529,6 +557,10 @@ fn hex(color: &str) -> Option<u32> {
 }
 
 impl AppSettings {
+    pub fn shields_level(&self) -> Level {
+        Level::from_name(&self.shields_level).unwrap_or_default()
+    }
+
     pub fn corner_radius(&self) -> f64 {
         match self.corners.as_str() {
             "sharp" => 2.0,
@@ -569,6 +601,12 @@ impl AppSettings {
     /// Clamp numeric/enum fields into valid safe ranges.
     pub fn sanitize(&mut self) {
         self.wallpaper_dim = self.wallpaper_dim.min(80);
+        if Level::from_name(&self.shields_level).is_none() {
+            self.shields_level = Self::default().shields_level;
+        }
+        self.filter_lists.retain(|l| MORE_LISTS.iter().any(|(name, _)| name == l));
+        self.filter_lists.sort();
+        self.filter_lists.dedup();
         self.zoom_percent = self.zoom_percent.clamp(50, 200);
         self.max_loaded_tabs = self.max_loaded_tabs.clamp(1, 50);
         if self.defaults_version == 4 {
