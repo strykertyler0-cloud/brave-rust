@@ -2,7 +2,7 @@
 
 All notable changes to **brave-rust** are documented in this file.
 
-## [Unreleased]
+## [0.5.1] - 2026-12-30
 
 ### Fixed
 - If a bookmark, password, history or permission change cannot be written to disk, the browser now says so. Before, it failed without a word, and "Deleted history" could show when nothing was deleted.

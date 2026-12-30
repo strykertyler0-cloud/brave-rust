@@ -23,7 +23,7 @@ A small, fast desktop browser for Windows with ad blocking built in, written in 
 
 You need 64-bit Windows 10 or 11 with the Microsoft Edge WebView2 Runtime. Windows 11 includes it.
 
-Download `BraveRust-Setup-0.5.0.exe` from the [latest release](https://github.com/strykertyler0-cloud/brave-rust/releases/latest) and run it. It installs for your Windows account only, without administrator rights, and offers to make Brave Rust your default browser. Running a newer one updates it. You can remove it in Windows Settings, and it asks whether your data should go too.
+Download `BraveRust-Setup-0.5.1.exe` from the [latest release](https://github.com/strykertyler0-cloud/brave-rust/releases/latest) and run it. It installs for your Windows account only, without administrator rights, and offers to make Brave Rust your default browser. Running a newer one updates it. You can remove it in Windows Settings, and it asks whether your data should go too.
 
 To use it without installing, download the zip, extract it and run `brave-rust.exe`. Your data lives in `%LOCALAPPDATA%\brave-rust` either way. To keep it next to the program instead, run `brave-rust.exe --portable`.
 
