@@ -2,7 +2,7 @@
 //! `app/memory.rs` carries it out.
 //!
 //! A paused tab keeps its page and stops running. An unloaded one keeps its address and
-//! title. Tabs on screen, pinned, playing sound or built in are left alone.
+//! title. Tabs on screen, pinned, playing sound, in a call or built in are left alone.
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -21,6 +21,7 @@ pub struct TabActivity {
     pub last_active: Instant,
     pub is_active: bool,
     pub is_audible: bool,
+    pub is_in_call: bool,
     pub is_pinned: bool,
     /// Something was typed there that unloading would lose.
     pub has_input: bool,
@@ -33,7 +34,7 @@ impl TabActivity {
     }
 
     fn may_sleep(&self) -> bool {
-        !(self.is_active || self.is_audible || self.is_pinned)
+        !(self.is_active || self.is_audible || self.is_in_call || self.is_pinned)
     }
 }
 
@@ -165,9 +166,20 @@ mod tests {
             last_active,
             is_active,
             is_audible,
+            is_in_call: false,
             is_pinned,
             has_input: false,
         }
+    }
+
+    #[test]
+    fn a_silent_call_goes_on() {
+        let start = Instant::now();
+        let now = start + Duration::from_secs(60 * 60);
+        let mut tab = make_tab(1, "https://chat.example.com", TabSleepState::Active, start, false, false, false);
+        tab.is_in_call = true;
+        assert!(strict_saver().evaluate(now, &[tab.clone()], true).is_empty());
+        assert!(MemorySaver::unload_all(&[tab]).is_empty());
     }
 
     #[test]

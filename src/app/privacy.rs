@@ -56,6 +56,11 @@ impl BrowserApp {
         };
         let ask = self.asked.remove(index);
         webview::answer_permission(id, allow);
+        if allow && webview::is_for_calls(&ask.kind) {
+            if let Some(tab) = self.tab_mut(ask.tab_id) {
+                tab.is_in_call = true;
+            }
+        }
         if remember {
             self.set_site_permission(window_id, &ask.origin, &ask.kind, Some(allow));
             // The same question from other tabs of the site is answered as well.

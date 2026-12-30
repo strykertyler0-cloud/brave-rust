@@ -46,6 +46,10 @@ thread_local! {
     static ASKED: RefCell<(u64, HashMap<u64, Pending>)> = RefCell::default();
 }
 
+pub fn is_for_calls(kind: &str) -> bool {
+    matches!(kind, "microphone" | "camera")
+}
+
 fn state_of(allowed: bool) -> COREWEBVIEW2_PERMISSION_STATE {
     if allowed {
         COREWEBVIEW2_PERMISSION_STATE_ALLOW
@@ -82,6 +86,9 @@ pub(super) fn attach_permissions(
                 return args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY);
             };
             if let Some(allowed) = guard.permission(&origin, kind, private) {
+                if allowed && is_for_calls(kind) {
+                    report(PageEvent::InCall);
+                }
                 return args.SetState(state_of(allowed));
             }
             let pending = (args.clone(), args.GetDeferral()?);

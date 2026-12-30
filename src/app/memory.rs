@@ -29,6 +29,7 @@ pub fn unload(tab: &mut TabState) {
     tab.has_input = false;
     tab.is_loading = false;
     tab.is_audible = false;
+    tab.is_in_call = false;
     if !tab.is_builtin() {
         tab.sleep_state = TabSleepState::Unloaded;
     }
@@ -78,6 +79,7 @@ impl BrowserApp {
                     last_active: tab.last_active,
                     is_active,
                     is_audible: tab.is_audible,
+                    is_in_call: tab.is_in_call,
                     is_pinned: tab.is_pinned || stays_awake,
                     has_input: tab.has_input,
                 });

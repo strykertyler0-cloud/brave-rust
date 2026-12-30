@@ -392,7 +392,7 @@
       const gave = freed >= 1 ? `, gave back ${megabytes(freed)} of memory` : '';
       setText($('gaming-title'), !on ? 'Ready to step aside' : game ? `Stepping aside for ${game}` : 'Stepping aside');
       setText($('gaming-text'), on ? `Background tabs sleep, downloads are held back${gave}`
-        : S.settings.gaming_auto ? 'Starts by itself when a game fills the screen' : 'Starts when you say so');
+        : S.settings.gaming_auto ? 'Starts by itself when you play' : 'Starts when you say so');
       $('gaming-now').dataset.on = on;
       setText($('btn-gaming-now'), on ? (asked ? 'End' : 'End for this game') : 'Start now');
     }

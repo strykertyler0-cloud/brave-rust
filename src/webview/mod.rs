@@ -18,7 +18,7 @@ pub use engine::Crash;
 pub use extensions::{EngineExtension, ExtensionChange};
 pub use games::{game_in_front, is_in_front, set_memory_priority_low, watch_foreground, Game};
 pub use resources::{process_cost, CpuMeter, EngineProcess};
-pub use security::{answer_permission, random_token, sha256, verify_rsa};
+pub use security::{answer_permission, is_for_calls, random_token, sha256, verify_rsa};
 pub use windows::{
     engine_version, hide_window_outline, match_shortcut, notify, refuse_new_window, set_shortcuts,
     show_taskbar_progress, wait_for_exit,
@@ -441,6 +441,8 @@ pub enum PageEvent {
     DownloadProgress(DownloadProgress),
     /// The engine carries on with a download after an interruption.
     DownloadContinues(u64),
+    /// A rule of the user let it use the microphone or the camera.
+    InCall,
     PermissionAsked {
         id: u64,
         origin: String,

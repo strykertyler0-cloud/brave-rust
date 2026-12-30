@@ -36,6 +36,8 @@ pub struct TabState {
     pub favicon: Option<String>,
     pub is_loading: bool,
     pub is_audible: bool,
+    /// It was let use the microphone or the camera, and may be silent in a call.
+    pub is_in_call: bool,
     pub is_muted: bool,
     pub is_pinned: bool,
     pub is_locked: bool,
@@ -77,6 +79,7 @@ impl TabState {
             favicon: None,
             is_loading: false,
             is_audible: false,
+            is_in_call: false,
             is_muted: false,
             is_pinned: false,
             is_locked: false,

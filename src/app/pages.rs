@@ -589,6 +589,11 @@ impl BrowserApp {
                 self.download_came_from(window_id, tab_id, offer.id);
                 self.download_offered(window_id, offer);
             }
+            PageEvent::InCall => {
+                if let Some(tab) = self.tab_mut(tab_id) {
+                    tab.is_in_call = true;
+                }
+            }
             PageEvent::PermissionAsked { id, origin, kind } => {
                 self.permission_asked(window_id, tab_id, id, origin, kind);
             }
@@ -604,6 +609,7 @@ impl BrowserApp {
                 view.web.stop_find();
             }
             tab.is_loading = true;
+            tab.is_in_call = false;
             leave_site(tab, &url);
             tab.url.clone_from(&url);
             keep_zoom(tab, zoom);

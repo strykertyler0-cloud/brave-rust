@@ -7,8 +7,16 @@ use crate::memory_saver::SleepAction;
 use crate::types::TabSleepState;
 use crate::webview::Game;
 
-/// Programs come and go in front while a game starts.
-const SETTLE: Duration = Duration::from_millis(1200);
+/// Programs come and go in front while a game starts, and some take a while to fill the
+/// screen. Without a game, it is looked for again after each of these.
+const LOOKS: [Duration; 4] = [
+    Duration::from_millis(1200),
+    Duration::from_secs(4),
+    Duration::from_secs(12),
+    Duration::from_secs(30),
+];
+/// Changing how it is shown can cost a game its window for a moment.
+const WINDOW_RETURNS: Duration = Duration::from_secs(20);
 /// Reading here with the game behind does not end it, for a while.
 const GAME_STAYS: Duration = Duration::from_secs(10 * 60);
 const QUIET_AFTER: Duration = Duration::from_secs(10);
@@ -30,12 +38,67 @@ pub struct Gaming {
     pub is_on: bool,
     /// The user switched it on, whatever is running.
     is_asked: bool,
-    game: Option<Game>,
-    /// When the game, or some program other than this one, was last seen in front.
-    game_seen: Option<Instant>,
+    watch: Watch,
     away_since: Option<Instant>,
-    is_checking: bool,
+    /// Counts the changes in front, so that only the last one is followed up.
+    change: u64,
     freed_mb: Option<f32>,
+}
+
+/// Which game is being played.
+#[derive(Default)]
+struct Watch {
+    game: Option<Game>,
+    /// When it was last seen in front.
+    seen: Option<Instant>,
+    /// The user ended gaming mode while this one ran.
+    declined: Option<Game>,
+}
+
+/// What is left of a game that is not in front.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Left {
+    Window,
+    /// It runs, but has no window.
+    Program,
+    Nothing,
+}
+
+fn what_is_left(game: &Game) -> Left {
+    if game.has_window() {
+        Left::Window
+    } else if game.is_running() {
+        Left::Program
+    } else {
+        Left::Nothing
+    }
+}
+
+impl Watch {
+    fn look(&mut self, found: Option<Game>, now: Instant, left: impl Fn(&Game) -> Left) {
+        self.declined = self.declined.take().filter(|g| left(g) != Left::Nothing);
+        if let Some(found) = found {
+            if self.declined.as_ref().is_some_and(|d| d.is_same(&found)) {
+                self.game = None;
+            } else {
+                self.game = Some(found);
+                self.seen = Some(now);
+            }
+            return;
+        }
+        let away = self.seen.map_or(GAME_STAYS, |at| now.saturating_duration_since(at));
+        self.game = self.game.take().filter(|g| match left(g) {
+            Left::Window => away < GAME_STAYS,
+            Left::Program => away < WINDOW_RETURNS,
+            Left::Nothing => false,
+        });
+    }
+
+    fn decline(&mut self) {
+        if let Some(game) = self.game.take() {
+            self.declined = Some(game);
+        }
+    }
 }
 
 impl BrowserApp {
@@ -53,32 +116,37 @@ impl BrowserApp {
 
     /// The user is back here: maybe the game has ended.
     pub(super) fn came_to_front(&mut self) {
-        if self.gaming.game.is_some() {
+        if self.gaming.watch.game.is_some() {
             self.look_soon();
         }
     }
 
     fn look_soon(&mut self) {
-        if !std::mem::replace(&mut self.gaming.is_checking, true) {
-            self.after(SETTLE, |app| {
-                app.gaming.is_checking = false;
-                app.check_for_game();
-            });
-        }
+        self.gaming.change += 1;
+        self.look_after(self.gaming.change, 0);
+    }
+
+    fn look_after(&mut self, change: u64, look: usize) {
+        let Some(delay) = LOOKS.get(look) else {
+            return;
+        };
+        self.after(*delay, move |app| {
+            if app.gaming.change != change {
+                return;
+            }
+            app.check_for_game();
+            if app.settings.gaming_auto && app.gaming.watch.game.is_none() && !webview::is_in_front() {
+                app.look_after(change, look + 1);
+            }
+        });
     }
 
     /// See whether a game runs, then settle on how hard to work.
     pub(super) fn check_for_game(&mut self) {
-        let now = Instant::now();
-        let found = self.settings.gaming_auto.then(webview::game_in_front).flatten();
-        let gaming = &mut self.gaming;
-        if found.is_some() {
-            gaming.game = found;
-            gaming.game_seen = Some(now);
+        if self.settings.gaming_auto {
+            self.gaming.watch.look(webview::game_in_front(), Instant::now(), what_is_left);
         } else {
-            let is_recent = gaming.game_seen.is_some_and(|at| now - at < GAME_STAYS);
-            let stays = self.settings.gaming_auto && is_recent;
-            gaming.game = gaming.game.take().filter(|g| stays && g.is_open());
+            self.gaming.watch = Watch::default();
         }
         self.update_gaming();
         self.update_power_state();
@@ -88,14 +156,14 @@ impl BrowserApp {
         self.gaming.is_asked = on;
         if !on {
             // Switched off by hand, it stays off until the next game.
-            self.gaming.game = None;
+            self.gaming.watch.decline();
         }
         self.update_gaming();
         self.update_power_state();
     }
 
     fn update_gaming(&mut self) {
-        let on = self.gaming.is_asked || self.gaming.game.is_some();
+        let on = self.gaming.is_asked || self.gaming.watch.game.is_some();
         if on == self.gaming.is_on {
             return;
         }
@@ -171,7 +239,7 @@ impl BrowserApp {
             .values()
             .all(|w| w.window.is_minimized() || w.window.inner_size().width == 0);
         let is_busy = self.downloads.any_running()
-            || self.windows.values().any(|w| w.tabs.iter().any(|t| t.is_audible));
+            || self.windows.values().any(|w| w.tabs.iter().any(|t| t.is_audible || t.is_in_call));
         let is_away = self.gaming.away_since.is_some_and(|at| at.elapsed() >= QUIET_AFTER);
         let pace = if is_hidden && !is_busy {
             Pace::Hidden
@@ -208,8 +276,59 @@ impl BrowserApp {
         self.emit_to_all(&UiEvent::Gaming {
             is_on: self.gaming.is_on,
             is_asked: self.gaming.is_asked,
-            game: self.gaming.game.as_ref().map(|g| g.name.clone()),
+            game: self.gaming.watch.game.as_ref().map(|g| g.name.clone()),
             freed_mb: self.gaming.freed_mb,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    #[test]
+    fn follows_a_game_from_start_to_end() {
+        let start = Instant::now();
+        let mut watch = Watch::default();
+        watch.look(None, start, |_| Left::Nothing);
+        assert!(watch.game.is_none());
+        watch.look(Some(Game::made_up(1)), start, |_| Left::Window);
+        assert!(watch.game.is_some());
+        watch.look(None, start + SECOND * 300, |_| Left::Window);
+        assert!(watch.game.is_some(), "reading something with the game behind");
+        watch.look(None, start + SECOND * 601, |_| Left::Window);
+        assert!(watch.game.is_none(), "it is left alone");
+
+        watch.look(Some(Game::made_up(1)), start, |_| Left::Window);
+        watch.look(None, start + SECOND, |_| Left::Nothing);
+        assert!(watch.game.is_none(), "it was closed");
+    }
+
+    #[test]
+    fn a_game_may_lose_its_window_for_a_moment() {
+        let start = Instant::now();
+        let mut watch = Watch::default();
+        watch.look(Some(Game::made_up(1)), start, |_| Left::Window);
+        watch.look(None, start + SECOND * 5, |_| Left::Program);
+        assert!(watch.game.is_some());
+        watch.look(None, start + SECOND * 30, |_| Left::Program);
+        assert!(watch.game.is_none(), "only its helper stays");
+    }
+
+    #[test]
+    fn no_means_no_until_the_next_game() {
+        let start = Instant::now();
+        let mut watch = Watch::default();
+        watch.look(Some(Game::made_up(1)), start, |_| Left::Window);
+        watch.decline();
+        watch.look(Some(Game::made_up(1)), start, |_| Left::Window);
+        assert!(watch.game.is_none());
+        watch.look(Some(Game::made_up(2)), start, |_| Left::Window);
+        assert!(watch.game.is_some(), "another game");
+        watch.look(None, start, |_| Left::Nothing);
+        watch.look(Some(Game::made_up(1)), start, |_| Left::Window);
+        assert!(watch.game.is_some(), "the first one, started again");
     }
 }
