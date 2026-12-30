@@ -42,7 +42,7 @@ Stop-Browser
 # The version before is the same program with one more byte, to tell them apart.
 $previous = "$Folder\brave-rust.previous.exe"
 [IO.File]::WriteAllBytes($previous, [IO.File]::ReadAllBytes($Exe) + [byte]7)
-$wanted = (Get-FileHash $previous).Hash
+$wanted = (Get-Sum $previous)
 Set-Content "$Folder\brave-rust.trial" '0' -NoNewline
 foreach ($try in 1, 2) {
     $dying = Start-Process $Exe -ArgumentList '--portable', '--no-first-run' -WorkingDirectory $Folder -PassThru
@@ -56,7 +56,7 @@ $failing = Start-Process $Exe -ArgumentList '--portable', '--no-first-run' -Work
 $null = $failing.WaitForExit(10000)
 Find-Browser -Not $failing.Id
 $null = Get-Page 'chrome-ui' 30
-Assert-Equal 'after two failed starts the version before is back' (Get-FileHash $Exe).Hash $wanted
+Assert-Equal 'after two failed starts the version before is back' (Get-Sum $Exe) $wanted
 Wait-Equal 'and nothing is left over' { @(Get-ChildItem $Folder -Filter 'brave-rust.*' | ForEach-Object { $_.Name }) -join ' ' } 'brave-rust.exe' 20
 Wait-Equal 'with everything in it' { In-Interface $kept } True
 Stop-Browser

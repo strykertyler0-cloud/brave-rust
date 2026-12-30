@@ -61,6 +61,9 @@ function Complete-Test {
 
 # ---- DevTools -----------------------------------------------------------------------
 
+# `Get-FileHash` is missing when a newer PowerShell started this one.
+function Get-Sum([string]$File) { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($File))) }
+
 function Get-Pages {
     try { @((Invoke-RestMethod "http://127.0.0.1:$ToolsPort/json/list" -TimeoutSec 3) | ForEach-Object { $_ } | Where-Object { $_.type -eq 'page' }) }
     catch { @() }
