@@ -68,7 +68,7 @@ impl TabState {
     /// Keep what `note` says and give the page's memory back.
     fn unload_with(&mut self, note: &Note) {
         self.trail.absorb(&note.history);
-        self.scroll_to = Some((self.url.clone(), note.scroll)).filter(|_| note.scroll != (0.0, 0.0));
+        self.scroll_to = (note.scroll != (0.0, 0.0)).then(|| (self.url.clone(), note.scroll));
         memory::unload(self);
         self.set_history(false, false);
     }
