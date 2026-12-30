@@ -1,0 +1,507 @@
+  // State, helpers, popovers and the window frame. The files in this folder are joined
+  // into one script, in the order `ui/mod.rs` lists them.
+
+  const ICONS_KEY = 'brave_rust_site_icons';
+  const MAX_ICONS = 120;
+  const NEWTAB = 'brave://newtab';
+  const SETTINGS = 'brave://settings';
+  const INSECURE = 'brave://insecure/';
+  const ENGINES = {
+    google: 'Google', brave: 'Brave Search', duck_duck_go: 'DuckDuckGo', bing: 'Bing',
+    ecosia: 'Ecosia', startpage: 'Startpage', custom: 'your search engine',
+  };
+  const COLORS = { iris: 'Iris', oxide: 'Orange', amber: 'Amber', fern: 'Fern', tide: 'Tide', plum: 'Plum', rose: 'Rose', slate: 'Slate' };
+
+  const S = {
+    isPrivate: false,
+    maximized: false,
+    fullscreen: false,
+    tabs: [],
+    groups: [],
+    splits: [],
+    activeId: null,
+    bookmarked: false,
+    panel: 'none',
+    settings: {},
+    restartNeeded: false,
+    commandKeys: [],
+    stats: {},
+    shields: { tab_id: null, domain: '', site_enabled: true, tab_blocked: 0 },
+    zoom: 100,
+    bookmarks: [],
+    history: [],
+    downloads: [],
+    extensions: [],
+    frequent: [],
+    recent: [],
+    restorable: 0,
+    closed: [],
+    sessions: [],
+    resources: { tabs: [], other: [] },
+    profiles: [],
+    permissions: [],
+    weather: null,
+    weatherError: '',
+    passwords: [],
+    never: [],
+    revealed: new Map(),
+    pageLogins: [],
+    wallpaperUrl: null,
+    icons: {},
+  };
+
+  // ---------------------------------------------------------------- helpers
+
+  const root = document.documentElement;
+  const $ = (id) => document.getElementById(id);
+  const all = (selector, within = document) => [...within.querySelectorAll(selector)];
+  const send = (cmd, args) => window.ipc && window.ipc.postMessage(JSON.stringify({ cmd, ...args }));
+  const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+  const number = (n) => Number(n || 0).toLocaleString();
+  const plural = (n, one, many) => `${number(n)} ${n === 1 ? one : many}`;
+  const clamp = (v, low, high) => Math.max(low, Math.min(v, high));
+
+  function h(tag, props, ...children) {
+    const el = document.createElement(tag);
+    for (const [key, value] of Object.entries(props || {})) {
+      if (key.startsWith('aria-') && value != null) { el.setAttribute(key, String(value)); continue; }
+      if (value === undefined || value === null || value === false) continue;
+      if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
+      else if (key === 'class') el.className = value;
+      else el.setAttribute(key, value === true ? '' : value);
+    }
+    el.append(...children.filter((c) => c !== null && c !== undefined && c !== false));
+    return el;
+  }
+
+  function svg(name) {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', '#' + name);
+    el.append(use);
+    return el;
+  }
+
+  const iconButton = (icon, label, onclick, cls = 'tool small') => h('button', { class: cls, type: 'button', title: label, 'aria-label': label, onclick }, svg(icon));
+  const removeButton = (label, action) => iconButton('i-close', label, action, 'tool small act');
+  const textButton = (label, onclick, cls = 'btn quiet') => h('button', { class: cls, type: 'button', onclick }, label);
+
+  function parseUrl(url) {
+    try { return new URL(url); } catch { return null; }
+  }
+  const hostOf = (url) => (parseUrl(url)?.hostname || '').replace(/^www\./, '');
+  const isWeb = (url) => /^https?:\/\//i.test(url || '');
+  const isNewTab = (url) => !url || url === NEWTAB;
+  const isSettings = (url) => /^brave:\/\/settings(\/|$)/i.test(url || '');
+  const isInsecure = (url) => (url || '').startsWith(INSECURE);
+  const isBuiltin = (url) => isNewTab(url) || isSettings(url) || isInsecure(url);
+  const shortUrl = (url) => url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '');
+  /** What the user typed as an address, or null if it cannot be one. */
+  function typedAddress(raw) {
+    const url = parseUrl(isWeb(raw) ? raw : `https://${raw}`);
+    return url && (url.hostname.includes('.') || url.hostname === 'localhost') ? url.href : null;
+  }
+
+  function bytes(n) {
+    if (!n) return '0 KB';
+    const units = ['KB', 'MB', 'GB'];
+    let v = n / 1024;
+    let i = 0;
+    while (v >= 1000 && i < units.length - 1) { v /= 1024; i++; }
+    return `${v < 10 && i ? v.toFixed(1) : Math.max(1, Math.round(v))} ${units[i]}`;
+  }
+  const megabytes = (mb) => bytes(mb * 1024 * 1024);
+
+  function wordsIn(input) {
+    const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+    return (text) => words.every((w) => text.toLowerCase().includes(w));
+  }
+
+  /** Site icon, falling back to the first letter of the site's name. */
+  function siteIcon(url, src, cls = 'icon', name = hostOf(url)) {
+    const box = h('span', { class: cls, 'aria-hidden': 'true' });
+    const letter = () => {
+      box.classList.add('letter');
+      box.replaceChildren([...(name || '?')][0]);
+    };
+    const host = hostOf(url);
+    const icon = src || S.icons[host] || S.icons[Object.keys(S.icons).find((known) => host && known.endsWith(`.${host}`))];
+    if (!icon) { letter(); return box; }
+    const img = h('img', { alt: '', draggable: 'false', referrerpolicy: 'no-referrer' });
+    img.addEventListener('error', letter, { once: true });
+    img.src = icon;
+    box.append(img);
+    return box;
+  }
+
+  function tabIcon(tab) {
+    if (isNewTab(tab.url)) return h('span', { class: 'icon' }, svg('i-window'));
+    if (isSettings(tab.url)) return h('span', { class: 'icon' }, svg('i-settings'));
+    if (isInsecure(tab.url)) return h('span', { class: 'icon' }, svg('i-warning'));
+    return siteIcon(tab.url, tab.favicon);
+  }
+
+  function load(key, fallback) {
+    try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
+  }
+  function store(key, value) {
+    if (S.isPrivate) return;
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage full or blocked */ }
+  }
+
+  function rememberIcons() {
+    if (S.isPrivate) return false;
+    let changed = false;
+    for (const tab of S.tabs) {
+      const host = hostOf(tab.url);
+      // Only plain addresses: inline icons would fill the storage quota.
+      if (!host || !isWeb(tab.favicon) || S.icons[host] === tab.favicon) continue;
+      delete S.icons[host];
+      S.icons[host] = tab.favicon;
+      changed = true;
+    }
+    if (!changed) return false;
+    const hosts = Object.keys(S.icons);
+    for (const host of hosts.slice(0, Math.max(0, hosts.length - MAX_ICONS))) delete S.icons[host];
+    store(ICONS_KEY, S.icons);
+    return true;
+  }
+
+  /** Remembered icons name the sites they came from, so they go with history. */
+  function forgetIcons() {
+    S.icons = {};
+    store(ICONS_KEY, S.icons);
+  }
+
+  const tabById = (id) => S.tabs.find((t) => t.id === id);
+  const activeTab = () => tabById(S.activeId);
+  const splitNow = () => S.splits.find((s) => s.left === S.activeId || s.right === S.activeId);
+  const shownIds = () => { const s = splitNow(); return s ? [s.left, s.right] : [S.activeId]; };
+  const onPage = () => { const t = activeTab(); return !!t && !isBuiltin(t.url); };
+  const engineName = () => ENGINES[S.settings.search_engine?.kind] || 'Google';
+
+  function pushSettings(patch) {
+    Object.assign(S.settings, patch);
+    renderSettings();
+    send('update_settings', { settings: patch });
+  }
+
+  /** Follow a link: plain click here, Ctrl or middle click in a background tab. */
+  function follow(url, event) {
+    if (event && (event.ctrlKey || event.button === 1)) send('new_tab', { url, background: true });
+    else send('navigate', { input: url });
+  }
+  const linkEvents = (url, after) => ({
+    onclick: (e) => { follow(url, e); after?.(); },
+    onauxclick: (e) => { if (e.button === 1) { follow(url, e); after?.(); } },
+  });
+
+  function copyText(text) {
+    const area = h('textarea', { style: 'position:fixed;opacity:0' });
+    area.value = text;
+    document.body.append(area);
+    area.select();
+    document.execCommand('copy');
+    area.remove();
+  }
+
+  /** First press asks, second press within a few seconds does it. */
+  function confirmTwice(btn, question, action) {
+    const label = btn.textContent;
+    let timer = 0;
+    const reset = () => { clearTimeout(timer); timer = 0; btn.textContent = label; };
+    btn.addEventListener('click', () => {
+      if (timer) { reset(); action(); return; }
+      btn.textContent = question;
+      timer = setTimeout(reset, 4000);
+    });
+    btn.addEventListener('blur', reset);
+    return btn;
+  }
+
+  /** A row of coloured dots to choose from. */
+  function colorPicker(box, chosen, pick) {
+    box.replaceChildren(...Object.entries(COLORS).map(([id, name]) => h('button', {
+      type: 'button', role: 'radio', 'data-color': id, 'aria-checked': id === chosen, title: name, 'aria-label': name,
+      onclick: () => { for (const b of box.children) b.setAttribute('aria-checked', b.dataset.color === id); pick(id); },
+    })));
+  }
+
+  // ---------------------------------------------------------------- shortcuts
+
+  const KEY_NAMES = { Plus: '+', Comma: ',', Minus: '−', Period: '.', Slash: '/', Left: '←', Right: '→', Up: '↑', Down: '↓' };
+  const showKeys = (keys) => keys.split('+').map((k) => KEY_NAMES[k] || k).join('+');
+
+  /** The keys that run a command now: the user's own, or the defaults left over. */
+  function keysOf(id) {
+    const own = S.settings.shortcuts || {};
+    if (id in own) return own[id] ? [own[id]] : [];
+    const taken = new Set(Object.values(own));
+    return (S.commandKeys.find(([known]) => known === id)?.[2] || []).filter((k) => !taken.has(k));
+  }
+  const keyOf = (id) => { const [first] = keysOf(id); return first ? showKeys(first) : ''; };
+
+  /** Tooltips that name a shortcut follow the user's own keys. */
+  function renderKeyHints() {
+    for (const el of all('[data-key]')) {
+      el.dataset.label ??= el.title;
+      const key = keyOf(el.dataset.key);
+      el.title = key ? `${el.dataset.label} (${key})` : el.dataset.label;
+    }
+  }
+  const relabel = (el, label) => {
+    el.dataset.label = label;
+    el.setAttribute('aria-label', label);
+    const key = el.dataset.key && keyOf(el.dataset.key);
+    el.title = key ? `${label} (${key})` : label;
+  };
+
+  // ---------------------------------------------------------------- popovers
+
+  const pops = {
+    suggest: $('pop-suggest'),
+    shields: $('pop-shields'),
+    menu: $('pop-menu'),
+    tab: $('pop-tab'),
+    group: $('pop-group'),
+    preview: $('pop-preview'),
+    drop: $('pop-drop'),
+    find: $('pop-find'),
+    zoom: $('pop-zoom'),
+    palette: $('pop-palette'),
+    logins: $('pop-logins'),
+    save: $('pop-save'),
+    permission: $('pop-permission'),
+    download: $('pop-download'),
+    install: $('pop-install'),
+    extensions: $('pop-extensions'),
+    profiles: $('pop-profiles'),
+    toast: $('pop-toast'),
+  };
+  // These stay when focus moves to the page; the rest close like menus do.
+  const STICKY = new Set(['find', 'save', 'permission', 'download', 'install', 'toast']);
+  const anchors = {
+    shields: $('btn-shields'), menu: $('btn-menu'), zoom: $('btn-zoom'), logins: $('btn-passwords'),
+    extensions: $('btn-extensions'), profiles: $('btn-profile'),
+  };
+  /** The login field of the page the logins popover hangs from, if any. */
+  let loginField = null;
+  let overlayFrame = 0;
+
+  /** Tell the host which boxes must show above the page. */
+  function syncOverlays() {
+    if (overlayFrame) return;
+    overlayFrame = requestAnimationFrame(() => {
+      overlayFrame = 0;
+      const scale = window.devicePixelRatio || 1;
+      const rects = Object.values(pops).filter((el) => !el.hidden).map((el) => {
+        const r = el.getBoundingClientRect();
+        const x = Math.round(r.left * scale);
+        const y = Math.round(r.top * scale);
+        return {
+          x, y,
+          w: Math.round(r.right * scale) - x,
+          h: Math.round(r.bottom * scale) - y,
+          r: Math.round(10 * scale),
+        };
+      });
+      send('set_overlay', { rects });
+    });
+  }
+
+  function place(name) {
+    const el = pops[name];
+    const style = el.style;
+    const page = pageRect();
+    const put = (left, top) => {
+      style.left = `${Math.round(clamp(left, 8, Math.max(8, innerWidth - el.offsetWidth - 8)))}px`;
+      style.top = `${Math.round(clamp(top, 8, Math.max(8, innerHeight - el.offsetHeight - 8)))}px`;
+    };
+    if (name === 'suggest') {
+      const box = $('omnibox-wrap').getBoundingClientRect();
+      style.width = `${Math.round(box.width)}px`;
+      put(box.left, box.bottom + 3);
+    } else if (name === 'logins' && loginField) {
+      const zoom = S.zoom / 100;
+      const below = page.top + (loginField.y + loginField.h) * zoom + 4;
+      const above = page.top + loginField.y * zoom - el.offsetHeight - 4;
+      put(page.left + loginField.x * zoom, below + el.offsetHeight > page.bottom ? above : below);
+    } else if (name === 'permission') {
+      put(page.left + 12, page.top + 8);
+    } else if (name === 'save' || name === 'find' || name === 'download') {
+      put(page.right - el.offsetWidth - 16, page.top + 8);
+    } else if (anchors[name]) {
+      const a = anchors[name].getBoundingClientRect();
+      style.maxHeight = `${Math.round(innerHeight - a.bottom - 16)}px`;
+      put(a.right - el.offsetWidth, a.bottom + 5);
+    } else if (name === 'palette' || name === 'install') {
+      put((innerWidth - el.offsetWidth) / 2, Math.max(page.top + 16, innerHeight * 0.14));
+    } else if (name === 'toast') {
+      put(page.left + (page.width - el.offsetWidth) / 2, page.bottom - el.offsetHeight - 20);
+    }
+  }
+
+  /** Everything below the toolbar that is not a panel: one page or two side by side. */
+  function contentRect() {
+    if (S.fullscreen) return new DOMRect(0, 0, innerWidth, innerHeight);
+    const css = getComputedStyle(root);
+    const px = (v) => parseFloat(css.getPropertyValue(v));
+    const top = $('toolbar').getBoundingClientRect().bottom + $('bookmarks-bar').offsetHeight;
+    const inset = S.maximized ? 0 : px('--inset');
+    const left = root.dataset.layout === 'vertical' ? $('tabbar').offsetWidth : inset;
+    const right = S.panel !== 'none' ? px('--panel-w') : inset;
+    return new DOMRect(left, top, innerWidth - left - right, innerHeight - top - inset);
+  }
+
+  /** Where one tab's page sits, the active one's by default. Mirrors `split_area`. */
+  function pageRect(id = S.activeId) {
+    const whole = contentRect();
+    const split = S.splits.find((s) => s.left === id || s.right === id);
+    if (!split) return whole;
+    const gap = parseFloat(getComputedStyle(root).getPropertyValue('--inset'));
+    const usable = Math.max(0, whole.width - gap);
+    const left = Math.round(usable * split.ratio / 1000);
+    return id === split.left
+      ? new DOMRect(whole.left, whole.top, left, whole.height)
+      : new DOMRect(whole.left + left + gap, whole.top, usable - left, whole.height);
+  }
+
+  function openPop(name) {
+    for (const other of Object.keys(pops)) {
+      if (other !== name && !STICKY.has(other)) closePop(other);
+    }
+    showPop(name);
+    anchors[name]?.setAttribute('aria-expanded', 'true');
+  }
+  function showPop(name) {
+    pops[name].hidden = false;
+    place(name);
+    syncOverlays();
+  }
+
+  function closePop(name) {
+    if (pops[name].hidden) return;
+    pops[name].hidden = true;
+    anchors[name]?.setAttribute('aria-expanded', 'false');
+    if (name === 'suggest') $('omnibox').setAttribute('aria-expanded', 'false');
+    syncOverlays();
+  }
+
+  function closeMenus() {
+    for (const name of Object.keys(pops)) if (!STICKY.has(name)) closePop(name);
+  }
+  function placeSticky() {
+    for (const name of STICKY) if (!pops[name].hidden) { place(name); syncOverlays(); }
+  }
+
+  const togglePop = (name) => (pops[name].hidden ? openPop(name) : closePop(name));
+
+  addEventListener('blur', closeMenus);
+  addEventListener('resize', () => {
+    closeMenus();
+    renderPanes();
+    placeSticky();
+    syncOverlays();
+  });
+  addEventListener('mousedown', (e) => {
+    if (e.target.closest('.pop') || e.target.closest('[aria-haspopup], #btn-zoom, #omnibox-wrap')) return;
+    closeMenus();
+  }, true);
+  addEventListener('contextmenu', (e) => { if (!e.target.closest('input, textarea')) e.preventDefault(); });
+  addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    const open = Object.keys(pops).some((n) => !STICKY.has(n) && !pops[n].hidden);
+    if (open) { closeMenus(); send('focus_page'); }
+    else if (!pops.find.hidden) closeFind();
+  });
+
+  let toastTimer = 0;
+  /** A short message, optionally with something to press. */
+  function toast(message, label, action) {
+    clearTimeout(toastTimer);
+    pops.toast.replaceChildren(h('span', null, message));
+    if (label) pops.toast.append(h('button', { type: 'button', onclick: () => { closePop('toast'); action(); } }, label));
+    showPop('toast');
+    toastTimer = setTimeout(() => closePop('toast'), label ? 6000 : 2800);
+  }
+
+  // Menus: arrow keys move, Enter activates.
+  function buildMenu(name, items) {
+    const el = pops[name];
+    el.replaceChildren(...items.filter(Boolean).map((item) => {
+      if (item === '-') return h('hr');
+      if (typeof item === 'string') return h('p', { class: 'menu-title' }, item);
+      if (item instanceof Node) return item;
+      const [icon, label, action, key, disabled] = item;
+      return h('button', {
+        class: 'item', type: 'button', role: 'menuitem', disabled,
+        onclick: () => { closePop(name); action(); },
+      }, icon instanceof Node ? icon : svg(icon), h('span', null, label), key && h('kbd', null, key));
+    }));
+  }
+  for (const el of [pops.menu, pops.tab]) {
+    el.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      e.preventDefault();
+      const items = all('button:not(:disabled)', el);
+      const at = items.indexOf(document.activeElement);
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      items[(at + step + items.length) % items.length]?.focus();
+    });
+  }
+
+  /** A menu at the pointer, or below the control it belongs to. */
+  function menuAt(items, x, y) {
+    if (x instanceof Element) {
+      const r = x.getBoundingClientRect();
+      [x, y] = [r.left, r.bottom + 4];
+    }
+    buildMenu('tab', items);
+    openPop('tab');
+    putAt(pops.tab, x, y);
+    pops.tab.querySelector('button')?.focus({ preventScroll: true });
+  }
+  function putAt(el, x, y) {
+    el.style.left = `${Math.round(clamp(x, 8, innerWidth - el.offsetWidth - 8))}px`;
+    el.style.top = `${Math.round(clamp(y, 8, innerHeight - el.offsetHeight - 8))}px`;
+    syncOverlays();
+  }
+
+  /** Dialogs belong to built-in pages and stay within them. */
+  function showDialog(dialog, focus) {
+    dialog.showModal();
+    const page = pageRect(builtinTab()?.id);
+    dialog.style.margin = '0';
+    dialog.style.left = `${Math.round(Math.max(8, page.left + (page.width - dialog.offsetWidth) / 2))}px`;
+    dialog.style.top = `${Math.round(Math.max(8, page.top + (page.height - dialog.offsetHeight) * 0.35))}px`;
+    focus.focus();
+  }
+
+  // ---------------------------------------------------------------- window
+
+  // Empty toolbar and tab-bar space drags the window.
+  for (const area of all('.toolbar, .tabbar')) {
+    area.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || !e.target.matches('[data-drag], .group, .foot')) return;
+      if (e.detail === 2) send('toggle_maximize_window');
+      else send('start_window_drag');
+    });
+  }
+  for (const edge of all('.edges i')) {
+    edge.addEventListener('mousedown', (e) => {
+      if (e.button === 0) send('start_window_resize', { edge: edge.dataset.edge });
+    });
+  }
+  $('btn-min').onclick = () => send('minimize_window');
+  $('btn-max').onclick = () => send('toggle_maximize_window');
+  $('btn-close').onclick = () => send('close_window');
+
+  function renderWindowState() {
+    document.body.classList.toggle('maximized', S.maximized);
+    document.body.classList.toggle('fullscreen', S.fullscreen);
+    $('max-icon').setAttribute('href', S.maximized ? '#i-restore' : '#i-maximize');
+    $('btn-max').title = S.maximized ? 'Restore' : 'Maximize';
+    renderPanes();
+    placeSticky();
+  }
+

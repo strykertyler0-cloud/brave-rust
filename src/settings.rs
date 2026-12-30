@@ -1,0 +1,650 @@
+//! Everything the user can change, with the defaults and the rules that keep stored
+//! values usable. The UI sees one flat object; the groups only exist on this side.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+const MAX_STARTUP_PAGES: usize = 12;
+const MAX_KEYWORDS: usize = 40;
+const MAX_PINNED_EXTENSIONS: usize = 12;
+
+fn is_web(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
+fn is_hex_color(value: &str) -> bool {
+    value.len() == 7 && value.starts_with('#') && value[1..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn cut(text: &mut String, max: usize) {
+    if let Some((at, _)) = text.char_indices().nth(max) {
+        text.truncate(at);
+    }
+}
+
+/// `value` if it is one of `known`, otherwise the first of them.
+fn one_of(value: &mut String, known: &[&str]) {
+    if !known.contains(&value.as_str()) {
+        *value = known[0].to_string();
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TabSettings {
+    /// Show a small picture of the page when the pointer rests on its tab.
+    pub tab_previews: bool,
+    /// Going to an address that is already open switches to that tab.
+    pub reuse_open_tabs: bool,
+}
+
+impl Default for TabSettings {
+    fn default() -> Self {
+        Self {
+            tab_previews: true,
+            reuse_open_tabs: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DownloadSettings {
+    /// `None` is the Windows Downloads folder.
+    pub download_dir: Option<String>,
+    pub ask_where_to_save: bool,
+    /// Put files in a folder for their kind, such as `Documents` or `Pictures`.
+    pub sort_downloads: bool,
+    pub max_parallel_downloads: u8,
+    pub notify_downloads: bool,
+    /// Ask before a second copy, or a file sent without encryption.
+    pub check_downloads: bool,
+}
+
+impl Default for DownloadSettings {
+    fn default() -> Self {
+        Self {
+            download_dir: None,
+            ask_where_to_save: false,
+            sort_downloads: false,
+            max_parallel_downloads: 3,
+            notify_downloads: true,
+            check_downloads: true,
+        }
+    }
+}
+
+impl DownloadSettings {
+    fn sanitize(&mut self) {
+        self.max_parallel_downloads = self.max_parallel_downloads.clamp(1, 10);
+        self.download_dir = self.download_dir.take().filter(|d| !d.trim().is_empty());
+    }
+}
+
+pub const PERMISSION_KINDS: [&str; 10] = [
+    "camera",
+    "microphone",
+    "location",
+    "notifications",
+    "clipboard",
+    "sensors",
+    "downloads",
+    "files",
+    "fonts",
+    "midi",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PrivacySettings {
+    pub fingerprint_protection: bool,
+    /// Tell sites not to sell or share data (Global Privacy Control).
+    pub send_gpc: bool,
+    pub https_only: bool,
+    pub block_third_party_cookies: bool,
+    /// Keep WebRTC from revealing addresses inside the local network or VPN.
+    pub hide_local_addresses: bool,
+    /// `system`, `cloudflare`, `quad9`, `adguard` or `custom`.
+    pub dns_provider: String,
+    pub dns_custom: String,
+    /// What to delete when the browser closes: `history`, `cache`, `cookies`.
+    pub clear_on_exit: Vec<String>,
+    /// Permissions that no site may ask for. Any other is asked for each site.
+    pub blocked_permissions: Vec<String>,
+}
+
+impl Default for PrivacySettings {
+    fn default() -> Self {
+        Self {
+            fingerprint_protection: true,
+            send_gpc: true,
+            https_only: false,
+            block_third_party_cookies: true,
+            hide_local_addresses: true,
+            dns_provider: "system".to_string(),
+            dns_custom: String::new(),
+            clear_on_exit: Vec::new(),
+            blocked_permissions: Vec::new(),
+        }
+    }
+}
+
+impl PrivacySettings {
+    fn sanitize(&mut self) {
+        one_of(
+            &mut self.dns_provider,
+            &["system", "cloudflare", "quad9", "adguard", "custom"],
+        );
+        cut(&mut self.dns_custom, 300);
+        self.clear_on_exit
+            .retain(|k| matches!(k.as_str(), "history" | "cache" | "cookies"));
+        self.blocked_permissions
+            .retain(|k| PERMISSION_KINDS.contains(&k.as_str()));
+    }
+}
+
+/// A word that sends the rest of the address bar to one site's own search.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchKeyword {
+    pub keyword: String,
+    pub name: String,
+    /// Contains `{query}`.
+    pub url: String,
+}
+
+impl SearchKeyword {
+    fn is_usable(&self) -> bool {
+        !self.keyword.is_empty()
+            && self.keyword.chars().count() <= 16
+            && !self.keyword.contains(char::is_whitespace)
+            && is_web(&self.url)
+            && self.url.contains("{query}")
+    }
+}
+
+fn default_keywords() -> Vec<SearchKeyword> {
+    [
+        ("w", "Wikipedia", "https://en.wikipedia.org/w/index.php?search={query}"),
+        ("yt", "YouTube", "https://www.youtube.com/results?search_query={query}"),
+        ("gh", "GitHub", "https://github.com/search?q={query}"),
+    ]
+    .map(|(keyword, name, url)| SearchKeyword {
+        keyword: keyword.to_string(),
+        name: name.to_string(),
+        url: url.to_string(),
+    })
+    .to_vec()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiteLink {
+    pub name: String,
+    pub url: String,
+}
+
+/// One block of the new tab page. The built-in ones exist once each; `note`, `todo`
+/// and `countdown` can be added as often as the user likes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NtpSection {
+    pub id: String,
+    pub kind: String,
+    #[serde(default = "default_true")]
+    pub visible: bool,
+    #[serde(default)]
+    pub title: String,
+    /// The note's text, the to-do list or the date counted down to.
+    #[serde(default)]
+    pub data: String,
+}
+
+impl NtpSection {
+    fn builtin(kind: &str, visible: bool) -> Self {
+        Self {
+            id: kind.to_string(),
+            kind: kind.to_string(),
+            visible,
+            title: String::new(),
+            data: String::new(),
+        }
+    }
+}
+
+const NTP_BUILTIN: [(&str, bool); 6] = [
+    ("search", true),
+    ("shortcuts", true),
+    ("weather", false),
+    ("bookmarks", false),
+    ("frequent", true),
+    ("recent", false),
+];
+const MAX_NTP_SECTIONS: usize = 24;
+const MAX_NTP_TEXT: usize = 4000;
+const MAX_NTP_LINKS: usize = 24;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NtpSettings {
+    pub sections: Vec<NtpSection>,
+    /// `None` until the user changes them; the UI then offers its own starting set.
+    pub links: Option<Vec<SiteLink>>,
+    /// `center`, `wide` or `columns`.
+    pub layout: String,
+    pub show_stats: bool,
+    pub show_clock: bool,
+    pub show_date: bool,
+    /// `auto`, `12` or `24`.
+    pub clock: String,
+    /// Plain background colour, used with the `color` wallpaper.
+    pub color: String,
+    /// A different built-in background every day.
+    pub rotate: bool,
+    pub weather_place: Option<WeatherPlace>,
+    /// `celsius` or `fahrenheit`.
+    pub weather_unit: String,
+}
+
+// Coordinates are never NaN: `sanitize` drops a place that is out of range.
+impl Eq for NtpSettings {}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WeatherPlace {
+    pub name: String,
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
+impl Default for NtpSettings {
+    fn default() -> Self {
+        Self {
+            sections: NTP_BUILTIN
+                .map(|(kind, visible)| NtpSection::builtin(kind, visible))
+                .to_vec(),
+            links: None,
+            layout: "center".to_string(),
+            show_stats: true,
+            show_clock: true,
+            show_date: true,
+            clock: "auto".to_string(),
+            color: "#24304a".to_string(),
+            rotate: false,
+            weather_place: None,
+            weather_unit: "celsius".to_string(),
+        }
+    }
+}
+
+impl NtpSettings {
+    fn sanitize(&mut self) {
+        one_of(&mut self.layout, &["center", "wide", "columns"]);
+        one_of(&mut self.clock, &["auto", "12", "24"]);
+        one_of(&mut self.weather_unit, &["celsius", "fahrenheit"]);
+        if !is_hex_color(&self.color) {
+            self.color = Self::default().color;
+        }
+        self.weather_place = self.weather_place.take().filter(|p| {
+            (-90.0..=90.0).contains(&p.latitude) && (-180.0..=180.0).contains(&p.longitude)
+        });
+        let mut seen = Vec::new();
+        self.sections.retain_mut(|s| {
+            let builtin = NTP_BUILTIN.iter().any(|(kind, _)| *kind == s.kind);
+            if builtin {
+                s.id.clone_from(&s.kind);
+            }
+            let known = builtin || matches!(s.kind.as_str(), "note" | "todo" | "countdown");
+            cut(&mut s.title, 60);
+            cut(&mut s.data, MAX_NTP_TEXT);
+            let keep = known && !s.id.is_empty() && !seen.contains(&s.id);
+            seen.push(s.id.clone());
+            keep
+        });
+        // A later version may know sections that this list was saved without.
+        for (kind, visible) in NTP_BUILTIN {
+            if !self.sections.iter().any(|s| s.kind == kind) {
+                self.sections.push(NtpSection::builtin(kind, visible));
+            }
+        }
+        self.sections.truncate(MAX_NTP_SECTIONS);
+        if let Some(links) = &mut self.links {
+            links.retain(|l| is_web(&l.url) && !l.name.trim().is_empty());
+            links.truncate(MAX_NTP_LINKS);
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(tag = "kind", content = "url_template", rename_all = "snake_case")]
+pub enum SearchEngine {
+    Brave,
+    DuckDuckGo,
+    #[default]
+    Google,
+    Bing,
+    Ecosia,
+    Startpage,
+    Custom(String),
+}
+
+impl SearchEngine {
+    pub fn display_name(&self) -> &str {
+        match self {
+            SearchEngine::Brave => "Brave Search",
+            SearchEngine::DuckDuckGo => "DuckDuckGo",
+            SearchEngine::Google => "Google",
+            SearchEngine::Bing => "Bing",
+            SearchEngine::Ecosia => "Ecosia",
+            SearchEngine::Startpage => "Startpage",
+            SearchEngine::Custom(_) => "Custom",
+        }
+    }
+}
+
+fn default_wallpaper_preset() -> String {
+    "dusk".to_string()
+}
+
+fn default_wallpaper_dim() -> u8 {
+    30
+}
+
+fn default_theme() -> String {
+    "system".to_string()
+}
+
+fn default_accent() -> String {
+    "iris".to_string()
+}
+
+fn default_tab_layout() -> String {
+    "top".to_string()
+}
+
+fn default_startup_mode() -> String {
+    "newtab".to_string()
+}
+
+fn default_zoom_percent() -> u16 {
+    100
+}
+
+fn default_builtin_extensions() -> Vec<String> {
+    vec!["cookie-blocker".to_string()]
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppSettings {
+    pub search_engine: SearchEngine,
+    pub https_upgrade_enabled: bool,
+    pub shields_enabled_default: bool,
+    pub memory_saver_enabled: bool,
+    pub suspend_after_secs: u64,
+    pub unload_after_secs: u64,
+    #[serde(alias = "max_live_tabs")]
+    pub max_loaded_tabs: usize,
+    #[serde(default = "default_wallpaper_preset")]
+    pub wallpaper_preset: String,
+    #[serde(default)]
+    pub custom_wallpaper_file: Option<String>,
+    #[serde(default = "default_wallpaper_dim")]
+    pub wallpaper_dim: u8,
+    /// `system`, `light` or `dark`.
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    /// `iris`, `oxide`, `amber`, `fern`, `tide` or `plum`.
+    #[serde(default = "default_accent")]
+    pub accent: String,
+    /// `vertical` (tabs in a left sidebar) or `top`.
+    #[serde(default = "default_tab_layout")]
+    pub tab_layout: String,
+    #[serde(default)]
+    pub sidebar_collapsed: bool,
+    /// `newtab`, `restore` to reopen the previous session, or `pages`.
+    #[serde(default = "default_startup_mode")]
+    pub startup_mode: String,
+    #[serde(default = "default_zoom_percent")]
+    pub zoom_percent: u16,
+    #[serde(default = "default_builtin_extensions")]
+    pub enabled_builtin_extensions: Vec<String>,
+    #[serde(default = "default_true")]
+    pub offer_to_save_passwords: bool,
+    #[serde(default = "default_true")]
+    pub show_bookmarks_bar: bool,
+    #[serde(flatten)]
+    pub tabs: TabSettings,
+    #[serde(flatten)]
+    pub downloads: DownloadSettings,
+    #[serde(flatten)]
+    pub privacy: PrivacySettings,
+    pub search_keywords: Vec<SearchKeyword>,
+    /// Pages that open on launch when `startup_mode` is `pages`.
+    pub startup_pages: Vec<String>,
+    /// Shortcuts that differ from the defaults: action to keys, empty for none.
+    pub shortcuts: BTreeMap<String, String>,
+    /// Extensions shown in the toolbar.
+    pub pinned_extensions: Vec<String>,
+    pub ntp: NtpSettings,
+    /// Which release's defaults these settings were last brought up to.
+    #[serde(default)]
+    pub defaults_version: u8,
+}
+
+const DEFAULTS_VERSION: u8 = 4;
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            search_engine: SearchEngine::Google,
+            https_upgrade_enabled: true,
+            shields_enabled_default: true,
+            memory_saver_enabled: true,
+            suspend_after_secs: 300,
+            unload_after_secs: 3600,
+            max_loaded_tabs: 12,
+            wallpaper_preset: default_wallpaper_preset(),
+            custom_wallpaper_file: None,
+            wallpaper_dim: default_wallpaper_dim(),
+            theme: default_theme(),
+            accent: default_accent(),
+            tab_layout: default_tab_layout(),
+            sidebar_collapsed: false,
+            startup_mode: default_startup_mode(),
+            zoom_percent: default_zoom_percent(),
+            enabled_builtin_extensions: default_builtin_extensions(),
+            offer_to_save_passwords: true,
+            show_bookmarks_bar: true,
+            tabs: TabSettings::default(),
+            downloads: DownloadSettings::default(),
+            privacy: PrivacySettings::default(),
+            search_keywords: default_keywords(),
+            startup_pages: Vec::new(),
+            shortcuts: BTreeMap::new(),
+            pinned_extensions: Vec::new(),
+            ntp: NtpSettings::default(),
+            defaults_version: DEFAULTS_VERSION,
+        }
+    }
+}
+
+impl AppSettings {
+    /// Clamp numeric/enum fields into valid safe ranges.
+    pub fn sanitize(&mut self) {
+        self.wallpaper_dim = self.wallpaper_dim.min(80);
+        self.zoom_percent = self.zoom_percent.clamp(50, 200);
+        self.max_loaded_tabs = self.max_loaded_tabs.clamp(1, 50);
+        if self.defaults_version < DEFAULTS_VERSION {
+            // 0.4 has a new look and keeps tabs loaded for longer, so that going
+            // back to one does not load it again.
+            let new = Self::default();
+            self.tab_layout = new.tab_layout;
+            if self.accent == "oxide" {
+                self.accent = new.accent;
+            }
+            self.suspend_after_secs = new.suspend_after_secs;
+            self.unload_after_secs = new.unload_after_secs;
+            self.max_loaded_tabs = new.max_loaded_tabs;
+            if matches!(self.wallpaper_preset.as_str(), "none" | "aurora" | "minimal") {
+                self.wallpaper_preset = new.wallpaper_preset;
+            }
+            self.defaults_version = DEFAULTS_VERSION;
+        }
+        // Presets were renamed in 0.3; map the old names so upgrades keep their look.
+        let renamed = match self.wallpaper_preset.as_str() {
+            "aurora" | "minimal" => Some("none"),
+            "sunset" => Some("dusk"),
+            "midnight" => Some("tide"),
+            "emerald" => Some("moss"),
+            "sakura" => Some("clay"),
+            _ => None,
+        };
+        if let Some(name) = renamed {
+            self.wallpaper_preset = name.to_string();
+        }
+        if !matches!(
+            self.wallpaper_preset.as_str(),
+            "none" | "dusk" | "tide" | "moss" | "clay" | "color" | "custom"
+        ) {
+            self.wallpaper_preset = default_wallpaper_preset();
+        }
+        if !matches!(self.theme.as_str(), "system" | "light" | "dark") {
+            self.theme = default_theme();
+        }
+        if !matches!(
+            self.accent.as_str(),
+            "iris" | "oxide" | "amber" | "fern" | "tide" | "plum"
+        ) {
+            self.accent = default_accent();
+        }
+        if !matches!(self.tab_layout.as_str(), "vertical" | "top") {
+            self.tab_layout = default_tab_layout();
+        }
+        if !matches!(self.startup_mode.as_str(), "newtab" | "restore" | "pages") {
+            self.startup_mode = default_startup_mode();
+        }
+        self.suspend_after_secs = self.suspend_after_secs.clamp(30, 86_400);
+        self.unload_after_secs = self
+            .unload_after_secs
+            .clamp(self.suspend_after_secs, 7 * 86_400);
+        self.startup_pages.retain(|u| is_web(u));
+        self.startup_pages.truncate(MAX_STARTUP_PAGES);
+        self.search_keywords.retain(SearchKeyword::is_usable);
+        self.search_keywords.truncate(MAX_KEYWORDS);
+        self.pinned_extensions.truncate(MAX_PINNED_EXTENSIONS);
+        self.downloads.sanitize();
+        self.privacy.sanitize();
+        self.ntp.sanitize();
+    }
+
+    pub fn uses_vertical_tabs(&self) -> bool {
+        self.tab_layout == "vertical"
+    }
+
+    /// Overlay a partial JSON object on these settings. Unknown keys are ignored;
+    /// a patch with a wrongly typed value is rejected as a whole.
+    pub fn merged_with(&self, patch: &serde_json::Value) -> Option<Self> {
+        let mut base = serde_json::to_value(self).ok()?;
+        let target = base.as_object_mut()?;
+        for (key, value) in patch.as_object()? {
+            target.insert(key.clone(), value.clone());
+        }
+        let mut merged: Self = serde_json::from_value(base).ok()?;
+        merged.sanitize();
+        Some(merged)
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_patch_changes_only_named_keys_and_sanitizes() {
+        let base = AppSettings::default();
+        let patch =
+            serde_json::json!({"theme": "dark", "accent": "neon", "sidebar_collapsed": true});
+        let merged = base.merged_with(&patch).unwrap();
+        assert_eq!(merged.theme, "dark");
+        assert_eq!(merged.accent, "iris", "unknown accents fall back");
+        assert!(merged.sidebar_collapsed);
+        assert_eq!(merged.max_loaded_tabs, base.max_loaded_tabs);
+
+        assert!(base
+            .merged_with(&serde_json::json!({"zoom_percent": "big"}))
+            .is_none());
+        assert!(base.merged_with(&serde_json::json!([1])).is_none());
+    }
+
+    #[test]
+    fn renamed_wallpapers_map_to_new_presets() {
+        for (old, new) in [
+            ("aurora", "none"),
+            ("minimal", "none"),
+            ("sunset", "dusk"),
+            ("midnight", "tide"),
+            ("emerald", "moss"),
+            ("sakura", "clay"),
+            ("custom", "custom"),
+            ("bogus", "dusk"),
+        ] {
+            let mut s = AppSettings {
+                wallpaper_preset: old.to_string(),
+                ..AppSettings::default()
+            };
+            s.sanitize();
+            assert_eq!(s.wallpaper_preset, new, "{old}");
+        }
+    }
+
+    #[test]
+    fn stored_settings_from_before_groups_still_load() {
+        let old = r#"{"theme":"dark","fingerprint_protection":false,"max_loaded_tabs":7}"#;
+        let s: AppSettings = serde_json::from_str(old).unwrap();
+        assert!(!s.privacy.fingerprint_protection);
+        assert_eq!((s.theme.as_str(), s.max_loaded_tabs), ("dark", 7));
+        assert_eq!(s.downloads, DownloadSettings::default());
+        assert_eq!(s.ntp, NtpSettings::default());
+    }
+
+    #[test]
+    fn every_group_can_be_patched_by_its_flat_name() {
+        let base = AppSettings::default();
+        let patch = serde_json::json!({
+            "https_only": true, "max_parallel_downloads": 99, "tab_previews": false,
+            "dns_provider": "bogus", "blocked_permissions": ["camera", "x"],
+            "startup_pages": ["https://a.example/", "javascript:1"],
+            "search_keywords": [
+                {"keyword": "a b", "name": "", "url": "https://x/{query}"},
+                {"keyword": "x", "name": "X", "url": "https://x/{query}"},
+            ],
+        });
+        let s = base.merged_with(&patch).unwrap();
+        assert!(s.privacy.https_only && !s.tabs.tab_previews);
+        assert_eq!(s.downloads.max_parallel_downloads, 10);
+        assert_eq!(s.privacy.dns_provider, "system");
+        assert_eq!(s.privacy.blocked_permissions, ["camera"]);
+        assert_eq!(s.startup_pages, ["https://a.example/"]);
+        assert_eq!(s.search_keywords.len(), 1);
+        let json = serde_json::to_string(&s).unwrap();
+        assert_eq!(serde_json::from_str::<AppSettings>(&json).unwrap(), s);
+    }
+
+    #[test]
+    fn new_tab_sections_stay_complete_and_unique() {
+        let patch = serde_json::json!({"ntp": {"sections": [
+            {"id": "n1", "kind": "note", "data": "milk"}, {"id": "n1", "kind": "todo"},
+            {"id": "z", "kind": "search"}, {"id": "q", "kind": "malware"},
+        ], "color": "red", "layout": "wide"}});
+        let ntp = AppSettings::default().merged_with(&patch).unwrap().ntp;
+        let kinds: Vec<_> = ntp.sections.iter().map(|s| s.kind.as_str()).collect();
+        assert_eq!(
+            kinds,
+            ["note", "search", "shortcuts", "weather", "bookmarks", "frequent", "recent"]
+        );
+        assert_eq!((ntp.layout.as_str(), ntp.color.as_str()), ("wide", "#24304a"));
+    }
+}

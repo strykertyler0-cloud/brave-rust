@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use super::{AppEvent, BrowserApp};
+use super::BrowserApp;
 use crate::passwords::{self, Fit};
 use crate::types::{SaveAnswer, SavedLogin, TabId, UiEvent, WindowId};
 use crate::webview::{self, LoginHint};
@@ -33,31 +33,20 @@ pub struct LoginState {
 }
 
 impl BrowserApp {
-    fn emit_to(&self, window_id: WindowId, event: &UiEvent) {
-        if let Some(win) = self.windows.get(&window_id) {
-            win.emit_chrome(event);
-        }
-    }
-
-    fn say(&self, window_id: WindowId, message: impl Into<String>) {
-        let message = message.into();
-        self.emit_to(window_id, &UiEvent::Toast { message });
-    }
-
     pub(super) fn push_passwords(&self) {
         let event = UiEvent::PasswordsList {
             logins: self.storage.list_logins().unwrap_or_default(),
             never: self.storage.list_never_save().unwrap_or_default(),
         };
         for win in self.windows.values() {
-            win.emit_chrome(&event);
+            win.emit(&event);
         }
     }
 
     /// Origin of the page a tab shows, as WebView2 reports it.
     fn page_origin(&self, window_id: WindowId, tab_id: TabId) -> Option<String> {
         let win = self.windows.get(&window_id)?;
-        let tab = win.tabs.iter().find(|t| t.id == tab_id)?;
+        let tab = win.tabs.get(tab_id)?;
         passwords::origin_of(&tab.url)
     }
 
@@ -76,7 +65,7 @@ impl BrowserApp {
 
     /// Tell the toolbar which logins fit the page now shown.
     pub(super) fn push_page_logins(&self, window_id: WindowId) {
-        let Some(tab_id) = self.windows.get(&window_id).and_then(|w| w.active_tab) else {
+        let Some(tab_id) = self.active_tab_id(window_id) else {
             return;
         };
         let logins = self
@@ -101,7 +90,7 @@ impl BrowserApp {
                 let is_active = self
                     .windows
                     .get(&window_id)
-                    .is_some_and(|w| w.active_tab == Some(tab_id));
+                    .is_some_and(|w| w.tabs.active == Some(tab_id));
                 if !is_active {
                     return;
                 }
@@ -263,17 +252,11 @@ impl BrowserApp {
         let Some(win) = self.windows.get(&window_id) else {
             return;
         };
-        let proxy = self.proxy.clone();
-        webview::verify_user(&win.window, "Confirm it's you to see saved passwords", move |ok| {
-            let _ = proxy.send_event(AppEvent::UserVerified {
-                window_id,
-                action,
-                ok,
-            });
-        });
+        let done = self.then(move |app, ok| app.user_verified(window_id, action, ok));
+        webview::verify_user(&win.window, "Confirm it's you to see saved passwords", done);
     }
 
-    pub(super) fn user_verified(&mut self, window_id: WindowId, action: SecretAction, ok: bool) {
+    fn user_verified(&mut self, window_id: WindowId, action: SecretAction, ok: bool) {
         if ok {
             self.logins.verified_at = Some(Instant::now());
             self.hand_out_secret(window_id, action);
@@ -314,10 +297,10 @@ impl BrowserApp {
         let Some(win) = self.windows.get(&window_id) else {
             return;
         };
-        let Some(tab) = win.active_tab_ref() else {
+        let Some(tab) = win.tabs.active_tab() else {
             return;
         };
-        let (Some(webview), Some(origin)) = (&tab.webview, passwords::origin_of(&tab.url)) else {
+        let (Some(view), Some(origin)) = (&tab.view, passwords::origin_of(&tab.url)) else {
             return;
         };
         let Some((login, password)) = self.secret(id) else {
@@ -325,8 +308,8 @@ impl BrowserApp {
             return;
         };
         if passwords::fit(&login.origin, &origin).is_some() {
-            webview.fill_login(&origin, &login.username, &password);
-            let _ = webview.focus();
+            view.web.fill_login(&origin, &login.username, &password);
+            let _ = view.web.focus();
         }
     }
 }

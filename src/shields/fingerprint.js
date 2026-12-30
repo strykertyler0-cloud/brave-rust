@@ -1,14 +1,36 @@
-((salt, offHosts) => {
-  // Makes this browser look slightly different to every site and in every session,
-  // so a "fingerprint" cannot follow you around. Nothing runs until a page reads
-  // one of these values, and the changes are far too small to see or hear.
-  const { apply, ownKeys } = Reflect;
+((salt, offHosts, protect, gpc) => {
+  // Adds a little noise to what pages can read back from drawings and sound, different
+  // for every site and session, so that those readings cannot be used to follow you.
+  // It does not make you anonymous: your address, screen, language and logins remain.
+  // Nothing runs until a page reads such a value; the changes cannot be seen or heard.
+  const { apply } = Reflect;
   const { defineProperty, getOwnPropertyDescriptor } = Object;
+
+  // Pages can print a function to see whether it was replaced. Answer for the original.
+  const originals = new WeakMap();
+  const print = Function.prototype.toString;
+  const stand = (fn, traps) => {
+    const proxy = new Proxy(fn, traps);
+    originals.set(proxy, fn);
+    return proxy;
+  };
+  const patchPrint = () => {
+    const d = getOwnPropertyDescriptor(Function.prototype, 'toString');
+    d.value = stand(print, { apply: (fn, self, args) => apply(fn, originals.get(self) ?? self, args) });
+    defineProperty(Function.prototype, 'toString', d);
+  };
+
+  if (gpc && !('globalPrivacyControl' in Navigator.prototype)) {
+    const like = getOwnPropertyDescriptor(Navigator.prototype, 'webdriver').get;
+    const get = stand(like, { apply: (fn, self, args) => { apply(fn, self, args); return true; } });
+    defineProperty(Navigator.prototype, 'globalPrivacyControl', { get, set: undefined, enumerable: true, configurable: true });
+  }
+
   const parents = location.ancestorOrigins;
   let host = location.hostname;
   // Frames share the identity of the site in the address bar.
   if (parents && parents.length) try { host = new URL(parents[parents.length - 1]).hostname; } catch { /* opaque origin */ }
-  if (offHosts.includes(host)) return;
+  if (!protect || offHosts.includes(host)) { if (gpc) patchPrint(); return; }
 
   let seed = 2166136261;
   for (const c of salt + host) seed = Math.imul(seed ^ c.charCodeAt(0), 16777619);
@@ -22,25 +44,39 @@
     };
   };
 
-  /** Replace a method or getter. A Proxy still prints as native code. */
+  /** Replace a method or getter. */
   const wrap = (type, name, handler) => {
     const proto = globalThis[type]?.prototype;
     const d = proto && getOwnPropertyDescriptor(proto, name);
     const slot = d && (d.value ? 'value' : 'get');
     if (!d || !d.configurable) return;
-    d[slot] = new Proxy(d[slot], { apply: (fn, self, args) => handler(() => apply(fn, self, args), self, args) });
+    d[slot] = stand(d[slot], { apply: (fn, self, args) => handler(() => apply(fn, self, args), self, args) });
     defineProperty(proto, name, d);
   };
 
-  // Flip the lowest bit of a few pixels. Tiny reads are left exact: pages use them
-  // to find out what was clicked.
+  // Flip the lowest bit of a few pixels. Tiny reads are left exact, because pages use
+  // them to find out what was clicked, and so are plain areas, which tell nothing apart.
+  // The noise depends on the picture: a page cannot learn it from one it knows.
   const MIN_PIXELS = 64;
   const MAX_PIXELS = 1 << 24;
+  const digest = (data) => {
+    const words = new Uint32Array(data.buffer, data.byteOffset, data.byteLength >> 2);
+    const step = Math.max(1, words.length >> 13);
+    let hash = 0;
+    let plain = true;
+    for (let i = 0; i < words.length; i += step) {
+      if (words[i] !== words[0]) plain = false;
+      hash = Math.imul(hash ^ words[i], 16777619) ^ (hash >>> 13);
+    }
+    return plain ? null : hash;
+  };
   const speckle = (data, width) => {
-    if (!(data instanceof Uint8ClampedArray || data instanceof Uint8Array)) return;
+    if (!(data instanceof Uint8ClampedArray || data instanceof Uint8Array) || data.byteOffset & 3) return;
     const pixels = data.length >> 2;
     if (pixels < MIN_PIXELS) return;
-    const next = random(pixels ^ (width << 8));
+    const hash = digest(data);
+    if (hash === null) return;
+    const next = random(hash ^ pixels ^ (width << 8));
     const count = Math.min(2048, Math.max(16, pixels >> 5));
     const step = pixels / count;
     for (let i = 0; i < count; i++) {
@@ -95,13 +131,6 @@
       run();
       if (args[6]) speckle(args[6], args[2]);
     });
-    wrap(type, 'getParameter', (run, self, args) => {
-      const value = run();
-      if (args[0] !== 37446 || typeof value !== 'string') return value;
-      // Keep the make, which pages use to pick quality; drop the exact model.
-      const m = /^ANGLE \(([^,]+),.*?(Direct3D\w*|OpenGL|Vulkan)/.exec(value);
-      return m ? `ANGLE (${m[1]}, ${m[1]} ${m[2]}, ${m[2]})` : value;
-    });
   }
 
   // Sound: nudge sparse samples once per buffer, by about a millionth.
@@ -131,20 +160,7 @@
   };
   for (const name of ['getFloatFrequencyData', 'getByteFrequencyData', 'getFloatTimeDomainData', 'getByteTimeDomainData']) wrap('AnalyserNode', name, nudgeLevels);
 
-  // Hardware: never more than is really there, and never less than half of it.
-  const pick = random(7);
-  const share = pick();
-  const memoryShare = pick();
-  wrap('Navigator', 'hardwareConcurrency', (run) => {
-    const cores = run();
-    const least = Math.max(2, Math.ceil(cores / 2));
-    return cores <= 4 ? cores : least + Math.floor(share * (cores - least + 1));
-  });
-  wrap('Navigator', 'deviceMemory', (run) => {
-    const real = run();
-    return real > 4 && memoryShare < 0.5 ? real / 2 : real;
-  });
-  // Brave leaves these out as well.
-  if (ownKeys(Navigator.prototype).includes('getBattery')) delete Navigator.prototype.getBattery;
-  delete Navigator.prototype.connection;
+  // Brave leaves this one out as well.
+  delete Navigator.prototype.getBattery;
+  patchPrint();
 })

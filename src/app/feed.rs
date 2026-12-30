@@ -1,0 +1,241 @@
+//! What the browser UI is told, and how often. A page load raises half a dozen events
+//! and a busy page blocks hundreds of requests; the UI hears about them once.
+
+use super::*;
+use crate::shields::BlockKind;
+
+const FLUSH_AFTER: Duration = Duration::from_millis(150);
+
+/// Updates collected during one pass of the event loop.
+#[derive(Default)]
+pub struct PendingUi {
+    /// Windows whose whole tab list changed.
+    tab_lists: HashSet<WindowId>,
+    single_tabs: HashSet<(WindowId, TabId)>,
+    shields: HashSet<(WindowId, TabId)>,
+}
+
+/// Counters collected over a slightly longer time.
+#[derive(Default)]
+pub struct PendingStats {
+    ads: u64,
+    trackers: u64,
+    upgrades: u64,
+    tabs: HashSet<(WindowId, TabId)>,
+    totals_changed: bool,
+    downloads_changed: bool,
+    is_scheduled: bool,
+}
+
+impl BrowserApp {
+    fn schedule_flush(&mut self) {
+        if !std::mem::replace(&mut self.pending_stats.is_scheduled, true) {
+            self.after(FLUSH_AFTER, |app| {
+                app.pending_stats.is_scheduled = false;
+                app.flush_stats();
+            });
+        }
+    }
+
+    pub(super) fn count_upgrade(&mut self, window_id: WindowId, tab_id: TabId) {
+        self.stats.https_upgrades += 1;
+        self.pending_stats.upgrades += u64::from(!self.is_private(window_id));
+        self.stats_changed(window_id, tab_id);
+    }
+
+    pub(super) fn count_blocked(&mut self, window_id: WindowId, tab_id: TabId, kind: BlockKind) {
+        if let Some(tab) = self.tab_mut(tab_id) {
+            tab.shields_blocked += 1;
+        }
+        let kept = u64::from(!self.is_private(window_id));
+        match kind {
+            BlockKind::Ad => {
+                self.stats.ads_blocked += 1;
+                self.pending_stats.ads += kept;
+            }
+            BlockKind::Tracker => {
+                self.stats.trackers_blocked += 1;
+                self.pending_stats.trackers += kept;
+            }
+        }
+        self.stats.total_blocked += 1;
+        self.stats_changed(window_id, tab_id);
+    }
+
+    fn stats_changed(&mut self, window_id: WindowId, tab_id: TabId) {
+        self.pending_stats.tabs.insert((window_id, tab_id));
+        self.pending_stats.totals_changed = true;
+        self.schedule_flush();
+    }
+
+    pub(super) fn downloads_changed(&mut self) {
+        self.pending_stats.downloads_changed = true;
+        self.schedule_flush();
+    }
+
+    pub(super) fn flush_stats(&mut self) {
+        let is_scheduled = self.pending_stats.is_scheduled;
+        let pending = std::mem::take(&mut self.pending_stats);
+        self.pending_stats.is_scheduled = is_scheduled;
+        if pending.ads + pending.trackers + pending.upgrades > 0 {
+            let _ = self
+                .storage
+                .increment_stats(pending.ads, pending.trackers, pending.upgrades);
+        }
+        self.pending_ui.borrow_mut().shields.extend(pending.tabs);
+        if pending.totals_changed {
+            self.emit_to_all(&UiEvent::StatsUpdated { stats: self.stats });
+        }
+        if pending.downloads_changed {
+            self.push_downloads();
+        }
+    }
+
+    /// Queue the tab list of a window.
+    pub(super) fn push_tabs(&self, window_id: WindowId) {
+        self.session_dirty.set(true);
+        self.pending_ui.borrow_mut().tab_lists.insert(window_id);
+    }
+
+    pub(super) fn push_tab(&self, window_id: WindowId, tab_id: TabId) {
+        let mut pending = self.pending_ui.borrow_mut();
+        pending.single_tabs.insert((window_id, tab_id));
+    }
+
+    pub(super) fn push_active_shields(&self, window_id: WindowId) {
+        if let Some(tab_id) = self.active_tab_id(window_id) {
+            let mut pending = self.pending_ui.borrow_mut();
+            pending.shields.insert((window_id, tab_id));
+        }
+    }
+
+    /// Deliver what was queued during this pass of the event loop.
+    pub(super) fn flush_ui(&self) {
+        let pending = std::mem::take(&mut *self.pending_ui.borrow_mut());
+        for id in &pending.tab_lists {
+            if let Some(win) = self.windows.get(id) {
+                win.emit(&UiEvent::TabsUpdated {
+                    tabs: win.tabs.summaries(&self.shields),
+                    groups: win.tabs.groups.clone(),
+                    splits: win.tabs.splits.clone(),
+                    active_tab_id: win.tabs.active,
+                    is_current_bookmarked: self.is_bookmarked(win.active_url()),
+                });
+            }
+        }
+        for (window_id, tab_id) in pending.single_tabs {
+            if pending.tab_lists.contains(&window_id) {
+                continue;
+            }
+            if let Some(win) = self.windows.get(&window_id) {
+                if let Some(tab) = win.tabs.summary(tab_id, &self.shields) {
+                    win.emit(&UiEvent::TabUpdated { tab });
+                }
+            }
+        }
+        for (window_id, tab_id) in pending.shields {
+            self.emit_shields(window_id, tab_id);
+        }
+    }
+
+    fn emit_shields(&self, window_id: WindowId, tab_id: TabId) {
+        let Some(win) = self.windows.get(&window_id) else {
+            return;
+        };
+        let Some(tab) = win.tabs.get(tab_id) else {
+            return;
+        };
+        let domain = match tab.is_internal() {
+            true => String::new(),
+            false => config::extract_domain(&tab.url).unwrap_or_default(),
+        };
+        let site_enabled = if domain.is_empty() {
+            self.shields.default_enabled()
+        } else {
+            self.shields.is_shields_enabled_for(&domain)
+        };
+        win.emit(&UiEvent::ShieldsUpdated {
+            tab_id,
+            domain,
+            site_enabled,
+            tab_blocked: tab.shields_blocked,
+            stats: self.stats,
+        });
+    }
+
+    pub(super) fn push_init_state(&self, window_id: WindowId) {
+        let Some(win) = self.windows.get(&window_id) else {
+            return;
+        };
+        win.emit(&UiEvent::InitState {
+            window_id,
+            is_private: win.is_private,
+            is_maximized: win.window.is_maximized(),
+            tabs: win.tabs.summaries(&self.shields),
+            groups: win.tabs.groups.clone(),
+            splits: win.tabs.splits.clone(),
+            active_tab_id: win.tabs.active,
+            side_panel: win.side_panel,
+            stats: self.stats,
+            settings: self.settings.clone(),
+            is_portable: self.config.portable,
+            data_dir: self.config.data_dir.display().to_string(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            engine: webview::engine_version(),
+            is_current_bookmarked: self.is_bookmarked(win.active_url()),
+            shortcuts: shortcuts::catalog(),
+        });
+        win.emit(&self.settings_event());
+        win.emit(&self.wallpaper_event());
+        win.emit(&UiEvent::ZoomChanged {
+            zoom_percent: self.settings.zoom_percent,
+        });
+        win.emit(&UiEvent::FullscreenChanged {
+            is_fullscreen: win.covers_screen(),
+        });
+    }
+
+    // ---- Bookmarks and history -----------------------------------------------------
+
+    fn is_bookmarked(&self, url: &str) -> bool {
+        !webview::is_internal_or_chrome_url(url) && self.storage.is_bookmarked(url).unwrap_or(false)
+    }
+
+    pub(super) fn toggle_current_bookmark(&mut self, window_id: WindowId) {
+        let Some(win) = self.windows.get(&window_id) else {
+            return;
+        };
+        let Some(tab) = win.tabs.active_tab() else {
+            return;
+        };
+        if !win.is_private && !tab.is_internal() {
+            let _ = if self.is_bookmarked(&tab.url) {
+                self.storage.remove_bookmark_by_url(&tab.url).map(drop)
+            } else {
+                self.storage.add_bookmark(&tab.title, &tab.url, None).map(drop)
+            };
+        }
+        self.bookmarks_changed(window_id);
+    }
+
+    pub(super) fn bookmarks_changed(&self, window_id: WindowId) {
+        for id in self.windows.keys() {
+            self.push_bookmarks(*id);
+        }
+        self.push_tabs(window_id);
+    }
+
+    pub(super) fn push_bookmarks(&self, window_id: WindowId) {
+        if let Some(win) = self.windows.get(&window_id) {
+            win.emit(&UiEvent::BookmarksList {
+                bookmarks: self.storage.list_bookmarks().unwrap_or_default(),
+                is_current_bookmarked: self.is_bookmarked(win.active_url()),
+            });
+        }
+    }
+
+    pub(super) fn push_history(&self, window_id: WindowId, query: Option<&str>, limit: usize) {
+        let entries = self.storage.list_history(query, limit).unwrap_or_default();
+        self.emit_to(window_id, &UiEvent::HistoryList { entries });
+    }
+}

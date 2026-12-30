@@ -1,0 +1,608 @@
+//! Page views: creating them, sending them places and following what they report.
+
+use std::cell::Cell;
+use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use super::strip::TabState;
+use super::*;
+use crate::guard::Route;
+use crate::passwords::origin_of;
+use crate::shields;
+use crate::types::TabSleepState;
+
+/// Long enough for the page that used the spare to get going first.
+const SPARE_REFILL_DELAY: Duration = Duration::from_millis(1500);
+pub const FIRST_SPARE_DELAY: Duration = Duration::from_millis(400);
+/// How long a site may take to answer over `https` before `http` is tried.
+const UPGRADE_PATIENCE: Duration = Duration::from_secs(4);
+const INSECURE_URL: &str = "brave://insecure/";
+
+/// A page and the tab it belongs to. A spare page gets its tab when it is used.
+pub struct PageView {
+    pub web: ChildWebView,
+    pub tab: Rc<Cell<TabId>>,
+    pub is_shown: bool,
+}
+
+/// Pages that are ready before a tab needs them: creating a view and starting its
+/// process takes far longer than sending an existing one somewhere.
+#[derive(Default)]
+pub struct Spares {
+    pub ready: HashMap<WindowId, PageView>,
+    /// Given to pages that opened a window, in that order, until their tab exists.
+    adopted: VecDeque<PageView>,
+}
+
+impl BrowserApp {
+    fn start_script(&self, is_private: bool) -> String {
+        let salt = if is_private {
+            !self.fingerprint_salt
+        } else {
+            self.fingerprint_salt
+        };
+        let privacy = &self.settings.privacy;
+        shields::fingerprint::script(
+            &self.shields,
+            privacy.fingerprint_protection,
+            privacy.send_gpc,
+            salt,
+        )
+    }
+
+    /// Bring every page view in line with the Shields switches; loads use it next.
+    pub(super) fn apply_start_scripts(&self) {
+        let spares = self.spares.borrow();
+        for (id, win) in &self.windows {
+            let script = self.start_script(win.is_private);
+            let views = win.tabs.iter().filter_map(|t| t.view.as_ref());
+            for view in views.chain(spares.ready.get(id)) {
+                view.web.set_start_script(&script);
+            }
+        }
+    }
+
+    pub(super) fn schedule_spare(&self, window_id: WindowId, delay: Duration) {
+        self.after(delay, move |app| app.prepare_spare(window_id));
+    }
+
+    fn prepare_spare(&mut self, window_id: WindowId) {
+        let idle = self
+            .windows
+            .get(&window_id)
+            .is_some_and(|w| !w.is_closing && !w.window.is_minimized());
+        if !idle || self.spares.borrow().ready.contains_key(&window_id) {
+            return;
+        }
+        if let Some(view) = self.create_page(window_id) {
+            self.spares.borrow_mut().ready.insert(window_id, view);
+        }
+    }
+
+    fn create_page(&mut self, window_id: WindowId) -> Option<PageView> {
+        let prefs = self.layout_prefs();
+        let win = self.windows.get(&window_id)?;
+        let (x, y, w, h) = win.content_bounds(prefs).unwrap_or((
+            0.0,
+            0.0,
+            DEFAULT_WINDOW_WIDTH,
+            DEFAULT_WINDOW_HEIGHT,
+        ));
+        let appearance = self.appearance_of(&win.window, win.is_private);
+        let tab = Rc::new(Cell::new(TabId(0)));
+
+        let (proxy, reporter) = (self.proxy.clone(), Rc::clone(&tab));
+        let report = Rc::new(move |event| {
+            let tab_id = reporter.get();
+            let _ = proxy.send_event(AppEvent::Page { tab_id, event });
+        });
+        // Runs while a page waits for the window it opened. The spare is given away
+        // at once; its tab follows with `PageEvent::OpenedWindow`.
+        let spares = Rc::clone(&self.spares);
+        let adopt = Rc::new(move || {
+            let mut spares = spares.borrow_mut();
+            let view = spares.ready.remove(&window_id)?;
+            let core = view.web.core();
+            spares.adopted.push_back(view);
+            Some(core)
+        });
+
+        let created = ChildWebView::create_content(
+            &win.window,
+            &mut self.pool,
+            appearance,
+            webview::make_logical_rect(x, y, w, h),
+            &self.guard,
+            adopt,
+            report,
+        );
+        match created {
+            Ok(web) => {
+                web.set_zoom(self.settings.zoom_percent);
+                web.set_start_script(&self.start_script(appearance.is_private));
+                Some(PageView {
+                    web,
+                    tab,
+                    is_shown: false,
+                })
+            }
+            Err(e) => {
+                log_error!("a page view could not be created: {e}");
+                None
+            }
+        }
+    }
+
+    /// A view for `tab_id`, ready to load.
+    pub(super) fn take_page(&mut self, window_id: WindowId, tab_id: TabId) -> Option<PageView> {
+        let spare = self.spares.borrow_mut().ready.remove(&window_id);
+        self.schedule_spare(window_id, SPARE_REFILL_DELAY);
+        let view = match spare {
+            Some(view) => {
+                self.prepare_adopted(window_id, &view);
+                view
+            }
+            None => self.create_page(window_id)?,
+        };
+        view.tab.set(tab_id);
+        Some(view)
+    }
+
+    /// The theme or zoom may have changed since the spare was made.
+    fn prepare_adopted(&self, window_id: WindowId, view: &PageView) {
+        if let Some(win) = self.windows.get(&window_id) {
+            let look = self.appearance_of(&win.window, win.is_private);
+            let theme = PageTheme::from_setting(&self.settings.theme);
+            view.web.set_theme(theme, look.is_private, look.page_rgba());
+            view.web.set_zoom(self.settings.zoom_percent);
+        }
+    }
+
+    // ---- Going places --------------------------------------------------------------
+
+    /// What typed text leads to: a site's own search, an address or a web search.
+    pub(super) fn address(&self, input: &str) -> String {
+        config::keyword_search(input, &self.settings.search_keywords)
+            .unwrap_or_else(|| config::normalize_omnibox_input(input, &self.settings.search_engine))
+    }
+
+    pub(super) fn navigate(&mut self, window_id: WindowId, input: &str) {
+        let url = self.address(input);
+        if self.settings.tabs.reuse_open_tabs {
+            let open = self
+                .windows
+                .get(&window_id)
+                .and_then(|w| w.tabs.find_page(&url, w.tabs.active));
+            if let Some(tab_id) = open {
+                self.leave_blank_tab(window_id, tab_id);
+                return;
+            }
+        }
+        match self.active_tab_id(window_id) {
+            Some(tab_id) => self.go_to(window_id, tab_id, url),
+            None => {
+                self.open_page(window_id, url, true, usize::MAX);
+            }
+        }
+    }
+
+    /// Point a tab at `url`, which is used as it is.
+    pub(super) fn go_to(&mut self, window_id: WindowId, tab_id: TabId, url: String) {
+        self.flush_stats();
+        self.leave_page_fullscreen(window_id);
+        let Some(win) = self.windows.get_mut(&window_id) else {
+            return;
+        };
+        let Some(tab) = win.tabs.get_mut(tab_id) else {
+            return;
+        };
+        if config::extract_domain(&tab.url) != config::extract_domain(&url) {
+            tab.favicon = None;
+        }
+        tab.url = url;
+        tab.last_active = Instant::now();
+        win.overlays.clear();
+        let is_shown = win.tabs.is_shown(tab_id);
+        self.load(window_id, tab_id);
+        if is_shown {
+            self.refresh(window_id);
+            if let Some(win) = self.windows.get(&window_id) {
+                win.focus_content();
+            }
+        } else {
+            self.push_tabs(window_id);
+        }
+    }
+
+    /// Load the address a tab has, in its view or a new one.
+    pub(super) fn load(&mut self, window_id: WindowId, tab_id: TabId) {
+        let Some(url) = self.windows.get(&window_id).and_then(|w| Some(w.tabs.get(tab_id)?.url.clone()))
+        else {
+            return;
+        };
+        let (url, upgraded_from) = match self.guard.route(&url) {
+            Route::Load => (url, None),
+            Route::Upgrade(secure) => {
+                self.count_upgrade(window_id, tab_id);
+                self.watch_upgrade(tab_id, url.clone());
+                (secure, Some(url))
+            }
+            Route::Warn => (format!("{INSECURE_URL}{url}"), None),
+        };
+        let builtin = webview::builtin_page_title(&url);
+        let has_view = self.tab_mut(tab_id).is_some_and(|t| t.view.is_some());
+        let new_view = if builtin.is_none() && !has_view {
+            self.take_page(window_id, tab_id)
+        } else {
+            None
+        };
+        let Some(tab) = self.tab_mut(tab_id) else {
+            return;
+        };
+        tab.shields_blocked = 0;
+        tab.sleep_state = TabSleepState::Active;
+        tab.upgraded_from = upgraded_from;
+        tab.is_loading = builtin.is_none();
+        if let Some(title) = builtin {
+            tab.view = None;
+            tab.title = title.to_string();
+            tab.favicon = None;
+            tab.is_audible = false;
+            tab.can_go_back = false;
+            tab.can_go_forward = false;
+        }
+        if let Some(view) = new_view {
+            view.web.set_muted(tab.is_muted);
+            tab.view = Some(view);
+        }
+        if let Some(view) = &tab.view {
+            view.web.set_memory_usage_low(false);
+            if let Err(e) = view.web.load_url(&url) {
+                log_error!("a page could not be loaded: {e}");
+                tab.is_loading = false;
+            }
+        }
+        tab.url = url;
+        self.withdraw_permissions(tab_id);
+    }
+
+    // ---- http and https ------------------------------------------------------------
+
+    fn watch_upgrade(&self, tab_id: TabId, from: String) {
+        self.after(UPGRADE_PATIENCE, move |app| {
+            let silent = app.tab_mut(tab_id).is_some_and(|t| {
+                t.is_loading && t.upgraded_from.as_deref() == Some(from.as_str())
+            });
+            if silent {
+                app.upgrade_failed(tab_id);
+            }
+        });
+    }
+
+    /// The site does not answer over `https`: use `http`, or ask first.
+    fn upgrade_failed(&mut self, tab_id: TabId) {
+        let from = self.tab_mut(tab_id).and_then(|t| t.upgraded_from.take());
+        let (Some(from), Some(window_id)) = (from, self.window_of(tab_id)) else {
+            return;
+        };
+        if self.guard.https_only() {
+            self.go_to(window_id, tab_id, format!("{INSECURE_URL}{from}"));
+        } else {
+            self.guard.allow_plain(&from);
+            self.go_to(window_id, tab_id, from);
+        }
+    }
+
+    pub(super) fn open_insecure(&mut self, window_id: WindowId, url: &str) {
+        let Some(tab_id) = self.active_tab_id(window_id) else {
+            return;
+        };
+        if url.starts_with("http://") {
+            self.guard.allow_plain(url);
+            self.go_to(window_id, tab_id, url.to_string());
+        }
+    }
+
+    // ---- What pages report ---------------------------------------------------------
+
+    pub(super) fn handle_page_event(&mut self, tab_id: TabId, event: PageEvent, target: &Target) {
+        // Downloads can outlive their tab or run in a view without one.
+        let event = match event {
+            PageEvent::DownloadProgress(progress) => {
+                self.download_progressed(progress);
+                return;
+            }
+            event if self.downloads.is_fetcher(tab_id) => {
+                self.fetcher_reported(tab_id, event);
+                return;
+            }
+            event => event,
+        };
+        let Some(window_id) = self.window_of(tab_id) else {
+            match event {
+                PageEvent::DownloadOffered(offer) => webview::refuse_download(offer.id),
+                PageEvent::PermissionAsked { id, .. } => webview::answer_permission(id, false),
+                _ => {}
+            }
+            return;
+        };
+        match event {
+            PageEvent::Title(title) => {
+                if let Some(tab) = self.tab_mut(tab_id).filter(|_| !title.trim().is_empty()) {
+                    tab.title = title;
+                }
+                self.push_tab(window_id, tab_id);
+            }
+            PageEvent::LoadStarted(url) => self.load_started(window_id, tab_id, url),
+            PageEvent::LoadFinished(url) => self.load_finished(window_id, tab_id, url),
+            PageEvent::LoadFailed(url) => {
+                let failed_upgrade = self.tab_mut(tab_id).is_some_and(|t| {
+                    t.is_loading = false;
+                    let secure = t.upgraded_from.as_deref().and_then(|u| shields::maybe_upgrade_https(u, true));
+                    secure.is_some_and(|s| strip::page_key(&s) == strip::page_key(&url))
+                });
+                if failed_upgrade {
+                    self.upgrade_failed(tab_id);
+                } else {
+                    self.push_tab(window_id, tab_id);
+                }
+            }
+            PageEvent::PlainHttp { url, secure } => {
+                let next = match secure {
+                    Some(secure) => {
+                        self.count_upgrade(window_id, tab_id);
+                        self.watch_upgrade(tab_id, url.clone());
+                        if let Some(tab) = self.tab_mut(tab_id) {
+                            tab.upgraded_from = Some(url);
+                            tab.is_loading = true;
+                            if let Some(view) = &tab.view {
+                                let _ = view.web.load_url(&secure);
+                            }
+                            tab.url = secure;
+                        }
+                        return;
+                    }
+                    None => format!("{INSECURE_URL}{url}"),
+                };
+                self.go_to(window_id, tab_id, next);
+            }
+            PageEvent::Source(url) => {
+                let zoom = self.settings.zoom_percent;
+                if let Some(tab) = self.tab_mut(tab_id) {
+                    if tab.url != url {
+                        leave_site(tab, &url);
+                        tab.url = url;
+                    }
+                    keep_zoom(tab, zoom);
+                }
+                self.tab_changed(window_id, tab_id);
+            }
+            PageEvent::History { back, forward } => {
+                if let Some(tab) = self.tab_mut(tab_id) {
+                    tab.can_go_back = back;
+                    tab.can_go_forward = forward;
+                }
+                self.push_tab(window_id, tab_id);
+            }
+            PageEvent::Audio(is_audible) => {
+                if let Some(tab) = self.tab_mut(tab_id) {
+                    tab.is_audible = is_audible;
+                }
+                self.push_tab(window_id, tab_id);
+                self.update_power_state();
+            }
+            PageEvent::Favicon(icon) => {
+                let icon = icon.filter(|u| is_valid_favicon_url(u));
+                if let (Some(tab), Some(icon)) = (self.tab_mut(tab_id), icon) {
+                    if tab.favicon.as_ref() != Some(&icon) && !tab.is_internal() {
+                        tab.favicon = Some(icon);
+                        self.push_tab(window_id, tab_id);
+                    }
+                }
+            }
+            PageEvent::Zoom(percent) => self.page_zoomed(window_id, tab_id, percent),
+            PageEvent::Fullscreen(on) => {
+                let changed = self
+                    .windows
+                    .get(&window_id)
+                    .is_some_and(|w| w.tabs.is_shown(tab_id) && w.page_fullscreen != on);
+                if changed {
+                    if on {
+                        self.focus_pane(window_id, tab_id);
+                    }
+                    if let Some(win) = self.windows.get_mut(&window_id) {
+                        win.page_fullscreen = on;
+                    }
+                    self.apply_fullscreen(window_id);
+                }
+            }
+            PageEvent::Found { total, active } => {
+                if self.active_tab_id(window_id) == Some(tab_id) {
+                    self.emit_to(window_id, &UiEvent::FindResult { active, total });
+                }
+            }
+            PageEvent::Blocked(kind) => self.count_blocked(window_id, tab_id, kind),
+            PageEvent::OpenLink { url, background } => {
+                // Without the engine's own checks, only ordinary addresses are safe.
+                if url.starts_with("https://") || url.starts_with("http://") {
+                    self.open_link(window_id, tab_id, url, !background);
+                }
+            }
+            PageEvent::OpenedWindow { url, background } => {
+                let adopted = self.spares.borrow_mut().adopted.pop_front();
+                if let Some(view) = adopted {
+                    self.prepare_adopted(window_id, &view);
+                    self.add_opened_window(window_id, tab_id, url, view, !background);
+                }
+                self.schedule_spare(window_id, SPARE_REFILL_DELAY);
+            }
+            PageEvent::CloseRequested => self.close_tab(window_id, tab_id),
+            PageEvent::Focused => {
+                self.focus_pane(window_id, tab_id);
+                self.emit_to(window_id, &UiEvent::PageFocused);
+            }
+            PageEvent::Login { page, hint } => {
+                self.handle_login_hint(window_id, tab_id, &page, hint);
+            }
+            PageEvent::Shortcut(shortcut) => self.handle_shortcut(window_id, shortcut, target),
+            PageEvent::DownloadOffered(offer) => {
+                self.download_came_from(window_id, tab_id, offer.id);
+                self.download_offered(window_id, offer);
+            }
+            PageEvent::PermissionAsked { id, origin, kind } => {
+                self.permission_asked(window_id, tab_id, id, origin, kind);
+            }
+            PageEvent::DownloadProgress(_) => {}
+        }
+    }
+
+    fn load_started(&mut self, window_id: WindowId, tab_id: TabId, url: String) {
+        self.withdraw_permissions(tab_id);
+        let zoom = self.settings.zoom_percent;
+        if let Some(tab) = self.tab_mut(tab_id) {
+            if let Some(view) = &tab.view {
+                view.web.stop_find();
+            }
+            tab.is_loading = true;
+            leave_site(tab, &url);
+            tab.url = url;
+            keep_zoom(tab, zoom);
+        }
+        self.tab_changed(window_id, tab_id);
+    }
+
+    fn load_finished(&mut self, window_id: WindowId, tab_id: TabId, url: String) {
+        let zoom = self.settings.zoom_percent;
+        let mut title = String::new();
+        if let Some(tab) = self.tab_mut(tab_id) {
+            tab.is_loading = false;
+            tab.upgraded_from = None;
+            tab.url.clone_from(&url);
+            keep_zoom(tab, zoom);
+            if let Some(view) = &tab.view {
+                view.web.use_white_background();
+                tab.can_go_back = view.web.can_go_back();
+                tab.can_go_forward = view.web.can_go_forward();
+                if !tab.is_internal() {
+                    let icon = view.web.favicon_uri();
+                    tab.favicon = icon
+                        .or_else(|| tab.favicon.take())
+                        .or_else(|| fallback_favicon_url(&url));
+                }
+            }
+            title.clone_from(&tab.title);
+        }
+        if let Some(tab) = self.windows.get(&window_id).and_then(|w| w.tabs.get(tab_id)) {
+            self.apply_addons_to(tab);
+        }
+        if !self.is_private(window_id) && origin_of(&url).is_some() {
+            if title.is_empty() {
+                title = config::extract_domain(&url).unwrap_or_else(|| url.clone());
+            }
+            if let Err(e) = self.storage.record_visit(&title, &url) {
+                log_error!("a visit could not be recorded: {e}");
+            }
+        }
+        self.session_dirty.set(true);
+        self.flush_stats();
+        self.tab_changed(window_id, tab_id);
+    }
+
+    /// The page zoomed itself, for example with Ctrl and the mouse wheel.
+    fn page_zoomed(&mut self, window_id: WindowId, tab_id: TabId, percent: u16) {
+        let wanted = self.settings.zoom_percent;
+        let Some(win) = self.windows.get(&window_id) else {
+            return;
+        };
+        let Some(tab) = win.tabs.get(tab_id).filter(|_| win.tabs.is_shown(tab_id)) else {
+            return;
+        };
+        if tab.is_loading && percent == 100 {
+            // The engine resets the zoom on its way to another site.
+            keep_zoom(tab, wanted);
+        } else if percent != wanted {
+            self.update_settings(window_id, &serde_json::json!({ "zoom_percent": percent }));
+        }
+    }
+
+    pub(super) fn tab_changed(&self, window_id: WindowId, tab_id: TabId) {
+        self.session_dirty.set(true);
+        if self.active_tab_id(window_id) == Some(tab_id) {
+            // The bookmark star depends on the address as well.
+            self.push_tabs(window_id);
+            self.push_active_shields(window_id);
+        } else {
+            self.push_tab(window_id, tab_id);
+        }
+    }
+
+    // ---- Commands for the active page ----------------------------------------------
+
+    pub(super) fn reload(&mut self, window_id: WindowId, without_cache: bool) {
+        let Some(win) = self.windows.get_mut(&window_id) else {
+            return;
+        };
+        let Some(tab) = win.tabs.active_tab_mut() else {
+            return;
+        };
+        tab.shields_blocked = 0;
+        match &tab.view {
+            Some(view) if without_cache => view.web.hard_reload(),
+            Some(view) => {
+                let _ = view.web.reload();
+            }
+            None => {}
+        }
+    }
+
+    pub(super) fn go_through_history(&self, window_id: WindowId, back: bool) {
+        if let Some(web) = self.active_view(window_id) {
+            let _ = if back { web.go_back() } else { web.go_forward() };
+        }
+    }
+
+    pub(super) fn stop_loading(&mut self, window_id: WindowId) {
+        let Some(win) = self.windows.get_mut(&window_id) else {
+            return;
+        };
+        if let Some(tab) = win.tabs.active_tab_mut() {
+            tab.is_loading = false;
+            tab.upgraded_from = None;
+            if let Some(view) = &tab.view {
+                view.web.stop();
+            }
+            let tab_id = tab.id;
+            self.push_tab(window_id, tab_id);
+        }
+    }
+
+    /// The small built-in tools that run as scripts in the page.
+    pub(super) fn apply_addons(&self) {
+        for tab in self.windows.values().flat_map(|w| w.tabs.iter()) {
+            self.apply_addons_to(tab);
+        }
+    }
+
+    fn apply_addons_to(&self, tab: &TabState) {
+        if let Some(view) = tab.view.as_ref().filter(|_| origin_of(&tab.url).is_some()) {
+            let enabled = &self.settings.enabled_builtin_extensions;
+            let script = webview::builtin_extensions_sync_script(enabled, &tab.url);
+            let _ = view.web.evaluate_script(&script);
+        }
+    }
+}
+
+fn leave_site(tab: &mut TabState, next: &str) {
+    if config::extract_domain(&tab.url) != config::extract_domain(next) {
+        tab.shields_blocked = 0;
+        tab.favicon = None;
+    }
+}
+
+/// The engine goes back to 100% whenever a page of another site loads.
+fn keep_zoom(tab: &TabState, zoom_percent: u16) {
+    if let Some(view) = tab.view.as_ref().filter(|_| zoom_percent != 100) {
+        view.web.set_zoom(zoom_percent);
+    }
+}

@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 
 use url::{form_urlencoded, Url};
 
-use crate::types::{SearchEngine, NEWTAB_URL, SETTINGS_URL};
+use crate::profiles::{Registry, DEFAULT_ID};
+use crate::types::{SearchEngine, SearchKeyword, NEWTAB_URL, SETTINGS_URL};
 
 const APP_DIR_NAME: &str = "brave-rust";
 pub const MAX_WALLPAPER_BYTES: usize = 8 * 1024 * 1024; // 8 MiB
@@ -10,8 +11,17 @@ pub const MAX_WALLPAPER_BYTES: usize = 8 * 1024 * 1024; // 8 MiB
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppConfig {
     pub portable: bool,
+    /// Folder shared by all profiles.
+    pub root_dir: PathBuf,
+    /// The current profile's own folder.
     pub data_dir: PathBuf,
+    pub profile: String,
     pub startup_urls: Vec<String>,
+    pub new_private_window: bool,
+    /// Bring the open tabs back, whatever the startup setting says.
+    pub restore_session: bool,
+    /// Process that must be gone before this one may start.
+    pub wait_for: Option<u32>,
 }
 
 impl AppConfig {
@@ -27,21 +37,46 @@ impl AppConfig {
         S: AsRef<str>,
     {
         let mut portable = false;
+        let mut profile = None;
         let mut startup_urls = Vec::new();
+        let mut new_private_window = false;
+        let mut restore_session = false;
+        let mut wait_for = None;
         for arg in args {
             let value = arg.as_ref();
-            if value == "--portable" {
-                portable = true;
-            } else if value.starts_with('-') {
-                // Ignore other flags such as `--new-window` or unknown options.
-                continue;
-            } else if let Some(url) = parse_startup_url(value) {
-                startup_urls.push(url);
+            if let Some(id) = value.strip_prefix("--profile=") {
+                profile = Some(id.to_string());
+            } else if let Some(pid) = value.strip_prefix("--wait-for=") {
+                wait_for = pid.parse().ok();
+            } else {
+                match value {
+                    "--portable" => portable = true,
+                    "--private" => new_private_window = true,
+                    "--restore" => restore_session = true,
+                    // Unknown flags are ignored rather than searched for.
+                    _ if value.starts_with('-') => {}
+                    _ => startup_urls.extend(parse_startup_url(value)),
+                }
             }
         }
-        let mut cfg = Self::with_portable(portable);
-        cfg.startup_urls = startup_urls;
-        cfg
+        let cfg = Self::with_portable(portable);
+        let profiles = Registry::new(&cfg.root_dir);
+        let profile = profile
+            .filter(|id| profiles.get(id).is_some())
+            .unwrap_or_else(|| profiles.last_used());
+        Self {
+            data_dir: profiles.data_dir(&profile),
+            profile,
+            startup_urls,
+            new_private_window,
+            restore_session,
+            wait_for,
+            ..cfg
+        }
+    }
+
+    pub fn profiles(&self) -> Registry {
+        Registry::new(&self.root_dir)
     }
 
     /// Build config for either portable (`./data`) or standard (`%LOCALAPPDATA%\brave-rust`) mode.
@@ -57,8 +92,13 @@ impl AppConfig {
         };
         Self {
             portable,
+            root_dir: data_dir.clone(),
             data_dir,
+            profile: DEFAULT_ID.to_string(),
             startup_urls: Vec::new(),
+            new_private_window: false,
+            restore_session: false,
+            wait_for: None,
         }
     }
 
@@ -80,9 +120,14 @@ impl AppConfig {
         self.data_dir.join("webview2")
     }
 
-    /// Path to cached binary adblock engine snapshot (`adblock.dat`).
+    /// Compiled filter lists. They hold nothing personal, so profiles share them.
     pub fn adblock_cache_path(&self) -> PathBuf {
-        self.data_dir.join("adblock.dat")
+        self.root_dir.join("adblock.dat")
+    }
+
+    /// Extensions installed from the web store, unpacked.
+    pub fn extensions_dir(&self) -> PathBuf {
+        self.data_dir.join("extensions")
     }
 
     /// Directory storing user-uploaded custom wallpapers.
@@ -235,6 +280,23 @@ pub fn detect_wallpaper_format(bytes: &[u8]) -> Option<(&'static str, &'static s
     None
 }
 
+pub fn encode_base64(data: &[u8]) -> String {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let at = |i: usize| u32::from(chunk.get(i).copied().unwrap_or(0));
+        let bits = at(0) << 16 | at(1) << 8 | at(2);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(char::from(DIGITS[(bits >> (18 - 6 * i) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
 /// Zero-dependency RFC 4648 standard base64 decoder with optional `data:...;base64,` prefix stripping
 /// and early decoded-size limit enforcement.
 pub fn decode_base64_image(input: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
@@ -330,6 +392,11 @@ pub fn build_search_url(query: &str, engine: &SearchEngine) -> String {
         SearchEngine::Brave => format!("https://search.brave.com/search?q={encoded}"),
         SearchEngine::DuckDuckGo => format!("https://duckduckgo.com/?q={encoded}"),
         SearchEngine::Google => format!("https://www.google.com/search?q={encoded}"),
+        SearchEngine::Bing => format!("https://www.bing.com/search?q={encoded}"),
+        SearchEngine::Ecosia => format!("https://www.ecosia.org/search?q={encoded}"),
+        SearchEngine::Startpage => {
+            format!("https://www.startpage.com/sp/search?query={encoded}")
+        }
         SearchEngine::Custom(template) => {
             if template.contains("{query}") {
                 template.replace("{query}", &encoded)
@@ -340,6 +407,16 @@ pub fn build_search_url(query: &str, engine: &SearchEngine) -> String {
             }
         }
     }
+}
+
+/// `w rust` becomes a Wikipedia search when `w` is one of the user's keywords.
+pub fn keyword_search(input: &str, keywords: &[SearchKeyword]) -> Option<String> {
+    let (word, query) = input.trim().split_once(char::is_whitespace)?;
+    let keyword = keywords
+        .iter()
+        .find(|k| k.keyword.eq_ignore_ascii_case(word))?;
+    let encoded: String = form_urlencoded::byte_serialize(query.trim().as_bytes()).collect();
+    Some(keyword.url.replace("{query}", &encoded))
 }
 
 /// Normalize raw omnibox input into a navigable URL or search query URL.
@@ -609,6 +686,10 @@ mod tests {
 
     #[test]
     fn base64_and_wallpaper_validation_roundtrip() {
+        for text in ["a", "ab", "abc", "\u{fb}\u{ff}~~"] {
+            let encoded = encode_base64(text.as_bytes());
+            assert_eq!(decode_base64_image(&encoded, 99).unwrap(), text.as_bytes());
+        }
         // Minimal valid magic headers for PNG, JPEG, WEBP
         // PNG: 89 50 4E 47 0D 0A 1A 0A -> iVBORw0KGgo=
         let png = decode_base64_image("data:image/png;base64,iVBORw0KGgo=", 1024).unwrap();
@@ -644,9 +725,8 @@ mod tests {
             std::process::id()
         ));
         let cfg = AppConfig {
-            portable: true,
             data_dir: tmp_dir.clone(),
-            startup_urls: Vec::new(),
+            ..AppConfig::from_args_iter(["--portable"])
         };
         assert!(cfg.save_custom_wallpaper("PHN2Zz48L3N2Zz4=").is_err());
 

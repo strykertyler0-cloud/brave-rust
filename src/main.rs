@@ -6,7 +6,7 @@ use brave_rust::config::AppConfig;
 fn main() {
     let config = AppConfig::from_args();
     if let Err(err) = app::run(config) {
-        eprintln!("brave-rust failed to start: {err}");
+        brave_rust::log_error!("brave-rust failed to start: {err}");
         std::process::exit(1);
     }
 }

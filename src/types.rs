@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+pub use crate::settings::*;
+
 /// Shared layout constants (logical px). `chrome.css` declares the same values so
 /// the page WebView and the browser UI always line up.
 pub const TOOLBAR_HEIGHT: u32 = 44;
@@ -19,6 +21,26 @@ pub struct WindowId(pub u64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TabId(pub u64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct GroupId(pub u64);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabGroup {
+    pub id: GroupId,
+    pub name: String,
+    pub color: String,
+    #[serde(default)]
+    pub collapsed: bool,
+}
+
+/// Two tabs shown side by side. `ratio` is the left one's share, in thousandths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Split<T> {
+    pub left: T,
+    pub right: T,
+    pub ratio: u16,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -40,6 +62,8 @@ pub struct TabSummary {
     pub is_audible: bool,
     pub is_muted: bool,
     pub is_pinned: bool,
+    pub is_locked: bool,
+    pub group: Option<GroupId>,
     pub can_go_back: bool,
     pub can_go_forward: bool,
     pub sleep_state: TabSleepState,
@@ -80,214 +104,6 @@ pub struct AutocompleteSuggestion {
     pub score: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(tag = "kind", content = "url_template", rename_all = "snake_case")]
-pub enum SearchEngine {
-    Brave,
-    DuckDuckGo,
-    #[default]
-    Google,
-    Custom(String),
-}
-
-impl SearchEngine {
-    pub fn display_name(&self) -> &str {
-        match self {
-            SearchEngine::Brave => "Brave Search",
-            SearchEngine::DuckDuckGo => "DuckDuckGo",
-            SearchEngine::Google => "Google",
-            SearchEngine::Custom(_) => "Custom",
-        }
-    }
-}
-
-fn default_wallpaper_preset() -> String {
-    "dusk".to_string()
-}
-
-fn default_wallpaper_dim() -> u8 {
-    30
-}
-
-fn default_theme() -> String {
-    "system".to_string()
-}
-
-fn default_accent() -> String {
-    "iris".to_string()
-}
-
-fn default_tab_layout() -> String {
-    "top".to_string()
-}
-
-fn default_startup_mode() -> String {
-    "newtab".to_string()
-}
-
-fn default_zoom_percent() -> u16 {
-    100
-}
-
-fn default_builtin_extensions() -> Vec<String> {
-    vec!["cookie-blocker".to_string()]
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AppSettings {
-    pub search_engine: SearchEngine,
-    pub https_upgrade_enabled: bool,
-    pub shields_enabled_default: bool,
-    pub memory_saver_enabled: bool,
-    pub suspend_after_secs: u64,
-    pub unload_after_secs: u64,
-    #[serde(alias = "max_live_tabs")]
-    pub max_loaded_tabs: usize,
-    #[serde(default = "default_wallpaper_preset")]
-    pub wallpaper_preset: String,
-    #[serde(default)]
-    pub custom_wallpaper_file: Option<String>,
-    #[serde(default = "default_wallpaper_dim")]
-    pub wallpaper_dim: u8,
-    /// `system`, `light` or `dark`.
-    #[serde(default = "default_theme")]
-    pub theme: String,
-    /// `iris`, `oxide`, `amber`, `fern`, `tide` or `plum`.
-    #[serde(default = "default_accent")]
-    pub accent: String,
-    /// `vertical` (tabs in a left sidebar) or `top`.
-    #[serde(default = "default_tab_layout")]
-    pub tab_layout: String,
-    #[serde(default)]
-    pub sidebar_collapsed: bool,
-    /// `newtab`, or `restore` to reopen the previous session on launch.
-    #[serde(default = "default_startup_mode")]
-    pub startup_mode: String,
-    #[serde(default = "default_zoom_percent")]
-    pub zoom_percent: u16,
-    #[serde(default = "default_builtin_extensions")]
-    pub enabled_builtin_extensions: Vec<String>,
-    #[serde(default = "default_true")]
-    pub offer_to_save_passwords: bool,
-    #[serde(default = "default_true")]
-    pub show_bookmarks_bar: bool,
-    #[serde(default = "default_true")]
-    pub fingerprint_protection: bool,
-    /// Which release's defaults these settings were last brought up to.
-    #[serde(default)]
-    pub defaults_version: u8,
-}
-
-const DEFAULTS_VERSION: u8 = 4;
-
-fn default_true() -> bool {
-    true
-}
-
-impl Default for AppSettings {
-    fn default() -> Self {
-        Self {
-            search_engine: SearchEngine::Google,
-            https_upgrade_enabled: true,
-            shields_enabled_default: true,
-            memory_saver_enabled: true,
-            suspend_after_secs: 300,
-            unload_after_secs: 3600,
-            max_loaded_tabs: 12,
-            wallpaper_preset: default_wallpaper_preset(),
-            custom_wallpaper_file: None,
-            wallpaper_dim: default_wallpaper_dim(),
-            theme: default_theme(),
-            accent: default_accent(),
-            tab_layout: default_tab_layout(),
-            sidebar_collapsed: false,
-            startup_mode: default_startup_mode(),
-            zoom_percent: default_zoom_percent(),
-            enabled_builtin_extensions: default_builtin_extensions(),
-            offer_to_save_passwords: true,
-            show_bookmarks_bar: true,
-            fingerprint_protection: true,
-            defaults_version: DEFAULTS_VERSION,
-        }
-    }
-}
-
-impl AppSettings {
-    /// Clamp numeric/enum fields into valid safe ranges.
-    pub fn sanitize(&mut self) {
-        self.wallpaper_dim = self.wallpaper_dim.min(80);
-        self.zoom_percent = self.zoom_percent.clamp(50, 200);
-        self.max_loaded_tabs = self.max_loaded_tabs.clamp(1, 50);
-        if self.defaults_version < DEFAULTS_VERSION {
-            // 0.4 has a new look and keeps tabs loaded for longer, so that going
-            // back to one does not load it again.
-            let new = Self::default();
-            self.tab_layout = new.tab_layout;
-            if self.accent == "oxide" {
-                self.accent = new.accent;
-            }
-            self.suspend_after_secs = new.suspend_after_secs;
-            self.unload_after_secs = new.unload_after_secs;
-            self.max_loaded_tabs = new.max_loaded_tabs;
-            if matches!(self.wallpaper_preset.as_str(), "none" | "aurora" | "minimal") {
-                self.wallpaper_preset = new.wallpaper_preset;
-            }
-            self.defaults_version = DEFAULTS_VERSION;
-        }
-        // Presets were renamed in 0.3; map the old names so upgrades keep their look.
-        let renamed = match self.wallpaper_preset.as_str() {
-            "aurora" | "minimal" => Some("none"),
-            "sunset" => Some("dusk"),
-            "midnight" => Some("tide"),
-            "emerald" => Some("moss"),
-            "sakura" => Some("clay"),
-            _ => None,
-        };
-        if let Some(name) = renamed {
-            self.wallpaper_preset = name.to_string();
-        }
-        if !matches!(
-            self.wallpaper_preset.as_str(),
-            "none" | "dusk" | "tide" | "moss" | "clay" | "custom"
-        ) {
-            self.wallpaper_preset = default_wallpaper_preset();
-        }
-        if !matches!(self.theme.as_str(), "system" | "light" | "dark") {
-            self.theme = default_theme();
-        }
-        if !matches!(
-            self.accent.as_str(),
-            "iris" | "oxide" | "amber" | "fern" | "tide" | "plum"
-        ) {
-            self.accent = default_accent();
-        }
-        if !matches!(self.tab_layout.as_str(), "vertical" | "top") {
-            self.tab_layout = default_tab_layout();
-        }
-        if !matches!(self.startup_mode.as_str(), "newtab" | "restore") {
-            self.startup_mode = default_startup_mode();
-        }
-    }
-
-    pub fn uses_vertical_tabs(&self) -> bool {
-        self.tab_layout == "vertical"
-    }
-
-    /// Overlay a partial JSON object on these settings. Unknown keys are ignored;
-    /// a patch with a wrongly typed value is rejected as a whole.
-    pub fn merged_with(&self, patch: &serde_json::Value) -> Option<Self> {
-        let mut base = serde_json::to_value(self).ok()?;
-        let target = base.as_object_mut()?;
-        for (key, value) in patch.as_object()? {
-            target.insert(key.clone(), value.clone());
-        }
-        let mut merged: Self = serde_json::from_value(base).ok()?;
-        merged.sanitize();
-        Some(merged)
-    }
-}
-
 /// One tab of a saved session. Private windows are never recorded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionTab {
@@ -297,13 +113,73 @@ pub struct SessionTab {
     pub favicon: Option<String>,
     #[serde(default)]
     pub is_pinned: bool,
+    #[serde(default)]
+    pub is_locked: bool,
+    #[serde(default)]
+    pub group: Option<GroupId>,
 }
 
+/// `active` and `splits` refer to tabs by their position.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionWindow {
     pub tabs: Vec<SessionTab>,
     #[serde(default)]
     pub active: usize,
+    #[serde(default)]
+    pub groups: Vec<TabGroup>,
+    #[serde(default)]
+    pub splits: Vec<Split<usize>>,
+}
+
+/// A session the user saved under a name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedSession {
+    pub id: i64,
+    pub name: String,
+    pub created_at: i64,
+    pub tabs: usize,
+    pub windows: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClosedTabInfo {
+    pub index: usize,
+    pub title: String,
+    pub url: String,
+    pub favicon: Option<String>,
+}
+
+/// What one tab costs. Tabs of the same site can share a process.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TabResources {
+    pub tab_id: TabId,
+    pub memory_mb: f32,
+    pub cpu_percent: f32,
+    pub shared_with: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProcessResources {
+    pub kind: String,
+    pub memory_mb: f32,
+    pub cpu_percent: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileInfo {
+    pub id: String,
+    pub name: String,
+    pub avatar: String,
+    pub color: String,
+    pub is_current: bool,
+    pub is_running: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SitePermission {
+    pub origin: String,
+    pub kind: String,
+    pub allowed: bool,
 }
 
 /// A saved login without its password.
@@ -349,8 +225,46 @@ pub struct DownloadItem {
     pub url: String,
     pub save_path: String,
     pub received_bytes: u64,
+    /// 0 when the server did not say.
     pub total_bytes: u64,
-    pub state: String,
+    pub state: DownloadState,
+    /// Why it failed, or what to consider before it starts.
+    pub note: Option<String>,
+    pub category: String,
+    pub added_at: i64,
+    /// The finished file is still where it was saved.
+    pub exists: bool,
+    pub bytes_per_second: u64,
+    pub seconds_left: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DownloadState {
+    /// Waiting for the user to confirm it.
+    Asking,
+    /// Waiting for other downloads to finish.
+    Queued,
+    InProgress,
+    Paused,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DownloadAction {
+    /// Go ahead with a download that is waiting for confirmation.
+    Accept,
+    Pause,
+    Resume,
+    Cancel,
+    Retry,
+    Open,
+    Show,
+    /// Take it off the list; the file stays.
+    Remove,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -362,6 +276,27 @@ pub struct ExtensionInfo {
     pub enabled: bool,
     pub is_builtin: bool,
     pub path: Option<String>,
+    /// Where it came from: `builtin`, `store`, `file` or `folder`.
+    pub source: String,
+    /// `data:` address of its icon.
+    pub icon: Option<String>,
+    pub has_popup: bool,
+    pub has_options: bool,
+    /// What it may do, in plain words.
+    pub permissions: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Weather {
+    pub place: String,
+    pub temperature: f32,
+    pub feels_like: f32,
+    pub code: u16,
+    pub is_day: bool,
+    pub high: f32,
+    pub low: f32,
+    /// `(ISO date, code, high, low)` for the days after today.
+    pub days: Vec<(String, u16, f32, f32)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
@@ -399,13 +334,14 @@ impl ShieldStats {
 pub enum SidePanelKind {
     #[default]
     None,
+    Tabs,
     Bookmarks,
     History,
     Downloads,
 }
 
 /// Commands sent from Chrome UI / New Tab Page to Rust via `window.ipc.postMessage(JSON.stringify(cmd))`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum IpcCommand {
     // Window controls
@@ -444,6 +380,92 @@ pub enum IpcCommand {
     MoveTab {
         tab_id: TabId,
         to_index: usize,
+        /// The group it lands in.
+        #[serde(default)]
+        group: Option<GroupId>,
+    },
+    MoveTabToNewWindow {
+        tab_id: TabId,
+    },
+    ToggleLockTab {
+        tab_id: TabId,
+    },
+    SleepTab {
+        tab_id: TabId,
+    },
+    CreateGroup {
+        tab_ids: Vec<TabId>,
+        #[serde(default)]
+        name: String,
+        color: String,
+    },
+    UpdateGroup {
+        group: TabGroup,
+    },
+    MoveGroup {
+        group_id: GroupId,
+        to_index: usize,
+    },
+    /// `None` takes the tab out of its group.
+    SetTabGroup {
+        tab_id: TabId,
+        #[serde(default)]
+        group_id: Option<GroupId>,
+    },
+    Ungroup {
+        group_id: GroupId,
+    },
+    CloseGroup {
+        group_id: GroupId,
+    },
+    /// Show another tab, or a new one, beside the active one.
+    SplitWith {
+        #[serde(default)]
+        tab_id: Option<TabId>,
+    },
+    Unsplit,
+    SwapSplit,
+    SetSplitRatio {
+        ratio: u16,
+    },
+    CloseDuplicateTabs,
+    ReopenClosed {
+        index: usize,
+    },
+    /// The tab panel wants its closed tabs and saved sessions.
+    ListTabHistory,
+    SaveSession {
+        name: String,
+    },
+    OpenSavedSession {
+        id: i64,
+    },
+    DeleteSavedSession {
+        id: i64,
+    },
+    CaptureTab {
+        tab_id: TabId,
+    },
+    ListTabResources,
+
+    // Profiles
+    ListProfiles,
+    OpenProfile {
+        id: String,
+    },
+    CreateProfile {
+        name: String,
+        avatar: String,
+        color: String,
+    },
+    UpdateProfile {
+        id: String,
+        name: String,
+        avatar: String,
+        color: String,
+    },
+    DeleteProfile {
+        id: String,
     },
     CloseOtherTabs {
         tab_id: TabId,
@@ -480,6 +502,39 @@ pub enum IpcCommand {
         domain: String,
         enabled: bool,
     },
+
+    // Site permissions and security
+    AnswerPermission {
+        id: u64,
+        allow: bool,
+        remember: bool,
+    },
+    ListSitePermissions,
+    /// `None` goes back to asking.
+    SetSitePermission {
+        origin: String,
+        kind: String,
+        #[serde(default)]
+        allowed: Option<bool>,
+    },
+    /// Delete the active site's cookies and stored data.
+    ClearSiteData,
+    /// Open an address without encryption after the warning page.
+    OpenInsecure {
+        url: String,
+    },
+    /// Restart to apply engine settings, bringing the open tabs back.
+    RestartBrowser,
+    /// The settings page waits for a key combination, so none may run a command.
+    RecordKeys {
+        on: bool,
+    },
+
+    // New tab page
+    FindPlace {
+        query: String,
+    },
+    RefreshWeather,
 
     // Bookmarks
     AddBookmark {
@@ -545,15 +600,37 @@ pub enum IpcCommand {
     // Downloads
     ListDownloads,
     ClearDownloads,
-    OpenDownloadFolder {
-        path: String,
+    ControlDownload {
+        id: u64,
+        action: DownloadAction,
     },
+    PickDownloadDir,
 
     // Extensions
     ListExtensions,
     LoadUnpackedExtension {
         #[serde(default)]
         path: Option<String>,
+    },
+    /// Fetch an extension by its web store address or ID.
+    InstallExtension {
+        source: String,
+    },
+    InstallExtensionFile,
+    /// The user's answer to the list of permissions.
+    AnswerInstall {
+        accept: bool,
+    },
+    UpdateExtensions,
+    OpenExtensionPopup {
+        id: String,
+        /// Right edge and top of the popup, in window CSS px.
+        x: f64,
+        y: f64,
+    },
+    CloseExtensionPopup,
+    OpenExtensionOptions {
+        id: String,
     },
     ToggleExtension {
         id: String,
@@ -616,6 +693,8 @@ pub enum UiEvent {
         is_private: bool,
         is_maximized: bool,
         tabs: Vec<TabSummary>,
+        groups: Vec<TabGroup>,
+        splits: Vec<Split<TabId>>,
         active_tab_id: Option<TabId>,
         side_panel: SidePanelKind,
         stats: ShieldStats,
@@ -623,10 +702,15 @@ pub enum UiEvent {
         is_portable: bool,
         data_dir: String,
         version: String,
+        engine: String,
         is_current_bookmarked: bool,
+        /// `(id, label, default keys)` of every keyboard shortcut.
+        shortcuts: Vec<(String, String, Vec<String>)>,
     },
     TabsUpdated {
         tabs: Vec<TabSummary>,
+        groups: Vec<TabGroup>,
+        splits: Vec<Split<TabId>>,
         active_tab_id: Option<TabId>,
         is_current_bookmarked: bool,
     },
@@ -659,6 +743,51 @@ pub enum UiEvent {
     },
     SettingsUpdated {
         settings: AppSettings,
+        /// Some of them wait for the browser to start again.
+        restart_needed: bool,
+    },
+    TabHistory {
+        closed: Vec<ClosedTabInfo>,
+        sessions: Vec<SavedSession>,
+    },
+    TabCaptured {
+        tab_id: TabId,
+        image: String,
+    },
+    TabResources {
+        tabs: Vec<TabResources>,
+        other: Vec<ProcessResources>,
+    },
+    Profiles {
+        profiles: Vec<ProfileInfo>,
+    },
+    AskPermission {
+        id: u64,
+        origin: String,
+        kind: String,
+    },
+    /// The page that asked has gone.
+    PermissionWithdrawn {
+        id: u64,
+    },
+    SitePermissions {
+        entries: Vec<SitePermission>,
+    },
+    Places {
+        query: String,
+        places: Vec<WeatherPlace>,
+    },
+    WeatherUpdated {
+        weather: Option<Weather>,
+        error: Option<String>,
+    },
+    AskInstall {
+        extension: Box<ExtensionInfo>,
+    },
+    DownloadFinished {
+        id: u64,
+        filename: String,
+        ok: bool,
     },
     WindowStateChanged {
         is_maximized: bool,
@@ -694,6 +823,7 @@ pub enum UiEvent {
     OpenCommandPalette,
     NtpData {
         frequent: Vec<HistoryEntry>,
+        recent: Vec<HistoryEntry>,
         /// Tabs that can be brought back from the previous run.
         restorable_tabs: usize,
     },
@@ -735,47 +865,6 @@ pub enum UiEvent {
         update: bool,
     },
     FocusOmnibox,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn settings_patch_changes_only_named_keys_and_sanitizes() {
-        let base = AppSettings::default();
-        let patch =
-            serde_json::json!({"theme": "dark", "accent": "neon", "sidebar_collapsed": true});
-        let merged = base.merged_with(&patch).unwrap();
-        assert_eq!(merged.theme, "dark");
-        assert_eq!(merged.accent, "iris", "unknown accents fall back");
-        assert!(merged.sidebar_collapsed);
-        assert_eq!(merged.max_loaded_tabs, base.max_loaded_tabs);
-
-        assert!(base
-            .merged_with(&serde_json::json!({"zoom_percent": "big"}))
-            .is_none());
-        assert!(base.merged_with(&serde_json::json!([1])).is_none());
-    }
-
-    #[test]
-    fn renamed_wallpapers_map_to_new_presets() {
-        for (old, new) in [
-            ("aurora", "none"),
-            ("minimal", "none"),
-            ("sunset", "dusk"),
-            ("midnight", "tide"),
-            ("emerald", "moss"),
-            ("sakura", "clay"),
-            ("custom", "custom"),
-            ("bogus", "dusk"),
-        ] {
-            let mut s = AppSettings {
-                wallpaper_preset: old.to_string(),
-                ..AppSettings::default()
-            };
-            s.sanitize();
-            assert_eq!(s.wallpaper_preset, new, "{old}");
-        }
-    }
+    /// The user clicked into a page.
+    PageFocused,
 }

@@ -196,7 +196,7 @@ pub fn refresh_if_stale(cache_path: &Path, engine: &ShieldsEngine) {
 /// the fly, compiles into a network-only `Engine`, and immediately drops all
 /// raw text buffers before serializing the compact `.dat` snapshot.
 pub fn refresh_lists_blocking(cache_path: &Path, engine: &ShieldsEngine) -> Result<(), String> {
-    let agent = build_agent();
+    let agent = crate::net::agent(FETCH_TIMEOUT);
 
     let compiled = {
         let opts = network_only_parse_options();
@@ -219,23 +219,6 @@ pub fn refresh_lists_blocking(cache_path: &Path, engine: &ShieldsEngine) -> Resu
     let _ = save_engine_to_cache(cache_path, &compiled);
     engine.swap_engine(compiled);
     Ok(())
-}
-
-fn build_agent_config() -> ureq::config::Config {
-    let tls_config = ureq::tls::TlsConfig::builder()
-        .provider(ureq::tls::TlsProvider::NativeTls)
-        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-        .build();
-
-    ureq::Agent::config_builder()
-        .timeout_global(Some(FETCH_TIMEOUT))
-        .user_agent(concat!("brave-rust/", env!("CARGO_PKG_VERSION")))
-        .tls_config(tls_config)
-        .build()
-}
-
-fn build_agent() -> ureq::Agent {
-    ureq::Agent::new_with_config(build_agent_config())
 }
 
 /// Stream a remote filter list line-by-line, discarding empty/comment/header
@@ -351,17 +334,6 @@ mod tests {
 
         let _ = fs::remove_file(&cache_path);
         let _ = fs::remove_dir(&tmp_dir);
-    }
-
-    #[test]
-    fn http_agent_uses_native_tls_provider() {
-        let cfg = build_agent_config();
-        assert_eq!(cfg.tls_config().provider(), ureq::tls::TlsProvider::NativeTls);
-        assert!(matches!(
-            cfg.tls_config().root_certs(),
-            ureq::tls::RootCerts::PlatformVerifier
-        ));
-        let _agent = build_agent();
     }
 
     #[test]

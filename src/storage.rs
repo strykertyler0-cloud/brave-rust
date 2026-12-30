@@ -6,13 +6,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rusqlite::{params, Connection, OptionalExtension, Result};
 
 use crate::types::{
-    AppSettings, AutocompleteSource, AutocompleteSuggestion, Bookmark, HistoryEntry, SavedLogin,
-    SessionWindow, ShieldStats,
+    AppSettings, AutocompleteSource, AutocompleteSuggestion, Bookmark, DownloadItem, DownloadState,
+    HistoryEntry, SavedLogin, SavedSession, SessionWindow, ShieldStats, SitePermission,
 };
 
 const DEFAULT_BOOKMARK_FOLDER: &str = "Bookmarks Bar";
 const SETTINGS_KEY: &str = "app_settings";
 const SESSION_KEY: &str = "last_session";
+/// Raise this together with a step in `migrate` when a table's columns change.
+const SCHEMA_VERSION: i64 = 5;
+const MAX_DOWNLOADS: i64 = 500;
 
 pub struct Storage {
     conn: Connection,
@@ -111,8 +114,213 @@ impl Storage {
                 enabled INTEGER NOT NULL DEFAULT 1,
                 added_at INTEGER NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS downloads (
+                id INTEGER PRIMARY KEY,
+                url TEXT NOT NULL,
+                path TEXT NOT NULL,
+                received INTEGER NOT NULL,
+                total INTEGER NOT NULL,
+                state TEXT NOT NULL,
+                note TEXT,
+                added_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS site_permissions (
+                origin TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                allowed INTEGER NOT NULL,
+                PRIMARY KEY (origin, kind)
+            );
+            CREATE TABLE IF NOT EXISTS saved_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                data TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
             ",
-        )
+        )?;
+        self.migrate()
+    }
+
+    /// Every table so far is created whole, so there is nothing to convert yet. The
+    /// number is recorded so that a later version can tell what it is looking at.
+    fn migrate(&self) -> Result<()> {
+        let found: i64 = self
+            .conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if found < SCHEMA_VERSION {
+            self.conn
+                .pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        }
+        Ok(())
+    }
+
+    // -------------------------------------------------------------------------
+    // Downloads
+    // -------------------------------------------------------------------------
+
+    /// Newest first. One that was still running when the browser stopped has failed.
+    pub fn list_downloads(&self) -> Result<Vec<DownloadItem>> {
+        self.conn
+            .prepare_cached(
+                "SELECT id, url, path, received, total, state, note, added_at
+                 FROM downloads ORDER BY added_at DESC, id DESC",
+            )?
+            .query_map([], |row| {
+                let save_path: String = row.get(2)?;
+                let path = Path::new(&save_path);
+                let state = match row.get::<_, String>(5)?.as_str() {
+                    "completed" => DownloadState::Completed,
+                    "cancelled" => DownloadState::Cancelled,
+                    _ => DownloadState::Failed,
+                };
+                Ok(DownloadItem {
+                    id: row.get::<_, i64>(0)? as u64,
+                    filename: crate::downloads::file_name(path),
+                    category: crate::downloads::category(path).to_string(),
+                    url: row.get(1)?,
+                    received_bytes: row.get::<_, i64>(3)? as u64,
+                    total_bytes: row.get::<_, i64>(4)? as u64,
+                    note: row.get(6)?,
+                    added_at: row.get(7)?,
+                    exists: state == DownloadState::Completed && path.is_file(),
+                    state,
+                    save_path,
+                    bytes_per_second: 0,
+                    seconds_left: None,
+                })
+            })?
+            .collect()
+    }
+
+    pub fn save_download(&self, item: &DownloadItem) -> Result<()> {
+        let state = match item.state {
+            DownloadState::Completed => "completed",
+            DownloadState::Cancelled => "cancelled",
+            DownloadState::Failed => "failed",
+            _ => "unfinished",
+        };
+        let note = match item.state {
+            DownloadState::Failed => item.note.as_deref(),
+            DownloadState::Completed | DownloadState::Cancelled => None,
+            _ => Some("The browser was closed"),
+        };
+        self.conn
+            .prepare_cached(
+                "INSERT OR REPLACE INTO downloads
+                 (id, url, path, received, total, state, note, added_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?
+            .execute(params![
+                item.id as i64,
+                item.url,
+                item.save_path,
+                item.received_bytes as i64,
+                item.total_bytes as i64,
+                state,
+                note,
+                item.added_at,
+            ])?;
+        self.conn
+            .prepare_cached(
+                "DELETE FROM downloads WHERE id NOT IN
+                 (SELECT id FROM downloads ORDER BY added_at DESC, id DESC LIMIT ?1)",
+            )?
+            .execute([MAX_DOWNLOADS])
+            .map(drop)
+    }
+
+    pub fn delete_download(&self, id: u64) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM downloads WHERE id = ?1", [id as i64])
+            .map(drop)
+    }
+
+    // -------------------------------------------------------------------------
+    // Site permissions
+    // -------------------------------------------------------------------------
+
+    pub fn list_site_permissions(&self) -> Result<Vec<SitePermission>> {
+        self.conn
+            .prepare_cached(
+                "SELECT origin, kind, allowed FROM site_permissions ORDER BY origin, kind",
+            )?
+            .query_map([], |row| {
+                Ok(SitePermission {
+                    origin: row.get(0)?,
+                    kind: row.get(1)?,
+                    allowed: row.get(2)?,
+                })
+            })?
+            .collect()
+    }
+
+    /// `None` forgets the answer, so that the site has to ask again.
+    pub fn set_site_permission(
+        &self,
+        origin: &str,
+        kind: &str,
+        allowed: Option<bool>,
+    ) -> Result<()> {
+        match allowed {
+            Some(allowed) => self.conn.execute(
+                "INSERT OR REPLACE INTO site_permissions (origin, kind, allowed)
+                 VALUES (?1, ?2, ?3)",
+                params![origin, kind, allowed],
+            ),
+            None => self.conn.execute(
+                "DELETE FROM site_permissions WHERE origin = ?1 AND kind = ?2",
+                params![origin, kind],
+            ),
+        }
+        .map(drop)
+    }
+
+    // -------------------------------------------------------------------------
+    // Sessions saved under a name
+    // -------------------------------------------------------------------------
+
+    pub fn list_saved_sessions(&self) -> Result<Vec<SavedSession>> {
+        self.conn
+            .prepare_cached("SELECT id, name, created_at, data FROM saved_sessions ORDER BY id DESC")?
+            .query_map([], |row| {
+                let data: String = row.get(3)?;
+                let windows: Vec<SessionWindow> = serde_json::from_str(&data).unwrap_or_default();
+                Ok(SavedSession {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    created_at: row.get(2)?,
+                    tabs: windows.iter().map(|w| w.tabs.len()).sum(),
+                    windows: windows.len(),
+                })
+            })?
+            .collect()
+    }
+
+    pub fn add_saved_session(&self, name: &str, windows: &[SessionWindow]) -> Result<()> {
+        let data = serde_json::to_string(windows).unwrap_or_else(|_| "[]".to_string());
+        self.conn
+            .execute(
+                "INSERT INTO saved_sessions (name, data, created_at) VALUES (?1, ?2, unixepoch())",
+                params![name, data],
+            )
+            .map(drop)
+    }
+
+    pub fn get_saved_session(&self, id: i64) -> Result<Vec<SessionWindow>> {
+        let data: Option<String> = self
+            .conn
+            .query_row("SELECT data FROM saved_sessions WHERE id = ?1", [id], |r| r.get(0))
+            .optional()?;
+        Ok(data
+            .and_then(|d| serde_json::from_str(&d).ok())
+            .unwrap_or_default())
+    }
+
+    pub fn delete_saved_session(&self, id: i64) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM saved_sessions WHERE id = ?1", [id])
+            .map(drop)
     }
 
     // -------------------------------------------------------------------------
@@ -782,7 +990,7 @@ fn compute_autocomplete_score(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::SearchEngine;
+    use crate::types::{GroupId, SearchEngine, TabGroup};
 
     #[test]
     fn saving_a_login_again_replaces_its_password() {
@@ -889,9 +1097,18 @@ mod tests {
                 url: "https://example.com/".to_string(),
                 title: "Example".to_string(),
                 favicon: None,
-                is_pinned: true,
+                is_pinned: false,
+                is_locked: true,
+                group: Some(GroupId(3)),
             }],
             active: 0,
+            groups: vec![TabGroup {
+                id: GroupId(3),
+                name: "Reading".to_string(),
+                color: "tide".to_string(),
+                collapsed: true,
+            }],
+            splits: Vec::new(),
         }];
         db.save_session(&session).unwrap();
         assert_eq!(db.get_session().unwrap(), session);
@@ -1012,6 +1229,55 @@ mod tests {
 
         drop(db);
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn downloads_permissions_and_named_sessions_round_trip() {
+        let db = Storage::open_in_memory().unwrap();
+        let mut item = DownloadItem {
+            id: 7,
+            filename: "a.pdf".to_string(),
+            url: "https://example.com/a.pdf".to_string(),
+            save_path: r"C:\nowhere\a.pdf".to_string(),
+            received_bytes: 5,
+            total_bytes: 10,
+            state: DownloadState::InProgress,
+            note: None,
+            category: "documents".to_string(),
+            added_at: 100,
+            exists: false,
+            bytes_per_second: 9,
+            seconds_left: Some(1),
+        };
+        db.save_download(&item).unwrap();
+        let found = db.list_downloads().unwrap().remove(0);
+        assert_eq!(found.state, DownloadState::Failed, "it cannot still be running");
+        assert_eq!((found.category.as_str(), found.filename.as_str()), ("documents", "a.pdf"));
+        item.state = DownloadState::Completed;
+        db.save_download(&item).unwrap();
+        let found = db.list_downloads().unwrap();
+        assert_eq!((found.len(), found[0].state), (1, DownloadState::Completed));
+        db.delete_download(7).unwrap();
+        assert!(db.list_downloads().unwrap().is_empty());
+
+        let site = "https://meet.example";
+        db.set_site_permission(site, "camera", Some(false)).unwrap();
+        db.set_site_permission(site, "camera", Some(true)).unwrap();
+        let all = db.list_site_permissions().unwrap();
+        assert_eq!((all.len(), all[0].allowed), (1, true));
+        db.set_site_permission(site, "camera", None).unwrap();
+        assert!(db.list_site_permissions().unwrap().is_empty());
+
+        let windows: Vec<SessionWindow> = serde_json::from_value(serde_json::json!([
+            {"tabs": [{"url": "https://a.example/", "title": "A"}]},
+        ]))
+        .unwrap();
+        db.add_saved_session("Trip", &windows).unwrap();
+        let saved = db.list_saved_sessions().unwrap().remove(0);
+        assert_eq!((saved.name.as_str(), saved.tabs, saved.windows), ("Trip", 1, 1));
+        assert_eq!(db.get_saved_session(saved.id).unwrap(), windows);
+        db.delete_saved_session(saved.id).unwrap();
+        assert!(db.list_saved_sessions().unwrap().is_empty());
     }
 
     #[test]

@@ -5,7 +5,19 @@ use crate::types::{AppSettings, UiEvent};
 
 const CHROME_HTML: &str = include_str!("chrome.html");
 const CHROME_CSS: &str = include_str!("chrome.css");
-const CHROME_JS: &str = include_str!("chrome.js");
+/// One script in one scope, kept in a file per area.
+const CHROME_JS: &str = concat!(
+    include_str!("js/head.js"),
+    include_str!("js/core.js"),
+    include_str!("js/tabs.js"),
+    include_str!("js/toolbar.js"),
+    include_str!("js/panels.js"),
+    include_str!("js/extensions.js"),
+    include_str!("js/settings.js"),
+    include_str!("js/passwords.js"),
+    include_str!("js/newtab.js"),
+    include_str!("js/events.js"),
+);
 
 /// Build the UI page with its styles and script inlined, so it loads in a single
 /// request, and with the look already set, so the first paint is the right one.

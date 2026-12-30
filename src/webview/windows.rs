@@ -1,58 +1,24 @@
-//! Windows-specific WebView2 COM integration (Shields network interception,
-//! Hybrid Memory Saver TrySuspend/Resume/Audio detection, HWND z-order,
-//! Chrome WebView hardening, DWM window styling, window regions, process-tree
-//! RAM telemetry, working-set trimming, EcoQoS, real Chromium Manifest V3
-//! extensions via `ICoreWebView2Profile7`, downloads, print UI, find in page,
-//! browsing data clearing, native folder picker, and accelerator hooks).
+//! Window styling, page hooks, dialogs and process housekeeping through Win32 and COM.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use tao::platform::windows::WindowExtWindows;
 use tao::window::Window;
-use webview2_com::Microsoft::Web::WebView2::Win32::{
-    ICoreWebView2, ICoreWebView2DownloadOperation, ICoreWebView2Environment15, ICoreWebView2Find,
-    ICoreWebView2Profile2, ICoreWebView2Profile7, ICoreWebView2Settings3, ICoreWebView2Settings4,
-    ICoreWebView2Settings5, ICoreWebView2Settings6, ICoreWebView2_13, ICoreWebView2_15,
-    ICoreWebView2_16, ICoreWebView2_22, ICoreWebView2_28, ICoreWebView2_3, ICoreWebView2_4, ICoreWebView2_8, COREWEBVIEW2_BROWSING_DATA_KINDS,
-    COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_DOM_STORAGE,
-    COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY,
-    COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE, COREWEBVIEW2_BROWSING_DATA_KINDS_COOKIES,
-    COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE,
-    COREWEBVIEW2_BROWSING_DATA_KINDS_DOWNLOAD_HISTORY,
-    COREWEBVIEW2_DOWNLOAD_STATE, COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED,
-    COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED, COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS,
-    COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
-    COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_PERMISSION_KIND,
-    COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
-    COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_CSP_VIOLATION_REPORT,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
-    COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
-};
+use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     take_pwstr, AcceleratorKeyPressedEventHandler,
-    AddScriptToExecuteOnDocumentCreatedCompletedHandler, BrowserExtensionEnableCompletedHandler,
-    BrowserExtensionRemoveCompletedHandler, BytesReceivedChangedEventHandler,
+    AddScriptToExecuteOnDocumentCreatedCompletedHandler,
     CallDevToolsProtocolMethodCompletedHandler, ClearBrowsingDataCompletedHandler,
-    ContainsFullScreenElementChangedEventHandler, DownloadStartingEventHandler,
-    FaviconChangedEventHandler, FindActiveMatchIndexChangedEventHandler,
-    FindMatchCountChangedEventHandler, FindStartCompletedHandler,
-    HistoryChangedEventHandler, IsDocumentPlayingAudioChangedEventHandler,
-    PermissionRequestedEventHandler, ProfileAddBrowserExtensionCompletedHandler,
-    ProfileGetBrowserExtensionsCompletedHandler,
-    SourceChangedEventHandler, StateChangedEventHandler, TrySuspendCompletedHandler,
-    WebResourceRequestedEventHandler, ZoomFactorChangedEventHandler,
+    ContainsFullScreenElementChangedEventHandler, FaviconChangedEventHandler,
+    FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler,
+    FindStartCompletedHandler, FocusChangedEventHandler, HistoryChangedEventHandler,
+    IsDocumentPlayingAudioChangedEventHandler, SourceChangedEventHandler,
+    TrySuspendCompletedHandler, WebResourceRequestedEventHandler,
+    WindowCloseRequestedEventHandler, ZoomFactorChangedEventHandler,
 };
 use windows::Win32::Foundation::{CloseHandle, HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Dwm::{
@@ -83,35 +49,27 @@ use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
+use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+    FileOpenDialog, FileSaveDialog, IFileDialog, IShellItem, SHCreateItemFromParsingName,
+    ShellExecuteW, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, IsIconic, LoadImageW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
     SetWindowPos, ShowWindow, GWL_STYLE, HWND_BOTTOM, HWND_TOP, ICON_BIG, ICON_SMALL, IMAGE_ICON,
     LR_DEFAULTCOLOR, LR_SHARED, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
-    SWP_NOSIZE, SW_RESTORE, WM_SETICON, WS_CLIPSIBLINGS,
+    SWP_NOSIZE, SW_RESTORE, SW_SHOWNORMAL, WM_SETICON, WS_CLIPSIBLINGS,
 };
 use windows_core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR};
 use wry::{MemoryUsageLevel, WebView, WebViewExtWindows};
 
-use crate::shields::{BlockKind, ShieldsEngine};
-use crate::types::{DownloadItem, OverlayRect};
-use crate::webview::{
-    is_internal_or_chrome_url, match_shortcut, Appearance, BrowserShortcut, ZOrder,
-};
+use super::{is_internal_or_chrome_url, Appearance, PageEvent, PopupEvent, ZOrder};
+use crate::guard::Guard;
+use crate::shields::BlockKind;
+use crate::shortcuts::{BrowserShortcut, Keymap};
+use crate::types::OverlayRect;
 
 const BYTES_PER_MIB: f32 = 1024.0 * 1024.0;
-
-static NEXT_DOWNLOAD_ID: AtomicU64 = AtomicU64::new(1);
-
-/// Snapshot of a real WebView2 Chromium extension loaded into `ICoreWebView2Profile7`.
-#[derive(Debug, Clone)]
-pub struct WebViewExtensionRecord {
-    pub id: String,
-    pub name: String,
-    pub enabled: bool,
-}
 
 /// Give the frameless window a drop shadow, rounded corners and its icons.
 pub fn apply_window_polish(window: &Window) {
@@ -182,7 +140,7 @@ pub fn set_shape(webview: &WebView, width: i32, height: i32, radius: i32, holes:
     }
 }
 
-type FindResultCallback = Rc<dyn Fn(u32, u32)>;
+type FindResultCallback = Rc<dyn Fn(PageEvent)>;
 
 struct ActiveFind {
     find: ICoreWebView2Find,
@@ -304,7 +262,10 @@ fn report_find(find: Option<&ICoreWebView2Find>, report: &FindResultCallback) {
         let _ = find.MatchCount(&mut total);
         let _ = find.ActiveMatchIndex(&mut active);
     }
-    report(total.max(0) as u32, active.max(0) as u32);
+    report(PageEvent::Found {
+        total: total.max(0) as u32,
+        active: active.max(0) as u32,
+    });
 }
 
 /// Mute or unmute everything the page plays.
@@ -325,27 +286,6 @@ pub fn hard_reload(webview: &WebView) {
             &HSTRING::from(r#"{"ignoreCache":true}"#),
             &handler,
         );
-    }
-}
-
-/// Report when the page takes over the whole view (for example a video player).
-pub fn attach_fullscreen_hook<F>(webview: &WebView, on_change: F)
-where
-    F: Fn(bool) + 'static,
-{
-    let handler = ContainsFullScreenElementChangedEventHandler::create(Box::new(move |sender, _| {
-        if let Some(wv) = sender {
-            let mut on = BOOL::default();
-            unsafe { wv.ContainsFullScreenElement(&mut on)? };
-            on_change(on.as_bool());
-        }
-        Ok(())
-    }));
-    unsafe {
-        let mut token: i64 = 0;
-        let _ = webview
-            .webview()
-            .add_ContainsFullScreenElementChanged(&handler, &mut token);
     }
 }
 
@@ -428,54 +368,148 @@ pub fn bring_window_to_foreground(window: &Window) {
     window.set_focus();
 }
 
-/// Allow audio/media autoplay permissions when requested by WebView2 content
-/// (ensuring Spotify/YouTube track playback and continuous queueing are never
-/// silently blocked), while leaving camera/mic/location/notifications at
-/// WebView2's standard user-prompt defaults.
-pub fn attach_media_permission_hook(webview: &WebView) {
-    let core = webview.webview();
+/// What the file dialog should ask for.
+pub enum Pick<'a> {
+    /// With this title.
+    Folder(&'a str),
+    /// With a title and `(description, pattern)` of the files to offer.
+    File(&'a str, (&'a str, &'a str)),
+    /// Where to save, starting from this path.
+    Save(&'a Path),
+}
+
+/// Show a Windows file dialog. `None` when the user cancels.
+pub fn pick(owner: &Window, what: Pick) -> Option<String> {
+    let hwnd = HWND(owner.hwnd() as *mut c_void);
     unsafe {
-        let mut token: i64 = 0;
-        let handler = PermissionRequestedEventHandler::create(Box::new(|_, args| {
-            let Some(args) = args else {
-                return Ok(());
-            };
-            let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
-            if args.PermissionKind(&mut kind).is_ok() && kind == COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY
-            {
-                let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+        let dialog: IFileDialog = match what {
+            Pick::Save(_) => CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER),
+            _ => CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER),
+        }
+        .ok()?;
+        let options = dialog.GetOptions().ok()? | FOS_FORCEFILESYSTEM;
+        dialog.SetOptions(options).ok()?;
+        match what {
+            Pick::Folder(title) => {
+                dialog.SetOptions(options | FOS_PICKFOLDERS).ok()?;
+                let _ = dialog.SetTitle(&HSTRING::from(title));
             }
-            Ok(())
-        }));
-        let _ = core.add_PermissionRequested(&handler, &mut token);
+            Pick::File(title, (name, pattern)) => {
+                let (name, pattern) = (HSTRING::from(name), HSTRING::from(pattern));
+                let filter = COMDLG_FILTERSPEC {
+                    pszName: PCWSTR(name.as_ptr()),
+                    pszSpec: PCWSTR(pattern.as_ptr()),
+                };
+                dialog.SetFileTypes(&[filter]).ok()?;
+                let _ = dialog.SetTitle(&HSTRING::from(title));
+            }
+            Pick::Save(path) => {
+                if let Some(name) = path.file_name() {
+                    let _ = dialog.SetFileName(&HSTRING::from(name));
+                }
+                if let Some(ext) = path.extension() {
+                    let _ = dialog.SetDefaultExtension(&HSTRING::from(ext));
+                }
+                let folder = path.parent().and_then(|dir| {
+                    SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(dir), None).ok()
+                });
+                if let Some(folder) = folder {
+                    let _ = dialog.SetFolder(&folder);
+                }
+            }
+        }
+        dialog.Show(Some(hwnd)).ok()?;
+        let name = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        Some(take_pwstr(name)).filter(|p| !p.trim().is_empty())
     }
 }
 
-/// Open a native Windows folder picker (`IFileOpenDialog` with `FOS_PICKFOLDERS`)
-/// for loading unpacked Chrome/Brave Manifest V3 extensions.
-pub fn pick_extension_folder(owner: &Window) -> Option<String> {
-    let hwnd = HWND(owner.hwnd() as *mut c_void);
+/// Open a file with its usual program, as a double-click in Explorer would.
+pub fn open_file(path: &Path) -> bool {
+    let file = HSTRING::from(path);
+    // Results above 32 mean success.
     unsafe {
-        let dialog: IFileOpenDialog =
-            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-        let opts = dialog.GetOptions().ok()?;
-        dialog
-            .SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)
-            .ok()?;
-        let title = HSTRING::from("Select Unpacked Chrome / Brave Extension Folder");
-        let _ = dialog.SetTitle(&title);
-        if dialog.Show(Some(hwnd)).is_err() {
-            return None;
-        }
-        let item = dialog.GetResult().ok()?;
-        let pwstr = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
-        let path = take_pwstr(pwstr);
-        if path.trim().is_empty() {
-            None
-        } else {
-            Some(path)
+        ShellExecuteW(None, windows_core::w!("open"), &file, None, None, SW_SHOWNORMAL).0 as isize
+            > 32
+    }
+}
+
+/// Version of the engine, for example `148.0.3967.54`.
+pub fn engine_version() -> String {
+    read_text(|p| unsafe { GetAvailableCoreWebView2BrowserVersionString(None, p) })
+}
+
+/// Give a previous run of the browser time to finish.
+pub fn wait_for_exit(pid: u32) {
+    use windows::Win32::System::Threading::{WaitForSingleObject, PROCESS_SYNCHRONIZE};
+    unsafe {
+        if let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            let _ = WaitForSingleObject(process, 10_000);
+            let _ = CloseHandle(process);
         }
     }
+}
+
+pub fn show_taskbar_progress(window: &Window, percent: Option<u64>) {
+    use tao::window::{ProgressBarState, ProgressState};
+    window.set_progress_bar(ProgressBarState {
+        state: Some(percent.map_or(ProgressState::None, |_| ProgressState::Normal)),
+        progress: percent,
+        desktop_filename: None,
+    });
+}
+
+/// Show a Windows notification. Windows only accepts them from installed programs, so
+/// a portable copy stays silent.
+pub fn notify(title: &str, body: &str) -> bool {
+    use windows::Data::Xml::Dom::XmlDocument;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+    };
+    use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+    let is_installed = unsafe {
+        let key = windows_core::w!("Software\\Classes\\AppUserModelId\\BraveRust");
+        let mut handle = HKEY::default();
+        let found = RegOpenKeyExW(HKEY_CURRENT_USER, key, None, KEY_READ, &mut handle).is_ok();
+        let _ = RegCloseKey(handle);
+        found
+    };
+    let show = || -> windows_core::Result<()> {
+        let xml = XmlDocument::new()?;
+        xml.LoadXml(&HSTRING::from(
+            "<toast><visual><binding template=\"ToastGeneric\"><text/><text/></binding></visual></toast>",
+        ))?;
+        let lines = xml.GetElementsByTagName(&HSTRING::from("text"))?;
+        for (i, text) in [title, body].into_iter().enumerate() {
+            let node = xml.CreateTextNode(&HSTRING::from(text))?;
+            lines.Item(i as u32)?.AppendChild(&node)?;
+        }
+        let toast = ToastNotification::CreateToastNotification(&xml)?;
+        ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from("BraveRust"))?.Show(&toast)
+    };
+    is_installed && show().is_ok()
+}
+
+/// Read a string property that is returned through a pointer.
+pub fn read_text(get: impl FnOnce(*mut PWSTR) -> windows_core::Result<()>) -> String {
+    let mut text = PWSTR::null();
+    match get(&mut text) {
+        Ok(()) => take_pwstr(text),
+        Err(_) => String::new(),
+    }
+}
+
+thread_local! {
+    static SHORTCUTS: RefCell<Keymap> = RefCell::default();
+}
+
+/// Use another set of keyboard shortcuts from now on.
+pub fn set_shortcuts(keymap: Keymap) {
+    SHORTCUTS.set(keymap);
+}
+
+pub fn match_shortcut(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option<BrowserShortcut> {
+    SHORTCUTS.with_borrow(|keys| keys.find(vk, ctrl, shift, alt))
 }
 
 #[derive(Default)]
@@ -517,25 +551,6 @@ pub fn set_start_script(webview: &WebView, state: &StartScript, script: &str) {
         },
     ));
     let _ = unsafe { core.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(script), &handler) };
-}
-
-/// Let the user choose the CSV file another browser exported.
-pub fn pick_password_file(owner: &Window) -> Option<String> {
-    let hwnd = HWND(owner.hwnd() as *mut c_void);
-    unsafe {
-        let dialog: IFileOpenDialog =
-            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-        dialog
-            .SetFileTypes(&[windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC {
-                pszName: windows_core::w!("Password export (*.csv)"),
-                pszSpec: windows_core::w!("*.csv"),
-            }])
-            .ok()?;
-        let _ = dialog.SetTitle(windows_core::w!("Import passwords"));
-        dialog.Show(Some(hwnd)).ok()?;
-        let name = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
-        Some(take_pwstr(name)).filter(|p| !p.is_empty())
-    }
 }
 
 /// Ask Windows to confirm who is at the PC (Hello, PIN). `on_done` runs on another
@@ -687,41 +702,6 @@ pub fn set_zoom_factor(webview: &WebView, factor: f64) {
     }
 }
 
-/// Read the current `ICoreWebView2Controller::ZoomFactor` (defaults to `1.0`).
-pub fn zoom_factor(webview: &WebView) -> f64 {
-    let controller = webview.controller();
-    let mut factor = 1.0_f64;
-    unsafe {
-        if controller.ZoomFactor(&mut factor).is_ok() {
-            return factor;
-        }
-    }
-    1.0
-}
-
-/// Observe native WebView2 zoom changes (e.g. `Ctrl + Mouse Wheel` or pinch zoom)
-/// via `ICoreWebView2Controller::add_ZoomFactorChanged`.
-pub fn attach_zoom_changed_hook<F>(webview: &WebView, on_zoom_changed: F)
-where
-    F: Fn(u16) + 'static,
-{
-    let controller = webview.controller();
-    unsafe {
-        let mut token: i64 = 0;
-        let handler = ZoomFactorChangedEventHandler::create(Box::new(move |sender, _| {
-            if let Some(ctrl) = sender.as_ref() {
-                let mut factor = 1.0_f64;
-                if ctrl.ZoomFactor(&mut factor).is_ok() {
-                    let pct = (factor * 100.0).round().clamp(50.0, 200.0) as u16;
-                    on_zoom_changed(pct);
-                }
-            }
-            Ok(())
-        }));
-        let _ = controller.add_ZoomFactorChanged(&handler, &mut token);
-    }
-}
-
 /// Open WebView2's native browser print dialog (`ICoreWebView2_16::ShowPrintUI`),
 /// falling back to `window.print()` on older WebView2 runtimes.
 pub fn show_print_ui(webview: &WebView) {
@@ -769,395 +749,27 @@ pub fn clear_browsing_data<F>(
         return;
     }
 
-    let profile2 = (|| -> Result<ICoreWebView2Profile2, String> {
-        let wv13 = webview
-            .webview()
-            .cast::<ICoreWebView2_13>()
-            .map_err(|e| format!("ICoreWebView2_13 unavailable: {e}"))?;
-        let profile = unsafe { wv13.Profile() }.map_err(|e| format!("Profile unavailable: {e}"))?;
-        profile
-            .cast::<ICoreWebView2Profile2>()
-            .map_err(|e| format!("ICoreWebView2Profile2 unavailable: {e}"))
-    })();
-
-    let Ok(profile2) = profile2 else {
-        on_done(Err(profile2.unwrap_err()));
-        return;
+    let profile = match profile_of(webview).and_then(|p| p.cast::<ICoreWebView2Profile2>()) {
+        Ok(profile) => profile,
+        Err(e) => return on_done(Err(e.message())),
     };
-
-    let mut cb = Some(on_done);
+    let done = Rc::new(std::cell::Cell::new(Some(on_done)));
+    let answer = Rc::clone(&done);
     let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |res| {
-        if let Some(done) = cb.take() {
-            match res {
-                Ok(()) => done(Ok(())),
-                Err(e) => done(Err(format!("ClearBrowsingData failed: {e}"))),
-            }
+        if let Some(done) = answer.take() {
+            done(res.map_err(|e| e.message()));
         }
         Ok(())
     }));
-
-    if let Err(err) =
-        unsafe { profile2.ClearBrowsingData(COREWEBVIEW2_BROWSING_DATA_KINDS(kinds_bits), &handler) }
-    {
-        // Note: handler was not invoked on immediate error.
-        eprintln!("[shell] ClearBrowsingData call failed: {err}");
+    let kinds = COREWEBVIEW2_BROWSING_DATA_KINDS(kinds_bits);
+    if let (Err(e), Some(done)) = (unsafe { profile.ClearBrowsingData(kinds, &handler) }, done.take()) {
+        done(Err(e.message()));
     }
 }
 
-/// Returns `true` if the active WebView2 runtime exposes `ICoreWebView2Profile7`
-/// for real unpacked Chromium Manifest V3 extensions.
-pub fn supports_browser_extensions(webview: &WebView) -> bool {
-    get_profile7(webview).is_ok()
-}
-
-fn get_profile7(webview: &WebView) -> Result<ICoreWebView2Profile7, String> {
-    let wv13 = webview
-        .webview()
-        .cast::<ICoreWebView2_13>()
-        .map_err(|e| format!("WebView2 Profile API unavailable: {e}"))?;
-    let profile = unsafe { wv13.Profile() }.map_err(|e| format!("WebView2 Profile error: {e}"))?;
-    profile
-        .cast::<ICoreWebView2Profile7>()
-        .map_err(|_| "WebView2 Runtime does not support Profile7 browser extensions".to_string())
-}
-
-/// Load an unpacked Chromium/Brave extension directory into the shared WebView2 profile.
-pub fn add_browser_extension<F>(webview: &WebView, folder_path: &str, on_done: F)
-where
-    F: FnOnce(Result<WebViewExtensionRecord, String>) + 'static,
-{
-    let profile7 = match get_profile7(webview) {
-        Ok(p) => p,
-        Err(err) => {
-            on_done(Err(err));
-            return;
-        }
-    };
-
-    let mut cb = Some(on_done);
-    let handler = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |res, ext| {
-        let outcome = match (res, ext) {
-            (Ok(()), Some(ext)) => unsafe {
-                let mut id_pw = PWSTR::null();
-                let mut name_pw = PWSTR::null();
-                let mut enabled = BOOL::default();
-                let _ = ext.Id(&mut id_pw);
-                let _ = ext.Name(&mut name_pw);
-                let _ = ext.IsEnabled(&mut enabled);
-                Ok(WebViewExtensionRecord {
-                    id: take_pwstr(id_pw),
-                    name: take_pwstr(name_pw),
-                    enabled: enabled.as_bool(),
-                })
-            },
-            (Err(e), _) => Err(format!(
-                "Failed to load extension (ensure folder contains a valid manifest.json): {e}"
-            )),
-            (Ok(()), None) => Err("Extension loaded without metadata".to_string()),
-        };
-        if let Some(done) = cb.take() {
-            done(outcome);
-        }
-        Ok(())
-    }));
-
-    let path_h = HSTRING::from(folder_path);
-    if let Err(err) = unsafe { profile7.AddBrowserExtension(&path_h, &handler) } {
-        eprintln!("[shell] AddBrowserExtension failed: {err}");
-    }
-}
-
-/// Enumerate all Chromium extensions currently registered in `ICoreWebView2Profile7`.
-pub fn get_browser_extensions<F>(webview: &WebView, on_done: F)
-where
-    F: FnOnce(Result<Vec<WebViewExtensionRecord>, String>) + 'static,
-{
-    let profile7 = match get_profile7(webview) {
-        Ok(p) => p,
-        Err(err) => {
-            on_done(Err(err));
-            return;
-        }
-    };
-
-    let mut cb = Some(on_done);
-    let handler = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |res, list| {
-        let outcome = match (res, list) {
-            (Ok(()), Some(list)) => unsafe {
-                let mut count: u32 = 0;
-                let _ = list.Count(&mut count);
-                let mut out = Vec::with_capacity(count as usize);
-                for idx in 0..count {
-                    if let Ok(ext) = list.GetValueAtIndex(idx) {
-                        let mut id_pw = PWSTR::null();
-                        let mut name_pw = PWSTR::null();
-                        let mut enabled = BOOL::default();
-                        let _ = ext.Id(&mut id_pw);
-                        let _ = ext.Name(&mut name_pw);
-                        let _ = ext.IsEnabled(&mut enabled);
-                        out.push(WebViewExtensionRecord {
-                            id: take_pwstr(id_pw),
-                            name: take_pwstr(name_pw),
-                            enabled: enabled.as_bool(),
-                        });
-                    }
-                }
-                Ok(out)
-            },
-            (Err(e), _) => Err(format!("Failed to list browser extensions: {e}")),
-            (Ok(()), None) => Ok(Vec::new()),
-        };
-        if let Some(done) = cb.take() {
-            done(outcome);
-        }
-        Ok(())
-    }));
-
-    if let Err(err) = unsafe { profile7.GetBrowserExtensions(&handler) } {
-        eprintln!("[shell] GetBrowserExtensions failed: {err}");
-    }
-}
-
-/// Enable or disable an installed WebView2 extension by ID.
-pub fn set_browser_extension_enabled<F>(webview: &WebView, ext_id: &str, enabled: bool, on_done: F)
-where
-    F: FnOnce(Result<(), String>) + 'static,
-{
-    let profile7 = match get_profile7(webview) {
-        Ok(p) => p,
-        Err(err) => {
-            on_done(Err(err));
-            return;
-        }
-    };
-
-    let target_id = ext_id.to_string();
-    let mut cb = Some(on_done);
-    let handler = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |res, list| {
-        if let Err(e) = res {
-            if let Some(done) = cb.take() {
-                done(Err(format!("Failed to locate extension: {e}")));
-            }
-            return Ok(());
-        }
-        let Some(list) = list else {
-            if let Some(done) = cb.take() {
-                done(Err("Extension list unavailable".to_string()));
-            }
-            return Ok(());
-        };
-        unsafe {
-            let mut count: u32 = 0;
-            let _ = list.Count(&mut count);
-            for idx in 0..count {
-                if let Ok(ext) = list.GetValueAtIndex(idx) {
-                    let mut id_pw = PWSTR::null();
-                    let _ = ext.Id(&mut id_pw);
-                    if take_pwstr(id_pw) == target_id {
-                        let mut inner_cb = cb.take();
-                        let enable_handler =
-                            BrowserExtensionEnableCompletedHandler::create(Box::new(move |hr| {
-                                if let Some(done) = inner_cb.take() {
-                                    done(hr.map_err(|e| format!("Extension toggle failed: {e}")));
-                                }
-                                Ok(())
-                            }));
-                        let _ = ext.Enable(enabled, &enable_handler);
-                        return Ok(());
-                    }
-                }
-            }
-        }
-        if let Some(done) = cb.take() {
-            done(Err("Extension not found in profile".to_string()));
-        }
-        Ok(())
-    }));
-
-    if let Err(err) = unsafe { profile7.GetBrowserExtensions(&handler) } {
-        eprintln!("[shell] GetBrowserExtensions (toggle) failed: {err}");
-    }
-}
-
-/// Remove an installed WebView2 extension by ID.
-pub fn remove_browser_extension<F>(webview: &WebView, ext_id: &str, on_done: F)
-where
-    F: FnOnce(Result<(), String>) + 'static,
-{
-    let profile7 = match get_profile7(webview) {
-        Ok(p) => p,
-        Err(err) => {
-            on_done(Err(err));
-            return;
-        }
-    };
-
-    let target_id = ext_id.to_string();
-    let mut cb = Some(on_done);
-    let handler = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |res, list| {
-        if let Err(e) = res {
-            if let Some(done) = cb.take() {
-                done(Err(format!("Failed to locate extension: {e}")));
-            }
-            return Ok(());
-        }
-        let Some(list) = list else {
-            if let Some(done) = cb.take() {
-                done(Err("Extension list unavailable".to_string()));
-            }
-            return Ok(());
-        };
-        unsafe {
-            let mut count: u32 = 0;
-            let _ = list.Count(&mut count);
-            for idx in 0..count {
-                if let Ok(ext) = list.GetValueAtIndex(idx) {
-                    let mut id_pw = PWSTR::null();
-                    let _ = ext.Id(&mut id_pw);
-                    if take_pwstr(id_pw) == target_id {
-                        let mut inner_cb = cb.take();
-                        let rm_handler =
-                            BrowserExtensionRemoveCompletedHandler::create(Box::new(move |hr| {
-                                if let Some(done) = inner_cb.take() {
-                                    done(hr.map_err(|e| format!("Extension remove failed: {e}")));
-                                }
-                                Ok(())
-                            }));
-                        let _ = ext.Remove(&rm_handler);
-                        return Ok(());
-                    }
-                }
-            }
-        }
-        if let Some(done) = cb.take() {
-            done(Ok(()));
-        }
-        Ok(())
-    }));
-
-    if let Err(err) = unsafe { profile7.GetBrowserExtensions(&handler) } {
-        eprintln!("[shell] GetBrowserExtensions (remove) failed: {err}");
-    }
-}
-
-/// Attach `ICoreWebView2_4::add_DownloadStarting` to track download progress and
-/// completion in real time while suppressing WebView2's default Edge download popup.
-pub fn attach_download_hook<F>(webview: &WebView, on_download_update: F)
-where
-    F: Fn(DownloadItem) + 'static,
-{
-    let Ok(wv4) = webview.webview().cast::<ICoreWebView2_4>() else {
-        return;
-    };
-
-    let on_update = Rc::new(on_download_update);
-    unsafe {
-        let mut token: i64 = 0;
-        let handler = DownloadStartingEventHandler::create(Box::new(move |_, args| {
-            let Some(args) = args else {
-                return Ok(());
-            };
-            let op = args.DownloadOperation()?;
-            let _ = args.SetHandled(true);
-
-            let id = NEXT_DOWNLOAD_ID.fetch_add(1, Ordering::Relaxed);
-            let save_path = {
-                let mut pw = PWSTR::null();
-                if args.ResultFilePath(&mut pw).is_ok() {
-                    take_pwstr(pw)
-                } else {
-                    read_download_path(&op)
-                }
-            };
-            let initial = snapshot_download(id, &op, &save_path);
-            on_update(initial);
-
-            let cb_bytes = Rc::clone(&on_update);
-            let path_bytes = save_path.clone();
-            let mut bytes_token: i64 = 0;
-            let bytes_handler = BytesReceivedChangedEventHandler::create(Box::new(move |op, _| {
-                if let Some(op) = op.as_ref() {
-                    cb_bytes(snapshot_download(id, op, &path_bytes));
-                }
-                Ok(())
-            }));
-            let _ = op.add_BytesReceivedChanged(&bytes_handler, &mut bytes_token);
-
-            let cb_state = Rc::clone(&on_update);
-            let path_state = save_path;
-            let mut state_token: i64 = 0;
-            let state_handler = StateChangedEventHandler::create(Box::new(move |op, _| {
-                if let Some(op) = op.as_ref() {
-                    cb_state(snapshot_download(id, op, &path_state));
-                }
-                Ok(())
-            }));
-            let _ = op.add_StateChanged(&state_handler, &mut state_token);
-
-            Ok(())
-        }));
-        let _ = wv4.add_DownloadStarting(&handler, &mut token);
-    }
-}
-
-unsafe fn read_download_path(op: &ICoreWebView2DownloadOperation) -> String {
-    let mut pw = PWSTR::null();
-    if op.ResultFilePath(&mut pw).is_ok() {
-        take_pwstr(pw)
-    } else {
-        String::new()
-    }
-}
-
-unsafe fn snapshot_download(
-    id: u64,
-    op: &ICoreWebView2DownloadOperation,
-    fallback_path: &str,
-) -> DownloadItem {
-    let url = {
-        let mut pw = PWSTR::null();
-        if op.Uri(&mut pw).is_ok() {
-            take_pwstr(pw)
-        } else {
-            String::new()
-        }
-    };
-    let live_path = read_download_path(op);
-    let save_path = if live_path.is_empty() {
-        fallback_path.to_string()
-    } else {
-        live_path
-    };
-    let filename = Path::new(&save_path)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| "download".to_string());
-
-    let mut received: i64 = 0;
-    let mut total: i64 = 0;
-    let _ = op.BytesReceived(&mut received);
-    let _ = op.TotalBytesToReceive(&mut total);
-
-    let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
-    let _ = op.State(&mut state);
-    let state_str = match state {
-        COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED => "completed",
-        COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED => "interrupted",
-        COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS => "in_progress",
-        _ => "in_progress",
-    };
-
-    DownloadItem {
-        id,
-        filename,
-        url,
-        save_path,
-        received_bytes: received.max(0) as u64,
-        total_bytes: total.max(0) as u64,
-        state: state_str.to_string(),
-    }
+/// The profile a view belongs to.
+pub fn profile_of(webview: &WebView) -> windows_core::Result<ICoreWebView2Profile> {
+    unsafe { webview.webview().cast::<ICoreWebView2_13>()?.Profile() }
 }
 
 /// Collect our host PID plus every descendant child PID (all spawned
@@ -1402,9 +1014,7 @@ pub fn is_playing_audio(webview: &WebView) -> bool {
 /// Wire Brave Shields (`adblock-rust`) into WebView2's `WebResourceRequested`
 /// pipeline so blocked ad/tracker requests receive an empty `204 No Content`
 /// response and update UI counters in real time.
-pub fn attach_shields_hook<F>(webview: &WebView, shields: ShieldsEngine, on_blocked: F)
-where
-    F: Fn(BlockKind) + 'static,
+pub fn attach_shields_hook(webview: &WebView, guard: Guard, report: Rc<dyn Fn(PageEvent)>)
 {
     let core = webview.webview();
     let env = webview.environment();
@@ -1472,14 +1082,20 @@ where
             let request_type = map_resource_context(ctx);
 
             let decision =
-                shields.check_request_with_method(&uri, &source_url, request_type, &method);
+                guard
+                    .shields()
+                    .check_request_with_method(&uri, &source_url, request_type, &method);
             if decision.blocked {
                 let reason = HSTRING::from("No Content");
                 let headers = HSTRING::from("Content-Type: text/plain\r\n");
                 if let Ok(resp) = env.CreateWebResourceResponse(None, 204, &reason, &headers) {
                     let _ = args.SetResponse(&resp);
                 }
-                on_blocked(decision.kind.unwrap_or(BlockKind::Ad));
+                report(PageEvent::Blocked(decision.kind.unwrap_or(BlockKind::Ad)));
+            } else if guard.sends_gpc() {
+                if let Ok(headers) = request.Headers() {
+                    let _ = headers.SetHeader(windows_core::w!("Sec-GPC"), windows_core::w!("1"));
+                }
             }
 
             Ok(())
@@ -1496,80 +1112,117 @@ pub fn favicon_uri(webview: &WebView) -> Option<String> {
     unsafe { read_favicon_uri(&core) }
 }
 
-/// Attach WebView2 navigation/state observers (`SourceChanged`, `HistoryChanged`,
-/// `IsDocumentPlayingAudioChanged`, and `FaviconChanged`) so SPA URL updates,
-/// Back/Forward buttons, tab audio indicators, and real website favicons stay
-/// synchronized in real time.
-pub fn attach_content_state_hooks<FSrc, FHist, FAud, FFav>(
-    webview: &WebView,
-    on_source_changed: FSrc,
-    on_history_changed: FHist,
-    on_audio_changed: FAud,
-    on_favicon_changed: FFav,
-) where
-    FSrc: Fn(String) + 'static,
-    FHist: Fn(bool, bool) + 'static,
-    FAud: Fn(bool) + 'static,
-    FFav: Fn(Option<String>) + 'static,
-{
+/// Report what changes about a page: address, history, sound, icon, zoom, focus.
+pub fn attach_state_hooks(webview: &WebView, report: &Rc<dyn Fn(PageEvent)>) {
     let core = webview.webview();
-    let on_favicon = Rc::new(on_favicon_changed);
-
+    let controller = webview.controller();
+    let mut token = 0;
+    let to = |report: &Rc<dyn Fn(PageEvent)>| Rc::clone(report);
     unsafe {
-        let on_favicon_src = Rc::clone(&on_favicon);
-        let mut src_token: i64 = 0;
-        let src_handler = SourceChangedEventHandler::create(Box::new(move |sender, _| {
-            if let Some(wv) = sender.as_ref() {
-                if let Some(url) = read_source_url(wv) {
-                    on_source_changed(url);
-                }
-                if let Some(fav) = read_favicon_uri(wv) {
-                    on_favicon_src(Some(fav));
+        let on = to(report);
+        let source = SourceChangedEventHandler::create(Box::new(move |page, _| {
+            if let Some(page) = page {
+                on(PageEvent::Source(read_text(|p| page.Source(p))));
+                if let Some(icon) = read_favicon_uri(&page) {
+                    on(PageEvent::Favicon(Some(icon)));
                 }
             }
             Ok(())
         }));
-        let _ = core.add_SourceChanged(&src_handler, &mut src_token);
+        let _ = core.add_SourceChanged(&source, &mut token);
 
-        let mut hist_token: i64 = 0;
-        let hist_handler = HistoryChangedEventHandler::create(Box::new(move |sender, _| {
-            if let Some(wv) = sender.as_ref() {
-                let mut back = BOOL::default();
-                let mut fwd = BOOL::default();
-                let _ = wv.CanGoBack(&mut back);
-                let _ = wv.CanGoForward(&mut fwd);
-                on_history_changed(back.as_bool(), fwd.as_bool());
+        let on = to(report);
+        let history = HistoryChangedEventHandler::create(Box::new(move |page, _| {
+            if let Some(page) = page {
+                let (mut back, mut forward) = (BOOL::default(), BOOL::default());
+                let _ = page.CanGoBack(&mut back);
+                let _ = page.CanGoForward(&mut forward);
+                on(PageEvent::History {
+                    back: back.as_bool(),
+                    forward: forward.as_bool(),
+                });
             }
             Ok(())
         }));
-        let _ = core.add_HistoryChanged(&hist_handler, &mut hist_token);
+        let _ = core.add_HistoryChanged(&history, &mut token);
 
-        if let Ok(wv8) = core.cast::<ICoreWebView2_8>() {
-            let mut audio_token: i64 = 0;
-            let audio_handler =
-                IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |sender, _| {
-                    if let Some(wv) = sender.as_ref() {
-                        if let Ok(inner8) = wv.cast::<ICoreWebView2_8>() {
-                            let mut playing = BOOL::default();
-                            if inner8.IsDocumentPlayingAudio(&mut playing).is_ok() {
-                                on_audio_changed(playing.as_bool());
-                            }
-                        }
-                    }
-                    Ok(())
-                }));
-            let _ = wv8.add_IsDocumentPlayingAudioChanged(&audio_handler, &mut audio_token);
+        let on = to(report);
+        let sound = IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |page, _| {
+            if let Some(page) = page.and_then(|p| p.cast::<ICoreWebView2_8>().ok()) {
+                let mut playing = BOOL::default();
+                page.IsDocumentPlayingAudio(&mut playing)?;
+                on(PageEvent::Audio(playing.as_bool()));
+            }
+            Ok(())
+        }));
+        if let Ok(core) = core.cast::<ICoreWebView2_8>() {
+            let _ = core.add_IsDocumentPlayingAudioChanged(&sound, &mut token);
         }
 
-        if let Ok(wv15) = core.cast::<ICoreWebView2_15>() {
-            let mut fav_token: i64 = 0;
-            let fav_handler = FaviconChangedEventHandler::create(Box::new(move |sender, _| {
-                let uri = sender.as_ref().and_then(|wv| read_favicon_uri(wv));
-                on_favicon(uri);
+        let on = to(report);
+        let icon = FaviconChangedEventHandler::create(Box::new(move |page, _| {
+            on(PageEvent::Favicon(page.and_then(|p| read_favicon_uri(&p))));
+            Ok(())
+        }));
+        if let Ok(core) = core.cast::<ICoreWebView2_15>() {
+            let _ = core.add_FaviconChanged(&icon, &mut token);
+        }
+
+        let on = to(report);
+        let fullscreen = ContainsFullScreenElementChangedEventHandler::create(Box::new(
+            move |page, _| {
+                if let Some(page) = page {
+                    let mut full = BOOL::default();
+                    page.ContainsFullScreenElement(&mut full)?;
+                    on(PageEvent::Fullscreen(full.as_bool()));
+                }
                 Ok(())
-            }));
-            let _ = wv15.add_FaviconChanged(&fav_handler, &mut fav_token);
-        }
+            },
+        ));
+        let _ = core.add_ContainsFullScreenElementChanged(&fullscreen, &mut token);
+
+        let on = to(report);
+        let close = WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+            on(PageEvent::CloseRequested);
+            Ok(())
+        }));
+        let _ = core.add_WindowCloseRequested(&close, &mut token);
+
+        let on = to(report);
+        let zoom = ZoomFactorChangedEventHandler::create(Box::new(move |view, _| {
+            if let Some(view) = view {
+                let mut factor = 1.0;
+                view.ZoomFactor(&mut factor)?;
+                on(PageEvent::Zoom((factor * 100.0).round().clamp(50.0, 200.0) as u16));
+            }
+            Ok(())
+        }));
+        let _ = controller.add_ZoomFactorChanged(&zoom, &mut token);
+
+        let on = to(report);
+        let focus = FocusChangedEventHandler::create(Box::new(move |_, _| {
+            on(PageEvent::Focused);
+            Ok(())
+        }));
+        let _ = controller.add_GotFocus(&focus, &mut token);
+    }
+}
+
+/// A popup goes away when it closes itself or the user turns to something else.
+pub fn attach_close_hooks(webview: &WebView, on_event: Rc<dyn Fn(PopupEvent)>) {
+    let mut token = 0;
+    unsafe {
+        let on = Rc::clone(&on_event);
+        let close = WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+            on(PopupEvent::Close);
+            Ok(())
+        }));
+        let _ = webview.webview().add_WindowCloseRequested(&close, &mut token);
+        let blur = FocusChangedEventHandler::create(Box::new(move |_, _| {
+            on_event(PopupEvent::Blurred);
+            Ok(())
+        }));
+        let _ = webview.controller().add_LostFocus(&blur, &mut token);
     }
 }
 
