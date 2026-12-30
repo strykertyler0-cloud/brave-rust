@@ -468,6 +468,8 @@ pub struct AppSettings {
     pub own_accent: Option<[String; 2]>,
     /// Give the window frame a little of the accent colour.
     pub tint: bool,
+    /// `system`, `on` or `off`.
+    pub motion: String,
     /// `sharp`, `soft` or `round`.
     pub corners: String,
     pub show_home: bool,
@@ -549,6 +551,7 @@ impl Default for AppSettings {
             show_bookmarks_bar: true,
             own_accent: None,
             tint: false,
+            motion: "system".to_string(),
             corners: "soft".to_string(),
             show_home: false,
             milestones: true,
@@ -678,6 +681,7 @@ impl AppSettings {
             self.accent = default_accent();
         }
         one_of(&mut self.corners, &["soft", "sharp", "round"]);
+        one_of(&mut self.motion, &["system", "on", "off"]);
         if !matches!(self.tab_layout.as_str(), "vertical" | "top") {
             self.tab_layout = default_tab_layout();
         }

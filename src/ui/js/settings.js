@@ -19,12 +19,17 @@
   // Sections that were renamed; old addresses still work.
   const MOVED = { shields: 'privacy' };
 
+  const windowsIsCalm = matchMedia('(prefers-reduced-motion: reduce)');
+  const renderMotion = () => { root.dataset.calm = S.settings.motion === 'system' ? windowsIsCalm.matches : S.settings.motion === 'off'; };
+  windowsIsCalm.onchange = renderMotion;
+
   /** What a setting changes outside the settings page, which draws itself once it is open. */
   function renderSettings() {
     const s = S.settings;
     root.dataset.theme = S.isPrivate ? 'dark' : s.theme;
     root.dataset.accent = s.accent;
     root.dataset.tint = s.tint;
+    renderMotion();
     if (root.dataset.corners !== s.corners) { root.dataset.corners = s.corners; cssPixels = {}; }
     if (s.own_accent) {
       root.style.setProperty('--own-light', s.own_accent[0]);
@@ -141,7 +146,11 @@
       select.append(...Object.entries(ENGINES).map(([id, name]) => h('option', { value: id }, id === 'custom' ? 'Custom address' : name)));
     }
 
+    function showMotion() {
+      setText($('motion-hint'), S.settings.motion === 'system' && windowsIsCalm.matches ? 'Windows has animation effects turned off, so there are none here either' : 'Menus, tabs and pages glide into place');
+    }
     function renderOwnControls() {
+      showMotion();
       showGaming();
       const s = S.settings;
       $('own-accent').value = s.own_accent?.[0] || '#4550d6';

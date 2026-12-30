@@ -127,7 +127,7 @@ input[type="search"]::-webkit-search-cancel-button { appearance: none; width: 14
 
 /* Extensions */
 .shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
-.own-body > .shelf, #extensions .own-tools, #extensions-shop { max-width: 940px; }
+#extensions .own-body > :not(.own-head), #extensions :is(.own-tools, .block) { max-width: 940px; }
 .offer { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 2px 14px; align-content: start; min-height: 128px; padding: 16px; border-radius: var(--radius-lg); background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }
 .offer .icon { grid-row: span 2; width: 44px; height: 44px; border-radius: var(--radius); }
 .offer .icon.letter { font-size: 20px; }
@@ -192,8 +192,10 @@ input[type="search"]::-webkit-search-cancel-button { appearance: none; width: 14
 .guide-body > section { width: 100%; max-width: 600px; margin: 0 auto; }
 .guide h1 { font: 600 30px/1.2 "Segoe UI Variable Display", "Segoe UI", sans-serif; letter-spacing: -0.022em; text-wrap: balance; }
 .guide h1 + p { margin: 8px 0 28px; color: var(--muted); font-size: 15px; }
+#bookmarks-list h3:first-child { margin-top: 14px; }
+.guide .picks { justify-content: space-between; }
 .guide .picks button { font-size: 14px; }
-.guide .mini { width: 150px; height: 94px; }
+.guide .mini { width: 184px; height: 114px; }
 .guide-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 52px; font-size: 14px; }
 .guide .picks + .guide-row { margin-top: 24px; }
 .guide .swatches button { width: 26px; height: 26px; }

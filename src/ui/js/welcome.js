@@ -46,7 +46,7 @@
 
     return {
       opened() { at = 0; show(0); send('list_bookmark_sources'); },
-      render: () => show(at),
+      render() { show(at); renderControls(); },
       showSources(list) { sources = list; renderSources(); },
       showImported({ source, added, known }) {
         const parts = [added && `${plural(added, 'bookmark', 'bookmarks')} added`, known && `${number(known)} already here`];

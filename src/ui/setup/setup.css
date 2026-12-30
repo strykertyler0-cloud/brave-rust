@@ -119,3 +119,4 @@ footer .fine { flex: 1; min-width: 0; }
 .work .past svg { transform: none; }
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition-duration: 0.01s !important; } }
+body::before { display: none; }

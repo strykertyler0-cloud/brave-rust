@@ -48,7 +48,6 @@
     while (list.children.length > wanted.length) list.lastChild.remove();
   }
 
-  const calm = matchMedia('(prefers-reduced-motion: reduce)');
   /** With more tabs than this, measuring them costs more than the movement is worth. */
   const MOST_GLIDING = 60;
   const GLIDE = { duration: 200, easing: 'cubic-bezier(0, 0, 0, 1)' };
@@ -87,7 +86,7 @@
       paintTab(node, tab, shown);
       (tab.is_pinned ? pinned : rest).push(node.el);
     }
-    const glides = !drag && !booting && !calm.matches && S.tabs.length <= MOST_GLIDING
+    const glides = !drag && !booting && root.dataset.calm !== 'true' && S.tabs.length <= MOST_GLIDING
       && (S.tabs.length !== placed.length || S.tabs.some((t, i) => t.id !== placed[i]));
     placed = S.tabs.map((t) => t.id);
     const before = glides && whereTabsAre();

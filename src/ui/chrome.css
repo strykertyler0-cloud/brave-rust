@@ -116,15 +116,15 @@ svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; s
 .switch[aria-checked="true"]::after { transform: translateX(16px); background: var(--on-accent); }
 .switch:disabled { opacity: 0.45; }
 .switch:focus-visible, .btn:focus-visible, .swatches button:focus-visible { outline-offset: 2px; }
-.seg { display: flex; padding: 2px; border-radius: var(--radius); background: var(--press); }
+.seg { --chosen: light-dark(#ffffff, color-mix(in srgb, var(--raised) 78%, #ffffff)); display: flex; padding: 2px; border-radius: var(--radius); background: light-dark(rgb(30 32 60 / 0.1), var(--surface)); }
 .seg button { flex: 1; padding: 4px 10px; border-radius: var(--radius-sm); color: var(--muted); white-space: nowrap; }
 .seg button:hover { color: var(--text); }
-.seg button[aria-checked="true"] { background: var(--raised); color: var(--text); font-weight: 600; }
+.seg button[aria-checked="true"] { background: var(--chosen); color: var(--text); font-weight: 600; }
 /* The chosen part glides to its new place. */
-@supports (anchor-scope: --chosen) {
-  .seg { position: relative; anchor-scope: --chosen; isolation: isolate; }
-  .seg button[aria-checked="true"] { anchor-name: --chosen; background: none; }
-  .seg:has([aria-checked="true"])::before { content: ""; position: absolute; z-index: -1; position-anchor: --chosen; inset: anchor(top) anchor(right) anchor(bottom) anchor(left); border-radius: var(--radius-sm); background: var(--raised); transition: left var(--calm) var(--settle), right var(--calm) var(--settle); }
+@supports (anchor-scope: --seg-on) {
+  .seg { position: relative; anchor-scope: --seg-on; isolation: isolate; }
+  .seg button[aria-checked="true"] { anchor-name: --seg-on; background: none; }
+  .seg:has([aria-checked="true"])::before { content: ""; position: absolute; z-index: -1; position-anchor: --seg-on; inset: anchor(top) anchor(right) anchor(bottom) anchor(left); border-radius: var(--radius-sm); background: var(--chosen); transition: left var(--calm) var(--settle), right var(--calm) var(--settle); }
 }
 
 :is(.tool, .btn, .item, .tab, .new-tab, .entry, .shortcut, .chip, .window-controls button, .bookmarks-bar button) { transition: background-color var(--quick), color var(--quick); }
@@ -707,8 +707,6 @@ body.panel-open .panel:not([hidden]) > * { animation: from-right var(--calm) var
 .own:not([hidden]) > .rail { animation: fade var(--calm) linear; }
 #settings:not(.searching) .block:not([hidden]) { animation: rise var(--calm) var(--settle); }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition: none !important; }
-  :not(.spin, .offer, i):not(.progress) { animation: none !important; }
-  :is(.spin, .offer, .bar i), .progress::before { animation-duration: 2.5s !important; }
-}
+[data-calm="true"] *, [data-calm="true"] *::before, [data-calm="true"] *::after { transition: none !important; }
+[data-calm="true"] :not(.spin, .offer, i):not(.progress) { animation: none !important; }
+[data-calm="true"] :is(.spin, .offer, .bar i), [data-calm="true"] .progress::before { animation-duration: 2.5s !important; }
