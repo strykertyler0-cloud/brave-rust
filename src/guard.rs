@@ -77,10 +77,20 @@ impl Guard {
         self.rules.borrow().https_only
     }
 
+    fn secure_form(&self, r: &Rules, url: &str) -> Option<String> {
+        let wanted = r.https_only || (r.upgrade && self.shields.is_shields_enabled_for(url));
+        shields::maybe_upgrade_https(url, wanted)
+    }
+
+    /// Whether `url` needs no upgrade. Unlike `route` this leaves no trace, so it can be
+    /// asked before the user has decided to go there.
+    pub fn loads_as_is(&self, url: &str) -> bool {
+        self.secure_form(&self.rules.borrow(), url).is_none()
+    }
+
     pub fn route(&self, url: &str) -> Route {
         let mut r = self.rules.borrow_mut();
-        let wanted = r.https_only || (r.upgrade && self.shields.is_shields_enabled_for(url));
-        let Some(secure) = shields::maybe_upgrade_https(url, wanted) else {
+        let Some(secure) = self.secure_form(&r, url) else {
             return Route::Load;
         };
         let host = shields::extract_host_slice(&secure).unwrap_or_default();
@@ -179,6 +189,9 @@ mod tests {
     #[test]
     fn http_is_upgraded_and_falls_back_once_a_site_insists() {
         let g = guard(false);
+        // Asking beforehand must not count as the first try.
+        assert!(!g.loads_as_is("http://a.example/x"));
+        assert!(g.loads_as_is("https://a.example/x"));
         let secure = Route::Upgrade("https://a.example/x".to_string());
         assert_eq!(g.route("http://a.example/x"), secure);
         assert_eq!(g.route("https://a.example/x"), Route::Load);

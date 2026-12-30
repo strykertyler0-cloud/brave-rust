@@ -673,8 +673,12 @@ pub enum IpcCommand {
         booted: bool,
     },
     NtpReady,
-    /// The user is about to go somewhere: have a page ready.
-    WarmUp,
+    /// The user is about to go somewhere: have a page ready. With an address, they are
+    /// pressing a link to it.
+    WarmUp {
+        #[serde(default)]
+        url: Option<String>,
+    },
 }
 
 /// Events pushed from Rust to Chrome UI / New Tab Page via `window.__BRAVE_EVENT__(event)`.

@@ -283,6 +283,10 @@ struct BrowserApp {
     timers: mpsc::Sender<(Instant, Job)>,
     pool: WebViewProfilePool,
     spares: HashMap<WindowId, pages::Spare>,
+    /// Numbers that pages had before they got the tab they are in now.
+    renamed: HashMap<TabId, TabId>,
+    /// What pages reported before they had a tab.
+    late_reports: Vec<(TabId, PageEvent)>,
     proxy: EventLoopProxy<AppEvent>,
     windows: HashMap<WindowId, BrowserWindow>,
     /// Kept out of sight so that opening the browser again takes no time.
@@ -352,6 +356,8 @@ impl BrowserApp {
             timers,
             pool,
             spares: HashMap::new(),
+            renamed: HashMap::new(),
+            late_reports: Vec::new(),
             standby: None,
             is_ticking: false,
             proxy,
@@ -690,7 +696,7 @@ impl BrowserApp {
         let Some(win) = self.windows.remove(&window_id) else {
             return;
         };
-        self.spares.remove(&window_id);
+        self.drop_spare(window_id);
         for tab in win.tabs.iter() {
             self.withdraw_permissions(tab.id);
         }
@@ -1384,11 +1390,13 @@ impl BrowserApp {
                 self.push_ntp_data(window_id);
                 self.refresh_weather(false);
             }
-            C::WarmUp => {
+            C::WarmUp { url } => {
                 let win = self.windows.get(&window_id);
                 let tab = win.and_then(|w| w.tabs.active_tab());
-                if tab.is_some_and(|t| t.view.is_none()) {
-                    self.warm_up(window_id);
+                match url {
+                    _ if tab.is_none_or(|t| t.view.is_some()) => {}
+                    Some(url) => self.start_early(window_id, url),
+                    None => self.warm_up(window_id),
                 }
             }
         }
@@ -1404,6 +1412,9 @@ impl BrowserApp {
             } => self.handle_shortcut(window_id, shortcut, target),
             AppEvent::Launch(request) => self.launched(request, target),
             AppEvent::Run(job) => job(self),
+        }
+        for (tab_id, event) in std::mem::take(&mut self.late_reports) {
+            self.handle_page_event(tab_id, event, target);
         }
     }
 

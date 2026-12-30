@@ -200,6 +200,7 @@
   }
   const linkEvents = (url, after) => ({
     onpointerenter: warmUp,
+    onpointerdown: (e) => { if (e.button === 0 && !e.ctrlKey && isWeb(url)) send('warm_up', { url }); },
     onclick: (e) => { follow(url, e); after?.(); },
     onauxclick: (e) => { if (e.button === 1) { follow(url, e); after?.(); } },
   });

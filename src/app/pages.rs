@@ -14,6 +14,8 @@ use crate::types::TabSleepState;
 const SPARE_REFILL_DELAY: Duration = Duration::from_millis(1500);
 /// A spare page costs about 40 MB, so one that nobody needed does not stay.
 const SPARE_LASTS: Duration = Duration::from_secs(45);
+/// A press that takes longer was no click on the link.
+const CLICK_LASTS: Duration = Duration::from_secs(2);
 /// How long a site may take to answer over `https` before `http` is tried.
 const UPGRADE_PATIENCE: Duration = Duration::from_secs(4);
 const INSECURE_URL: &str = "brave://insecure/";
@@ -30,6 +32,20 @@ pub struct PageView {
 pub struct Spare {
     view: PageView,
     wanted_at: Instant,
+    /// The address it loads already, as the user is pressing a link to it.
+    head_start: Option<String>,
+    /// What it reported meanwhile, for the tab that will take it.
+    reports: Vec<PageEvent>,
+}
+
+/// Nobody is there to hear what a page asks for.
+fn decline(event: PageEvent) {
+    match event {
+        PageEvent::DownloadOffered(offer) => webview::refuse_download(offer.id),
+        PageEvent::PermissionAsked { id, .. } => webview::answer_permission(id, false),
+        PageEvent::NewWindow { id, .. } => webview::refuse_new_window(id),
+        _ => {}
+    }
 }
 
 impl BrowserApp {
@@ -75,9 +91,67 @@ impl BrowserApp {
             return;
         }
         if let Some(view) = self.create_page(window_id) {
-            self.spares.insert(window_id, Spare { view, wanted_at: now });
+            let spare = Spare {
+                view,
+                wanted_at: now,
+                head_start: None,
+                reports: Vec::new(),
+            };
+            self.spares.insert(window_id, spare);
             self.expire_spare(window_id, SPARE_LASTS);
         }
+    }
+
+    /// The user presses the button on a link to `url`: load it now, a tenth of a second
+    /// before the click is complete.
+    pub(super) fn start_early(&mut self, window_id: WindowId, url: String) {
+        let is_open = self.settings.tabs.reuse_open_tabs
+            && self
+                .windows
+                .get(&window_id)
+                .is_some_and(|w| w.tabs.find_page(&url, w.tabs.active).is_some());
+        if !url.starts_with("http") || is_open || !self.guard.loads_as_is(&url) {
+            return;
+        }
+        if self.spares.get(&window_id).is_some_and(|s| s.head_start.is_some()) {
+            self.drop_spare(window_id);
+        }
+        self.warm_up(window_id);
+        let Some(spare) = self.spares.get_mut(&window_id) else {
+            return;
+        };
+        if spare.view.web.load_url(&url).is_ok() {
+            spare.head_start = Some(url);
+            let tab_id = spare.view.tab.get();
+            self.after(CLICK_LASTS, move |app| {
+                let is_same = |s: &Spare| s.view.tab.get() == tab_id;
+                if app.spares.get(&window_id).is_some_and(is_same) {
+                    app.drop_spare(window_id);
+                }
+            });
+        }
+    }
+
+    pub(super) fn drop_spare(&mut self, window_id: WindowId) {
+        if let Some(spare) = self.spares.remove(&window_id) {
+            spare.reports.into_iter().for_each(decline);
+        }
+    }
+
+    /// The page that is on its way to `url` already, if there is one.
+    fn take_early(&mut self, window_id: WindowId, tab_id: TabId, url: &str) -> Option<PageView> {
+        if self.spares.get(&window_id)?.head_start.as_deref() != Some(url) {
+            return None;
+        }
+        let Spare { view, reports, .. } = self.spares.remove(&window_id)?;
+        // Reports still on their way carry the number the page had until now.
+        let open: HashSet<TabId> =
+            self.windows.values().flat_map(|w| w.tabs.iter().map(|t| t.id)).collect();
+        self.renamed.retain(|_, now| open.contains(now));
+        self.renamed.insert(view.tab.replace(tab_id), tab_id);
+        self.late_reports.extend(reports.into_iter().map(|event| (tab_id, event)));
+        self.update_spare(window_id, &view);
+        Some(view)
     }
 
     fn expire_spare(&self, window_id: WindowId, after: Duration) {
@@ -87,13 +161,14 @@ impl BrowserApp {
             };
             match SPARE_LASTS.checked_sub(age).filter(|left| !left.is_zero()) {
                 Some(left) => app.expire_spare(window_id, left),
-                None => drop(app.spares.remove(&window_id)),
+                None => app.drop_spare(window_id),
             }
         });
     }
 
     fn create_page(&mut self, window_id: WindowId) -> Option<PageView> {
         let prefs = self.layout_prefs();
+        let own_id = self.alloc_tab_id();
         let win = self.windows.get(&window_id)?;
         let (x, y, w, h) = win.content_bounds(prefs).unwrap_or((
             0.0,
@@ -102,7 +177,7 @@ impl BrowserApp {
             DEFAULT_WINDOW_HEIGHT,
         ));
         let appearance = self.appearance_of(&win.window, win.is_private);
-        let tab = Rc::new(Cell::new(TabId(0)));
+        let tab = Rc::new(Cell::new(own_id));
 
         let (proxy, reporter) = (self.proxy.clone(), Rc::clone(&tab));
         let report = Rc::new(move |event| {
@@ -136,6 +211,9 @@ impl BrowserApp {
 
     /// A view for `tab_id`, ready to load.
     pub(super) fn take_page(&mut self, window_id: WindowId, tab_id: TabId) -> Option<PageView> {
+        if self.spares.get(&window_id).is_some_and(|s| s.head_start.is_some()) {
+            self.drop_spare(window_id);
+        }
         let view = match self.spares.remove(&window_id) {
             Some(Spare { view, .. }) => {
                 self.update_spare(window_id, &view);
@@ -230,10 +308,12 @@ impl BrowserApp {
         };
         let builtin = webview::builtin_page_title(&url);
         let has_view = self.tab_mut(tab_id).is_some_and(|t| t.view.is_some());
-        let new_view = if builtin.is_none() && !has_view {
-            self.take_page(window_id, tab_id)
-        } else {
-            None
+        let needs_view = builtin.is_none() && !has_view;
+        let early = needs_view.then(|| self.take_early(window_id, tab_id, &url)).flatten();
+        let is_early = early.is_some();
+        let new_view = match early {
+            None if needs_view => self.take_page(window_id, tab_id),
+            view => view,
         };
         let Some(tab) = self.tab_mut(tab_id) else {
             return;
@@ -256,7 +336,8 @@ impl BrowserApp {
         }
         if let Some(view) = &tab.view {
             view.web.set_memory_usage_low(false);
-            if let Err(e) = view.web.load_url(&url) {
+            let started = if is_early { Ok(()) } else { view.web.load_url(&url) };
+            if let Err(e) = started {
                 log_error!("a page could not be loaded: {e}");
                 tab.is_loading = false;
             }
@@ -305,6 +386,7 @@ impl BrowserApp {
     // ---- What pages report ---------------------------------------------------------
 
     pub(super) fn handle_page_event(&mut self, tab_id: TabId, event: PageEvent, target: &Target) {
+        let tab_id = self.renamed.get(&tab_id).copied().unwrap_or(tab_id);
         // Downloads can outlive their tab or run in a view without one.
         let event = match event {
             PageEvent::DownloadProgress(progress) => {
@@ -322,11 +404,10 @@ impl BrowserApp {
             event => event,
         };
         let Some(window_id) = self.window_of(tab_id) else {
-            match event {
-                PageEvent::DownloadOffered(offer) => webview::refuse_download(offer.id),
-                PageEvent::PermissionAsked { id, .. } => webview::answer_permission(id, false),
-                PageEvent::NewWindow { id, .. } => webview::refuse_new_window(id),
-                _ => {}
+            let mut spares = self.spares.values_mut();
+            match spares.find(|s| s.head_start.is_some() && s.view.tab.get() == tab_id) {
+                Some(spare) => spare.reports.push(event),
+                None => decline(event),
             }
             return;
         };
