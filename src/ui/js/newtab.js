@@ -46,7 +46,11 @@
       renderNtpSections();
       if (!booting) send('ntp_ready');
     }
-    if (show && tab.id === S.activeId && document.activeElement === document.body) $('ntp-input').focus({ preventScroll: true });
+    if (show && tab.id === S.activeId && document.activeElement === document.body) {
+      const focus = () => $('ntp-input').focus({ preventScroll: true });
+      // Taking the focus lays the page out, so at the start that waits until all is there.
+      if (booting) requestAnimationFrame(focus); else focus();
+    }
     if (!show && drawerOpen) openDrawer(false);
     ntpShown = show;
     $('ntp-private').hidden = !S.isPrivate;

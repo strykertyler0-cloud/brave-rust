@@ -2,6 +2,36 @@
 
 All notable changes to **brave-rust** are documented in this file.
 
+## [0.5.2] - 2026-12-30
+
+### Faster
+- The window shows its real shape about 0.05 seconds after you start the browser. Before, it stayed blank until the engine was ready, about half a second.
+- "Keep ready in the background" (Settings, Performance) reopens the browser in about 0.04 seconds after you close it. It is off by default, because the waiting part keeps 60 to 240 MB of memory.
+- A bookmark or shortcut starts to load while you are still pressing the mouse button.
+- Pages that change their title or address all the time use much less processor time.
+
+### Less memory
+- No empty web page waits in the background any more. With one tab, the browser takes about 30 MB less.
+- Six tabs stay loaded instead of twelve, and unused ones are unloaded after 30 minutes instead of an hour. If you chose your own numbers, they are kept.
+- When the PC itself runs short of memory, unused tabs are unloaded after two minutes.
+- An unloaded tab now keeps its Back and Forward pages and its place on the page. A tab you typed something in is never unloaded, and you can name sites that should never sleep.
+
+### Search and the new tab page
+- Every search box shows the icon of your search engine: Google, Brave Search, DuckDuckGo, Bing, Ecosia or Startpage. Click it to switch.
+- The search box on the new tab page suggests open tabs, bookmarks and history while you type.
+- Four new scenes: Aurora, Dunes, Harbor and Mist. The background can follow the time of day.
+- A greeting with your name if you like, three clock styles and three shortcut styles.
+
+### Your own look
+- Mix your own accent color. It is adjusted where text would be hard to read. Rose and Slate are new.
+- Give the whole window a touch of the accent color, choose sharp, soft or round corners, and add a Home button.
+- A short note when Shields has blocked 100, 1,000 and more ads and trackers. You can turn it off.
+
+### Fixed
+- Typing the address of a router or another device at home, such as `192.168.1.1`, opened `https` and failed. It opens `http` now.
+- Typing the name of a site that only has `http` failed. It is now tried over `http` when nothing answers over `https`, but never when the certificate is wrong.
+- With a different scene every day, the scene changed at midnight in London, not at yours.
+
 ## [0.5.1] - 2026-12-30
 
 ### Fixed

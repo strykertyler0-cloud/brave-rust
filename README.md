@@ -23,7 +23,7 @@ A small, fast desktop browser for Windows with ad blocking built in, written in 
 
 You need 64-bit Windows 10 or 11 with the Microsoft Edge WebView2 Runtime. Windows 11 includes it.
 
-Download `BraveRust-Setup-0.5.1.exe` from the [latest release](https://github.com/strykertyler0-cloud/brave-rust/releases/latest) and run it. It installs for your Windows account only, without administrator rights, and offers to make Brave Rust your default browser. Running a newer one updates it. You can remove it in Windows Settings, and it asks whether your data should go too.
+Download `BraveRust-Setup-0.5.2.exe` from the [latest release](https://github.com/strykertyler0-cloud/brave-rust/releases/latest) and run it. It installs for your Windows account only, without administrator rights, and offers to make Brave Rust your default browser. Running a newer one updates it. You can remove it in Windows Settings, and it asks whether your data should go too.
 
 To use it without installing, download the zip, extract it and run `brave-rust.exe`. Your data lives in `%LOCALAPPDATA%\brave-rust` either way. To keep it next to the program instead, run `brave-rust.exe --portable`.
 
@@ -36,7 +36,7 @@ The program is not code signed, so Windows SmartScreen may warn you the first ti
 - Two pages side by side in one window.
 - A panel to search open tabs, reopen closed ones, close duplicates, save sets of tabs, and see how much memory each one uses.
 - Pin, lock, mute, duplicate, preview, drag to reorder or into a window of its own.
-- Unused tabs sleep after five minutes and give all their memory back after an hour, or sooner when more than twelve are loaded. You choose the times. Pinned tabs and tabs playing sound stay awake.
+- Unused tabs sleep after five minutes and give all their memory back after half an hour, or sooner when more than six are loaded or the PC runs short of memory. Back, Forward and your place on the page are kept. You choose the times. Pinned tabs, tabs playing sound, tabs you typed something in and sites you name stay loaded.
 
 **Profiles**
 - Separate history, cookies, bookmarks, passwords, settings, extensions, permissions and sessions. Each profile runs as its own process on its own folder. Profiles are not locked: anyone using your Windows account can open them.
@@ -44,7 +44,11 @@ The program is not code signed, so Windows SmartScreen may warn you the first ti
 **Getting around**
 - The command palette (`Ctrl+Shift+P`) searches open tabs, commands, bookmarks and history.
 - The address bar suggests open tabs, bookmarks and history, completes site names, and knows search words such as `yt cats`.
-- A new tab page you arrange yourself: clock, shortcuts, weather, notes, to-do list, countdown, bookmarks, recent pages and your own background.
+- A new tab page you arrange yourself: greeting, clock, shortcuts, weather, notes, to-do list, countdown, bookmarks and recent pages, in front of one of eight scenes or your own image.
+- Every search box shows the icon of your search engine. Click it to switch.
+
+**Your own look**
+- Light or dark, eight accent colors or one you mix yourself, a tinted window, sharp, soft or round corners, tabs on top or at the side.
 
 **Downloads**
 - A queue with pause, resume, speed and time left. Downloads continue after a lost connection, and can be tried again after a restart.
@@ -67,21 +71,23 @@ The program is not code signed, so Windows SmartScreen may warn you the first ti
 - They run in Microsoft's WebView2 engine, which supports part of what Chrome offers. Extensions that work inside pages, block content or open a small window usually work. Ones that need Chrome's side panel, sync, sign-in or full control of tabs do not, and none run in private windows.
 
 <img src="docs/screenshots/split-view.png" width="49%" alt="Two pages side by side and a tab group" /> <img src="docs/screenshots/side-tabs-light.png" width="49%" alt="Light theme with tabs down the side and the Tabs panel" />
-<img src="docs/screenshots/settings.png" width="49%" alt="Shields and privacy settings" />
+<img src="docs/screenshots/settings.png" width="49%" alt="Appearance settings" />
 
 ## Speed
 
-Measured on one Windows 11 PC, 0.4.0 and 0.5.0 one after the other. Speed is the same within the variation between runs, and memory is about 2 % higher.
+Measured on one Windows 11 PC, 0.5.1 and 0.5.2 taking turns.
 
-| | 0.4.0 | 0.5.0 |
+| | 0.5.1 | 0.5.2 |
 |---|---:|---:|
-| Start to first paint, median of three | 491 ms | 499 ms |
-| Link in a new tab to first paint, local page | 44 ms | 45 ms |
-| Private memory with 1 / 5 / 10 tabs | 211 / 427 / 650 MB | 217 / 438 / 662 MB |
-| Private memory with 20 / 50 tabs | 795 / 818 MB | 799 / 823 MB |
-| Processor use while idle, 1 to 50 tabs | 0 to 2 % of one core | 0 to 1.5 % of one core |
+| Start until the window has its shape | 512 ms | 52 ms |
+| Start until the new tab page is complete, median of nine | 512 ms | 517 ms |
+| The same with "Keep ready in the background" on | not available | about 40 ms |
+| New tab page to a local page drawn | 79 ms | 70 ms |
+| Private memory with 1 / 10 tabs | 218 / 660 MB | 188 / 505 MB |
+| Processor time for two pages that change their title all the time, 6 s | 1,484 ms | 656 ms |
+| The same for pages that change their address | 2,688 ms | 1,984 ms |
 
-Of the start-up time, about 30 ms is the browser itself and 300 ms the WebView2 engine starting. Memory levels off because at most twelve pages stay loaded. Nearly all of it is the WebView2 engine; the browser's own process takes about 11 MB.
+A full start is not faster: nearly all of that time is Microsoft's WebView2 engine starting. Memory levels off because at most six pages stay loaded. Nearly all of it is the engine as well; the browser's own process takes about 10 MB.
 
 ## Keyboard shortcuts
 

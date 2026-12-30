@@ -57,7 +57,8 @@
   const all = (selector, within = document) => [...within.querySelectorAll(selector)];
   const send = (cmd, args) => window.ipc && window.ipc.postMessage(JSON.stringify({ cmd, ...args }));
   const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
-  const number = (n) => Number(n || 0).toLocaleString();
+  /** Small numbers look the same everywhere, and the first `toLocaleString` takes 5 ms. */
+  const number = (n) => (n >= 1000 ? Number(n).toLocaleString() : String(n || 0));
   const plural = (n, one, many) => `${number(n)} ${n === 1 ? one : many}`;
   const clamp = (v, low, high) => Math.max(low, Math.min(v, high));
 
