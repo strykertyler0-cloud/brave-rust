@@ -16,10 +16,13 @@ pub struct CachedWeather {
 
 impl BrowserApp {
     pub(super) fn push_ntp_data(&self, window_id: WindowId) {
-        let Some(win) = self.windows.get(&window_id) else {
-            return;
-        };
-        let event = if win.is_private {
+        if let Some(win) = self.windows.get(&window_id) {
+            win.emit(&self.ntp_event(win.is_private));
+        }
+    }
+
+    pub(super) fn ntp_event(&self, is_private: bool) -> UiEvent {
+        if is_private {
             UiEvent::NtpData {
                 frequent: Vec::new(),
                 recent: Vec::new(),
@@ -31,8 +34,7 @@ impl BrowserApp {
                 recent: self.storage.list_history(None, RECENT_PAGES).unwrap_or_default(),
                 restorable_tabs: self.previous_session.iter().map(|w| w.tabs.len()).sum(),
             }
-        };
-        win.emit(&event);
+        }
     }
 
     // ---- Weather -------------------------------------------------------------------
@@ -109,13 +111,17 @@ impl BrowserApp {
     }
 
     pub(super) fn wallpaper_event(&self) -> UiEvent {
-        let version = self.wallpaper_version;
-        let file = self.settings.custom_wallpaper_file.as_ref();
         UiEvent::WallpaperUpdated {
             preset: self.settings.wallpaper_preset.clone(),
-            custom_url: file.map(|_| format!("/wallpaper?v={version}")),
+            custom_url: self.wallpaper_url(),
             dim: self.settings.wallpaper_dim,
         }
+    }
+
+    pub(super) fn wallpaper_url(&self) -> Option<String> {
+        let version = self.wallpaper_version;
+        let file = self.settings.custom_wallpaper_file.as_ref();
+        file.map(|_| format!("/wallpaper?v={version}"))
     }
 
     pub(super) fn upload_wallpaper(&mut self, window_id: WindowId, data_base64: &str) {

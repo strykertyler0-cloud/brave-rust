@@ -19,8 +19,15 @@ pub fn unload(tab: &mut TabState) {
 }
 
 impl BrowserApp {
-    pub(super) fn schedule_tick(&self) {
+    pub(super) fn schedule_tick(&mut self) {
+        if std::mem::replace(&mut self.is_ticking, true) {
+            return;
+        }
         self.after(TICK, |app| {
+            app.is_ticking = false;
+            if app.windows.is_empty() {
+                return; // Waiting out of sight, see `standby.rs`.
+            }
             app.flush_stats();
             if app.session_dirty.get() {
                 app.save_session();

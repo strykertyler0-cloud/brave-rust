@@ -78,3 +78,16 @@ fn contains(poly: &[(f32, f32)], x: f32, y: f32) -> bool {
     }
     inside
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_mark_fills_the_middle_and_leaves_the_corners_clear() {
+        let rgba = rasterize_mark(48);
+        assert_eq!(rgba.len(), 48 * 48 * 4);
+        assert_eq!(rgba[3], 0);
+        assert_eq!(rgba[(24 * 48 + 24) * 4 + 3], 255);
+    }
+}

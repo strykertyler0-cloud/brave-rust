@@ -6,13 +6,15 @@ use std::hash::{BuildHasher, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::config;
 
 const LOCK_FILE: &str = "instance.lock";
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(250);
 const IO_TIMEOUT: Duration = Duration::from_millis(500);
+/// How long a browser without windows may take to end.
+const LEAVES_WITHIN: Duration = Duration::from_secs(2);
 const MAX_BYTES: u64 = 64 * 1024;
 
 /// What a second launch asks the running browser to do.
@@ -20,6 +22,8 @@ const MAX_BYTES: u64 = 64 * 1024;
 pub enum Request {
     Open(String),
     NewWindow { private: bool },
+    /// End, unless a window is open. See [`dismiss`].
+    QuitIfIdle,
 }
 
 impl Request {
@@ -31,6 +35,7 @@ impl Request {
             }
             Self::NewWindow { private: false } => Some("WINDOW\n".to_string()),
             Self::NewWindow { private: true } => Some("PRIVATE\n".to_string()),
+            Self::QuitIfIdle => Some("QUIT-IF-IDLE\n".to_string()),
         }
     }
 
@@ -38,6 +43,7 @@ impl Request {
         match line {
             "WINDOW" => Some(Self::NewWindow { private: false }),
             "PRIVATE" => Some(Self::NewWindow { private: true }),
+            "QUIT-IF-IDLE" => Some(Self::QuitIfIdle),
             _ => config::parse_startup_url(line.strip_prefix("OPEN ")?).map(Self::Open),
         }
     }
@@ -82,6 +88,22 @@ pub fn forward(data_dir: &Path, requests: &[Request]) -> bool {
 
 pub fn is_running(data_dir: &Path) -> bool {
     forward(data_dir, &[])
+}
+
+/// End a browser that only waits in the background to be opened again. `true` if none
+/// is left running in `data_dir`.
+pub fn dismiss(data_dir: &Path) -> bool {
+    if !forward(data_dir, &[Request::QuitIfIdle]) {
+        return true;
+    }
+    let until = Instant::now() + LEAVES_WITHIN;
+    while Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+        if read_lock(data_dir).is_none() {
+            return true;
+        }
+    }
+    false
 }
 
 /// Claim `data_dir` for this process and pass on what later launches ask for.

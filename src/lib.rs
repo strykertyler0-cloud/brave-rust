@@ -9,6 +9,7 @@ mod downloads;
 mod engine_prefs;
 mod extensions;
 mod guard;
+#[cfg(test)]
 mod icon;
 mod instance;
 pub mod logging;

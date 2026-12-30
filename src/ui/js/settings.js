@@ -19,6 +19,7 @@
     select.append(...Object.entries(ENGINES).map(([id, name]) => h('option', { value: id }, id === 'custom' ? 'Custom address' : name)));
   }
 
+  /** What a setting changes outside the settings page, which draws itself once it is open. */
   function renderSettings() {
     const s = S.settings;
     root.dataset.theme = S.isPrivate ? 'dark' : s.theme;
@@ -26,8 +27,21 @@
     root.dataset.layout = s.tab_layout;
     root.dataset.collapsed = s.sidebar_collapsed;
     root.dataset.bookmarks = s.show_bookmarks_bar;
+    renderKeyHints();
     relabel($('btn-sidebar'), s.sidebar_collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+    if (document.activeElement !== omni) showAddress();
+    renderExtensionButtons();
+    renderWallpaper();
+    if (ntpShown) renderNtpSections();
+    renderNtpStats();
+    if (settingsShown || drawerOpen) renderControls();
+    renderPanes();
+    placeSticky();
+  }
 
+  /** The controls of the settings page and of the drawer on the new tab page. */
+  function renderControls() {
+    const s = S.settings;
     for (const group of all('[data-setting]')) {
       for (const btn of group.children) btn.setAttribute('aria-checked', btn.dataset.value === s[group.dataset.setting]);
     }
@@ -40,18 +54,13 @@
     $('search-custom').hidden = kind !== 'custom';
     if (document.activeElement !== $('search-custom-url')) $('search-custom-url').value = s.search_engine?.url_template || '';
     $('restart-note').hidden = !S.restartNeeded;
-    if (document.activeElement !== omni) showAddress();
     renderSearchWords();
     renderStartupPages();
     renderDownloadFolder();
     renderDns();
     renderPermissionDefaults();
     renderShortcutList();
-    renderKeyHints();
-    renderExtensionButtons();
-    renderNtpSettings();
-    renderPanes();
-    placeSticky();
+    renderNtpControls();
   }
 
   for (const group of all('[data-setting]')) {
@@ -275,9 +284,10 @@
   function renderSettingsPage() {
     const show = !!settingsTab();
     $('settings').hidden = !show;
-    if (show && !settingsShown) { $('settings-filter').value = ''; send('settings_ready'); }
-    if (!show && settingsShown) { S.revealed.clear(); $('import-done').hidden = true; renderPasswords(); stopRecording(); }
+    const [opened, closed] = [show && !settingsShown, !show && settingsShown];
     settingsShown = show;
+    if (opened) { $('settings-filter').value = ''; renderControls(); send('settings_ready'); }
+    if (closed) { S.revealed.clear(); $('import-done').hidden = true; renderPasswords(); stopRecording(); }
     if (!show) return;
 
     const current = currentSection();

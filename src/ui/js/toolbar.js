@@ -324,6 +324,7 @@
     typed = omni.value;
     deleting = (e.inputType || '').startsWith('delete');
     if (!typed.trim()) { closePop('suggest'); return; }
+    if (!onPage()) warmUp();
     send('autocomplete_query', { query: typed });
   });
   omni.addEventListener('keydown', (e) => {

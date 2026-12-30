@@ -153,6 +153,7 @@ fn install(quiet: bool) -> Result<(), String> {
         on_desktop = checked;
     }
 
+    end_waiting_browsers();
     let was_running = is_running(&places.exe);
     let failed = |e: io::Error| format!("The program could not be copied: {e}");
     copy_program(&places).map_err(failed)?;
@@ -267,6 +268,16 @@ pub fn tidy() {
     }
 }
 
+/// A browser without windows that waits to be opened again is not in anybody's way.
+fn end_waiting_browsers() {
+    let profiles = AppConfig::with_portable(false).profiles();
+    let ended = |id: &str| instance::dismiss(&profiles.data_dir(id));
+    if profiles.list().iter().filter(|p| ended(&p.id)).count() > 0 {
+        // Its process is still on the way out when it has let go of the profile.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+}
+
 fn uninstall(quiet: bool) -> Result<(), String> {
     let places = Places::find()?;
     let mut with_data = false;
@@ -284,6 +295,7 @@ fn uninstall(quiet: bool) -> Result<(), String> {
         }
         with_data = checked;
     }
+    end_waiting_browsers();
     if is_running(&places.exe) || old_versions(&places.folder).iter().any(|p| is_running(p)) {
         return Err("Close all windows of Brave Rust first, then try again.".to_string());
     }

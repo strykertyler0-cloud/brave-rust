@@ -5,6 +5,7 @@ mod downloads;
 mod extensions;
 mod resources;
 mod security;
+pub mod sketch;
 mod windows;
 
 pub use downloads::{
@@ -15,17 +16,19 @@ pub use extensions::{EngineExtension, ExtensionChange};
 pub use resources::{process_cost, CpuMeter, EngineProcess};
 pub use security::{answer_permission, sha256, verify_rsa};
 pub use windows::{
-    engine_version, match_shortcut, notify, set_shortcuts, show_taskbar_progress, wait_for_exit,
+    engine_version, match_shortcut, notify, refuse_new_window, set_shortcuts,
+    show_taskbar_progress, wait_for_exit,
 };
 
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use tao::window::Window;
+use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment;
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::http::{Response, StatusCode};
 use wry::{NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder};
@@ -48,7 +51,7 @@ pub struct Appearance {
 }
 
 impl Appearance {
-    /// Window frame colour; matches `--frame` in `chrome.css`.
+    /// Window frame colour; matches `--bar` in `chrome.css`.
     pub fn frame_rgba(self) -> (u8, u8, u8, u8) {
         match self {
             Self { is_private: true, .. } => (0x28, 0x1c, 0x39, 255),
@@ -57,7 +60,7 @@ impl Appearance {
         }
     }
 
-    /// Hairline colour around the window; matches `--line` in `chrome.css`.
+    /// Hairline colour around the window, a little stronger than `--line` in `chrome.css`.
     pub fn border_rgb(self) -> (u8, u8, u8) {
         match self {
             Self { is_private: true, .. } => (0x45, 0x35, 0x60),
@@ -228,12 +231,16 @@ pub fn set_process_eco_qos(enabled: bool) {
 pub struct WebViewProfilePool {
     normal_context: WebContext,
     theme: PageTheme,
-    shared_env: Option<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment>,
+    shared_env: Option<ICoreWebView2Environment>,
+    starting: Option<mpsc::Receiver<Option<ICoreWebView2Environment>>>,
 }
 
 impl WebViewProfilePool {
-    pub fn new(webview_data_dir: PathBuf) -> Self {
+    /// Start the engine's process at once: it takes hundreds of milliseconds, in which
+    /// the caller can do the rest. Views wait for it when they need it.
+    pub fn start(webview_data_dir: PathBuf) -> Self {
         Self {
+            starting: Some(windows::start_engine(&webview_data_dir, BROWSER_ARGS)),
             normal_context: WebContext::new(Some(webview_data_dir)),
             theme: PageTheme::System,
             shared_env: None,
@@ -246,6 +253,10 @@ impl WebViewProfilePool {
     }
 
     fn builder(&mut self, is_private: bool, background: (u8, u8, u8, u8)) -> WebViewBuilder<'_> {
+        if let Some(engine) = self.starting.take() {
+            // Without one the view starts the engine itself, or says why it cannot.
+            self.shared_env = webview2_com::wait_with_pump(engine).ok().flatten();
+        }
         let theme = self.theme.for_window(is_private);
         let mut builder = WebViewBuilder::new_with_web_context(&mut self.normal_context)
             .with_incognito(is_private)
@@ -330,14 +341,13 @@ pub enum PageEvent {
         active: u32,
     },
     Blocked(BlockKind),
-    OpenLink {
+    /// The page wants a window and waits until [`answer_new_window`] gives it a view.
+    NewWindow {
+        id: u64,
         url: String,
         background: bool,
-    },
-    /// The page opened a window; the next adopted view of this window shows it.
-    OpenedWindow {
-        url: String,
-        background: bool,
+        /// It follows a click or key press.
+        is_wanted: bool,
     },
     CloseRequested,
     Focused,
@@ -357,9 +367,6 @@ pub enum PageEvent {
     },
 }
 
-/// Hands a ready, empty view to a page that opens a window, so that the two can
-/// talk to each other (many sign-in windows depend on it).
-pub type AdoptView = Rc<dyn Fn() -> Option<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2>>;
 
 /// Thin wrapper over a child `wry::WebView` with platform-isolated browser hooks.
 pub struct ChildWebView {
@@ -376,7 +383,7 @@ impl ChildWebView {
         pool: &mut WebViewProfilePool,
         appearance: Appearance,
         bounds: Rect,
-        page: String,
+        page: impl Fn() -> String + Send + Sync + 'static,
         wallpaper_loader: WallpaperLoader,
         on_ipc: FIpc,
         on_shortcut: FShortcut,
@@ -385,7 +392,9 @@ impl ChildWebView {
         FIpc: Fn(String) + 'static,
         FShortcut: Fn(BrowserShortcut) + 'static,
     {
-        let builder = pool.builder(appearance.is_private, appearance.frame_rgba());
+        let (r, g, b, _) = appearance.frame_rgba();
+        // See-through until the page has drawn itself, see `sketch.rs`.
+        let builder = pool.builder(appearance.is_private, (r, g, b, 0));
         // InPrivate profiles upgrade http to https before the request reaches the
         // handler, so private windows are served over https from the start. Normal
         // windows keep the http origin, where saved shortcuts live.
@@ -406,7 +415,7 @@ impl ChildWebView {
                     };
                 }
                 if ui::is_chrome_page(&uri) {
-                    let html = Cow::Owned(page.clone().into_bytes());
+                    let html = Cow::Owned(page().into_bytes());
                     return build_asset_response("text/html; charset=utf-8", html);
                 }
                 build_not_found_response()
@@ -445,7 +454,6 @@ impl ChildWebView {
         appearance: Appearance,
         bounds: Rect,
         guard: &Guard,
-        adopt: AdoptView,
         report: Rc<dyn Fn(PageEvent)>,
     ) -> wry::Result<Self> {
         let last_middle_click: Rc<Cell<Option<Instant>>> = Rc::default();
@@ -454,7 +462,6 @@ impl ChildWebView {
         let on_title = Rc::clone(&report);
         let on_load = Rc::clone(&report);
         let on_plain = Rc::clone(&report);
-        let on_window = Rc::clone(&report);
         let routes = guard.clone();
 
         let webview = pool
@@ -496,22 +503,14 @@ impl ChildWebView {
                 on_plain(PageEvent::PlainHttp { url, secure });
                 false
             })
-            .with_new_window_req_handler(move |url, _| {
-                let middle = middle_click
-                    .take()
-                    .is_some_and(|at| at.elapsed() < MIDDLE_CLICK_WINDOW);
-                let background = middle || windows::ctrl_click_in_progress();
-                if let Some(webview) = adopt() {
-                    on_window(PageEvent::OpenedWindow { url, background });
-                    return NewWindowResponse::Create { webview };
-                }
-                if !url.is_empty() && url != "about:blank" {
-                    on_window(PageEvent::OpenLink { url, background });
-                }
-                NewWindowResponse::Deny
-            })
             .build_as_child(window)?;
         pool.capture_shared_env(&webview);
+        windows::attach_new_windows(&webview, Rc::clone(&report), move || {
+            let middle = middle_click
+                .take()
+                .is_some_and(|at| at.elapsed() < MIDDLE_CLICK_WINDOW);
+            middle || windows::ctrl_click_in_progress()
+        });
 
         windows::configure_content_zoom_settings(&webview);
         windows::configure_z_order(&webview, ZOrder::Top);
@@ -580,9 +579,14 @@ impl ChildWebView {
         windows::profile_of(&self.inner)
     }
 
-    /// The engine's own object, for a page that opens this view as its window.
-    pub fn core(&self) -> webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2 {
-        self.inner.webview()
+    /// Show the window that a page asked for with [`PageEvent::NewWindow`] here.
+    pub fn become_window(&self, id: u64) -> bool {
+        windows::answer_new_window(id, Some(&self.inner))
+    }
+
+    /// Load the browser UI from the start, forgetting all it held.
+    pub fn reload_chrome(&self) {
+        let _ = self.inner.reload();
     }
 
     /// Move the view into another browser window.

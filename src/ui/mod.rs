@@ -19,6 +19,8 @@ const CHROME_JS: &str = concat!(
     include_str!("js/events.js"),
 );
 
+const BOOT_SLOT: &str = "/*boot*/";
+
 /// Build the UI page with its styles and script inlined, so it loads in a single
 /// request, and with the look already set, so the first paint is the right one.
 pub fn render_chrome_page(settings: &AppSettings, is_private: bool) -> String {
@@ -43,6 +45,17 @@ pub fn render_chrome_page(settings: &AppSettings, is_private: bool) -> String {
             &format!("<script>{CHROME_JS}</script>"),
             1,
         )
+}
+
+/// Fill in the events the page handles before it draws anything, see `head.js`.
+pub fn with_boot_state(page: &str, state: &str) -> String {
+    page.replacen(BOOT_SLOT, state, 1)
+}
+
+/// `events` as the content of a JS array, for [`with_boot_state`].
+pub fn boot_state(events: &[UiEvent]) -> Result<String, serde_json::Error> {
+    let json = serde_json::to_string(events)?;
+    Ok(sanitize_json_for_inline_script(json.trim_matches(['[', ']'])))
 }
 
 /// `true` when a `chrome-ui` request is for the UI page itself.
@@ -111,6 +124,17 @@ mod tests {
         // Either would end the inline element early.
         assert!(!CHROME_JS.contains("</script"));
         assert!(!CHROME_CSS.contains("</style"));
+    }
+
+    #[test]
+    fn the_page_starts_with_the_state_it_is_given() {
+        let events = [UiEvent::OpenFindBar, UiEvent::Toast { message: "</script>[x]".to_string() }];
+        let state = boot_state(&events).unwrap();
+        let page = with_boot_state(&render_chrome_page(&AppSettings::default(), false), &state);
+        assert!(page.contains(r#"const BOOT = [{"event":"open_find_bar"},{"event":"toast""#));
+        assert!(page.contains("\\u003c/script\\u003e[x]\"}];"));
+        assert!(!with_boot_state(&page, "x").contains(BOOT_SLOT));
+        assert_eq!(boot_state(&[]).unwrap(), "");
     }
 
     #[test]

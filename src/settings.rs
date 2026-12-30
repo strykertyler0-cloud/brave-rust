@@ -364,6 +364,8 @@ pub struct AppSettings {
     pub https_upgrade_enabled: bool,
     pub shields_enabled_default: bool,
     pub memory_saver_enabled: bool,
+    /// Closing the last window leaves the browser waiting, to open at once next time.
+    pub keep_ready: bool,
     pub suspend_after_secs: u64,
     pub unload_after_secs: u64,
     #[serde(alias = "max_live_tabs")]
@@ -428,6 +430,7 @@ impl Default for AppSettings {
             https_upgrade_enabled: true,
             shields_enabled_default: true,
             memory_saver_enabled: true,
+            keep_ready: false,
             suspend_after_secs: 300,
             unload_after_secs: 3600,
             max_loaded_tabs: 12,

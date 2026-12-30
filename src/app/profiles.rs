@@ -3,24 +3,39 @@
 use std::process::Command;
 
 use super::*;
+use crate::profiles::Profile;
 use crate::types::ProfileInfo;
 
+fn describe(profile: Profile, current: &str, is_running: impl Fn(&str) -> bool) -> ProfileInfo {
+    let is_current = profile.id == current;
+    ProfileInfo {
+        is_current,
+        is_running: is_current || is_running(&profile.id),
+        id: profile.id,
+        name: profile.name,
+        avatar: profile.avatar,
+        color: profile.color,
+    }
+}
+
 impl BrowserApp {
+    /// The profiles as they are at the start, when only this one is known to run.
+    pub(super) fn profiles_event(&self) -> UiEvent {
+        let list = self.config.profiles().list();
+        UiEvent::Profiles {
+            profiles: list.into_iter().map(|p| describe(p, &self.config.profile, |_| false)).collect(),
+        }
+    }
+
     pub(super) fn push_profiles(&self) {
         let registry = self.config.profiles();
         let current = self.config.profile.clone();
         // Asking the others whether they run takes a moment.
         self.work(
             move || {
-                let info = |p: crate::profiles::Profile| ProfileInfo {
-                    is_current: p.id == current,
-                    is_running: p.id == current || instance::is_running(&registry.data_dir(&p.id)),
-                    id: p.id,
-                    name: p.name,
-                    avatar: p.avatar,
-                    color: p.color,
-                };
-                registry.list().into_iter().map(info).collect()
+                let is_running = |id: &str| instance::is_running(&registry.data_dir(id));
+                let list = registry.list().into_iter();
+                list.map(|p| describe(p, &current, is_running)).collect()
             },
             |app, profiles: Vec<ProfileInfo>| app.emit_to_all(&UiEvent::Profiles { profiles }),
         );

@@ -321,15 +321,19 @@ impl BrowserApp {
     pub(super) fn push_downloads(&self) {
         let running = |e: &&Entry| e.item.state == DownloadState::InProgress;
         for (id, win) in &self.windows {
-            win.emit(&UiEvent::DownloadsList {
-                downloads: self.downloads_of(win.is_private),
-            });
+            win.emit(&self.downloads_event(win.is_private));
             let mine = self.downloads.list.iter().filter(|e| e.window_id == *id);
             let (received, total) = mine.filter(running).fold((0, 0), |(r, t), e| {
                 (r + e.item.received_bytes, t + e.item.total_bytes.max(e.item.received_bytes))
             });
             let progress = (total > 0).then(|| received * 100 / total);
             webview::show_taskbar_progress(&win.window, progress);
+        }
+    }
+
+    pub(super) fn downloads_event(&self, is_private: bool) -> UiEvent {
+        UiEvent::DownloadsList {
+            downloads: self.downloads_of(is_private),
         }
     }
 
@@ -344,8 +348,7 @@ impl BrowserApp {
             entry.item.exists = entry.item.state == DownloadState::Completed
                 && Path::new(&entry.item.save_path).is_file();
         }
-        let downloads = self.downloads_of(self.is_private(window_id));
-        self.emit_to(window_id, &UiEvent::DownloadsList { downloads });
+        self.emit_to(window_id, &self.downloads_event(self.is_private(window_id)));
     }
 
     // ---- Controls ------------------------------------------------------------------
@@ -467,6 +470,7 @@ impl BrowserApp {
                 // announced only after that.
                 self.after(OFFER_WAIT, move |app| app.give_up_on_retry(tab_id));
             }
+            PageEvent::NewWindow { id, .. } => webview::refuse_new_window(id),
             PageEvent::PlainHttp { url, secure } => {
                 // Downloads are asked about separately, so follow the address.
                 if secure.is_none() {

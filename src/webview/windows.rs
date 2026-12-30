@@ -5,17 +5,20 @@ use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::mpsc;
 
 use tao::platform::windows::WindowExtWindows;
 use tao::window::Window;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
+    CoreWebView2EnvironmentOptions, CreateCoreWebView2EnvironmentCompletedHandler,
     take_pwstr, AcceleratorKeyPressedEventHandler,
     AddScriptToExecuteOnDocumentCreatedCompletedHandler,
     CallDevToolsProtocolMethodCompletedHandler, ClearBrowsingDataCompletedHandler,
     ContainsFullScreenElementChangedEventHandler, FaviconChangedEventHandler,
     FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler,
     FindStartCompletedHandler, FocusChangedEventHandler, HistoryChangedEventHandler,
+    NewWindowRequestedEventHandler,
     IsDocumentPlayingAudioChangedEventHandler, SourceChangedEventHandler,
     TrySuspendCompletedHandler, WebResourceRequestedEventHandler,
     WindowCloseRequestedEventHandler, ZoomFactorChangedEventHandler,
@@ -29,7 +32,12 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::Graphics::Gdi::{
     CombineRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_DIFF,
 };
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+use windows::Win32::Globalization::{
+    GetUserDefaultUILanguage, LCIDToLocaleName, LOCALE_ALLOW_NEUTRAL_NAMES, MAX_LOCALE_NAME,
+};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
@@ -436,6 +444,44 @@ pub fn open_file(path: &Path) -> bool {
 /// Version of the engine, for example `148.0.3967.54`.
 pub fn engine_version() -> String {
     read_text(|p| unsafe { GetAvailableCoreWebView2BrowserVersionString(None, p) })
+}
+
+/// Ask for the environment every view lives in, which starts the engine's process. The
+/// options must be the ones `wry` would use, or the engine refuses to share a folder.
+pub fn start_engine(
+    data_dir: &Path,
+    args: &str,
+) -> mpsc::Receiver<Option<ICoreWebView2Environment>> {
+    let (tx, rx) = mpsc::channel();
+    let options = CoreWebView2EnvironmentOptions::default();
+    let done = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |_, env| {
+        let _ = tx.send(env);
+        Ok(())
+    }));
+    unsafe {
+        // The thread may be set up already; both answers are fine.
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        options.set_additional_browser_arguments(args.to_string());
+        options.set_are_browser_extensions_enabled(true);
+        options.set_language(ui_language());
+        // When this fails, `done` goes away and the receiver finds out.
+        let _ = CreateCoreWebView2EnvironmentWithOptions(
+            PCWSTR::null(),
+            &HSTRING::from(data_dir),
+            &ICoreWebView2EnvironmentOptions::from(options),
+            &done,
+        );
+    }
+    rx
+}
+
+fn ui_language() -> String {
+    let mut name = [0u16; MAX_LOCALE_NAME as usize];
+    let len = unsafe {
+        let id = u32::from(GetUserDefaultUILanguage());
+        LCIDToLocaleName(id, Some(&mut name), LOCALE_ALLOW_NEUTRAL_NAMES)
+    };
+    String::from_utf16_lossy(&name[..usize::try_from(len - 1).unwrap_or(0)])
 }
 
 /// Give a previous run of the browser time to finish.
@@ -1210,6 +1256,63 @@ pub fn attach_state_hooks(webview: &WebView, report: &Rc<dyn Fn(PageEvent)>) {
 }
 
 /// A popup goes away when it closes itself or the user turns to something else.
+type WaitingWindow = (ICoreWebView2NewWindowRequestedEventArgs, ICoreWebView2Deferral);
+
+thread_local! {
+    /// Windows that pages asked for and that have no view yet, by number.
+    static WAITING: RefCell<(u64, HashMap<u64, WaitingWindow>)> = RefCell::default();
+}
+
+/// Report the windows that a page opens. The page waits meanwhile, so the view can be
+/// made only then and still have the page as its opener.
+pub fn attach_new_windows(
+    webview: &WebView,
+    report: Rc<dyn Fn(PageEvent)>,
+    goes_behind: impl Fn() -> bool + 'static,
+) {
+    let handler = NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else {
+            return Ok(());
+        };
+        let mut is_wanted = BOOL::default();
+        let (url, waiting) = unsafe {
+            args.IsUserInitiated(&mut is_wanted)?;
+            (read_text(|p| args.Uri(p)), (args.clone(), args.GetDeferral()?))
+        };
+        let id = WAITING.with_borrow_mut(|(last, list)| {
+            *last += 1;
+            list.insert(*last, waiting);
+            *last
+        });
+        report(PageEvent::NewWindow {
+            id,
+            url,
+            background: goes_behind(),
+            is_wanted: is_wanted.as_bool(),
+        });
+        Ok(())
+    }));
+    let mut token = 0;
+    let _ = unsafe { webview.webview().add_NewWindowRequested(&handler, &mut token) };
+}
+
+/// Give a window that a page asked for its view, or refuse it.
+pub fn answer_new_window(id: u64, view: Option<&WebView>) -> bool {
+    let Some((args, deferral)) = WAITING.with_borrow_mut(|(_, list)| list.remove(&id)) else {
+        return false;
+    };
+    unsafe {
+        let given = view.is_some_and(|v| args.SetNewWindow(&v.webview()).is_ok());
+        let _ = args.SetHandled(true);
+        let _ = deferral.Complete();
+        given
+    }
+}
+
+pub fn refuse_new_window(id: u64) {
+    answer_new_window(id, None);
+}
+
 pub fn attach_close_hooks(webview: &WebView, on_event: Rc<dyn Fn(PopupEvent)>) {
     let mut token = 0;
     unsafe {

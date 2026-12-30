@@ -15,6 +15,14 @@ pub struct PendingUi {
     shields: HashSet<(WindowId, TabId)>,
 }
 
+impl PendingUi {
+    fn forget(&mut self, window_id: WindowId) {
+        self.tab_lists.remove(&window_id);
+        self.single_tabs.retain(|(id, _)| *id != window_id);
+        self.shields.retain(|(id, _)| *id != window_id);
+    }
+}
+
 /// Counters collected over a slightly longer time.
 #[derive(Default)]
 pub struct PendingStats {
@@ -164,11 +172,9 @@ impl BrowserApp {
         });
     }
 
-    pub(super) fn push_init_state(&self, window_id: WindowId) {
-        let Some(win) = self.windows.get(&window_id) else {
-            return;
-        };
-        win.emit(&UiEvent::InitState {
+    /// Everything a window's UI has to know to draw itself.
+    pub(super) fn full_state(&self, win: &BrowserWindow, window_id: WindowId) -> Vec<UiEvent> {
+        let init = UiEvent::InitState {
             window_id,
             is_private: win.is_private,
             is_maximized: win.window.is_maximized(),
@@ -179,21 +185,76 @@ impl BrowserApp {
             side_panel: win.side_panel,
             stats: self.stats,
             settings: self.settings.clone(),
+            restart_needed: self.restart_needed(),
+            zoom_percent: self.settings.zoom_percent,
+            is_fullscreen: win.covers_screen(),
+            wallpaper_url: self.wallpaper_url(),
             is_portable: self.config.portable,
             data_dir: self.config.data_dir.display().to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),
             engine: webview::engine_version(),
             is_current_bookmarked: self.is_bookmarked(win.active_url()),
             shortcuts: shortcuts::catalog(),
-        });
-        win.emit(&self.settings_event());
-        win.emit(&self.wallpaper_event());
-        win.emit(&UiEvent::ZoomChanged {
-            zoom_percent: self.settings.zoom_percent,
-        });
-        win.emit(&UiEvent::FullscreenChanged {
-            is_fullscreen: win.covers_screen(),
-        });
+        };
+        vec![
+            init,
+            self.ntp_event(win.is_private),
+            self.bookmarks_event(win),
+            self.extensions_event(None),
+            self.downloads_event(win.is_private),
+            self.profiles_event(),
+        ]
+    }
+
+    /// Put the state into the page that is about to load, so that the first thing it
+    /// draws is right. Changes queued so far are part of it.
+    pub(super) fn prepare_boot(&self, window_id: WindowId) {
+        let Some(win) = self.windows.get(&window_id) else {
+            return;
+        };
+        match (ui::boot_state(&self.full_state(win, window_id)), win.boot.lock()) {
+            (Ok(state), Ok(mut boot)) => *boot = state,
+            (Err(e), _) => {
+                log_error!("could not encode the UI's first state: {e}");
+                return;
+            }
+            (_, Err(_)) => return,
+        }
+        if let UiPage::Loading(waiting) = &mut *win.ui_page.borrow_mut() {
+            waiting.clear();
+        }
+        self.pending_ui.borrow_mut().forget(window_id);
+    }
+
+    /// The UI's page can take events from now on.
+    pub(super) fn ui_ready(&self, window_id: WindowId, booted: bool) {
+        let Some(win) = self.windows.get(&window_id) else {
+            return;
+        };
+        let before = win.ui_page.replace(UiPage::Ready);
+        match before {
+            UiPage::Loading(waiting) if booted => {
+                for script in waiting {
+                    let _ = win.chrome.evaluate_script(&script);
+                }
+            }
+            _ => {
+                for event in self.full_state(win, window_id) {
+                    win.emit(&event);
+                }
+            }
+        }
+        self.push_permission_prompt(window_id);
+    }
+
+    /// The UI has drawn itself, so the sketch below it has done its work.
+    pub(super) fn end_sketch(&self, window_id: WindowId) {
+        if let Some(win) = self.windows.get(&window_id) {
+            let look = self.appearance_of(&win.window, win.is_private);
+            let theme = PageTheme::from_setting(&self.settings.theme);
+            win.chrome.set_theme(theme, win.is_private, look.frame_rgba());
+            webview::sketch::end(&win.window);
+        }
     }
 
     // ---- Bookmarks and history -----------------------------------------------------
@@ -226,12 +287,16 @@ impl BrowserApp {
         self.push_tabs(window_id);
     }
 
+    fn bookmarks_event(&self, win: &BrowserWindow) -> UiEvent {
+        UiEvent::BookmarksList {
+            bookmarks: self.storage.list_bookmarks().unwrap_or_default(),
+            is_current_bookmarked: self.is_bookmarked(win.active_url()),
+        }
+    }
+
     pub(super) fn push_bookmarks(&self, window_id: WindowId) {
         if let Some(win) = self.windows.get(&window_id) {
-            win.emit(&UiEvent::BookmarksList {
-                bookmarks: self.storage.list_bookmarks().unwrap_or_default(),
-                is_current_bookmarked: self.is_bookmarked(win.active_url()),
-            });
+            win.emit(&self.bookmarks_event(win));
         }
     }
 

@@ -130,7 +130,7 @@ impl Registry {
             return Err("That profile no longer exists".to_string());
         };
         let dir = self.data_dir(id);
-        if instance::is_running(&dir) {
+        if !instance::dismiss(&dir) {
             return Err("Close that profile's windows first".to_string());
         }
         match fs::remove_dir_all(&dir) {

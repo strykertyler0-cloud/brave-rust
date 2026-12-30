@@ -34,15 +34,19 @@
     init_state(e) {
       S.isPrivate = e.is_private;
       S.maximized = e.is_maximized;
+      S.fullscreen = e.is_fullscreen;
       S.stats = e.stats;
       S.settings = e.settings;
+      S.restartNeeded = e.restart_needed;
+      S.wallpaperUrl = e.wallpaper_url;
+      S.zoom = e.zoom_percent;
       S.commandKeys = e.shortcuts;
       S.panel = e.side_panel;
       S.icons = load(ICONS_KEY, {});
       setText($('data-dir'), e.data_dir);
       setText($('app-version'), `Version ${e.version}${e.is_portable ? ', portable' : ''}`);
       setText($('engine-version'), `WebView2 ${e.engine}`);
-      ntpShown = false; // a tab event may have drawn the page before this state arrived
+      ntpShown = false; // what is there was drawn from an older state
       S.tabs = e.tabs.map(named);
       S.groups = e.groups;
       S.splits = e.splits;
@@ -50,6 +54,7 @@
       renderWindowState();
       renderSettings();
       renderPanel();
+      renderZoom();
       applyTabs(e);
       takeOldLinks();
     },
@@ -140,8 +145,15 @@
     browsing_data_cleared(e) { toast(e.message); },
     focus_omnibox: focusAddress,
     page_focused: closeMenus,
+    popup_blocked({ url }) {
+      const site = isWeb(url) && hostOf(url);
+      if (site) toast(`A window for ${site} was blocked`, 'Open', () => send('new_tab', { url }));
+      else toast('A pop-up window was blocked');
+    },
   };
 
   window.__BRAVE_EVENT__ = (event) => handlers[event.event]?.(event);
-  send('ui_ready');
+  BOOT.forEach(window.__BRAVE_EVENT__);
+  booting = false;
+  send('ui_ready', { booted: BOOT.length > 0 });
 })();

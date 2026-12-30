@@ -108,14 +108,18 @@ impl BrowserApp {
     }
 
     pub(super) fn push_extensions(&self, error: Option<String>) {
+        self.emit_to_all(&self.extensions_event(error));
+    }
+
+    pub(super) fn extensions_event(&self, error: Option<String>) -> UiEvent {
         let enabled = &self.settings.enabled_builtin_extensions;
         let mut extensions = webview::builtin_extensions_catalog(enabled);
         extensions.extend(self.extensions.installed.iter().cloned());
-        self.emit_to_all(&UiEvent::ExtensionsList {
+        UiEvent::ExtensionsList {
             extensions,
             webview_extensions_supported: self.extensions.is_supported,
             error,
-        });
+        }
     }
 
     // ---- Installing ----------------------------------------------------------------

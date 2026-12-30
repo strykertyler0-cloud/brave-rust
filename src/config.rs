@@ -530,12 +530,6 @@ fn looks_like_host(input: &str) -> bool {
     })
 }
 
-/// The 48x48 RGBA window icon.
-pub fn app_icon_rgba() -> (Vec<u8>, u32, u32) {
-    let size = 48u32;
-    (crate::icon::rasterize_mark(size), size, size)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -655,18 +649,6 @@ mod tests {
             ),
             "https://kagi.com/search?q=rust"
         );
-    }
-
-    #[test]
-    fn app_icon_rgba_renders_opaque_center_and_clear_corner() {
-        let (rgba, w, h) = app_icon_rgba();
-        assert_eq!(w, 48);
-        assert_eq!(h, 48);
-        assert_eq!(rgba.len(), (w * h * 4) as usize);
-        // Center pixel is opaque, top-left corner is transparent
-        assert_eq!(rgba[3], 0);
-        let center = ((h / 2 * w + w / 2) * 4) as usize;
-        assert_eq!(rgba[center + 3], 255);
     }
 
     #[test]

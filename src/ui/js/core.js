@@ -191,7 +191,15 @@
     if (event && (event.ctrlKey || event.button === 1)) send('new_tab', { url, background: true });
     else send('navigate', { input: url });
   }
+  /** The user is about to open a website: have the host get a page ready for it. */
+  let warmedAt = -Infinity;
+  function warmUp() {
+    if (performance.now() - warmedAt < 10000) return;
+    warmedAt = performance.now();
+    send('warm_up');
+  }
   const linkEvents = (url, after) => ({
+    onpointerenter: warmUp,
     onclick: (e) => { follow(url, e); after?.(); },
     onauxclick: (e) => { if (e.button === 1) { follow(url, e); after?.(); } },
   });
@@ -242,7 +250,11 @@
   const keyOf = (id) => { const [first] = keysOf(id); return first ? showKeys(first) : ''; };
 
   /** Tooltips that name a shortcut follow the user's own keys. */
+  let hinted = '';
   function renderKeyHints() {
+    const now = JSON.stringify([S.settings.shortcuts, S.commandKeys.length]);
+    if (now === hinted) return;
+    hinted = now;
     for (const el of all('[data-key]')) {
       el.dataset.label ??= el.title;
       const key = keyOf(el.dataset.key);
@@ -341,11 +353,13 @@
     }
   }
 
+  const cssPixels = {};
+  /** A size from the style sheet. None of these change while the page lives. */
+  const px = (name) => (cssPixels[name] ??= parseFloat(getComputedStyle(root).getPropertyValue(name)));
+
   /** Everything below the toolbar that is not a panel: one page or two side by side. */
   function contentRect() {
     if (S.fullscreen) return new DOMRect(0, 0, innerWidth, innerHeight);
-    const css = getComputedStyle(root);
-    const px = (v) => parseFloat(css.getPropertyValue(v));
     const top = $('toolbar').getBoundingClientRect().bottom + $('bookmarks-bar').offsetHeight;
     const inset = S.maximized ? 0 : px('--inset');
     const left = root.dataset.layout === 'vertical' ? $('tabbar').offsetWidth : inset;
@@ -358,7 +372,7 @@
     const whole = contentRect();
     const split = S.splits.find((s) => s.left === id || s.right === id);
     if (!split) return whole;
-    const gap = parseFloat(getComputedStyle(root).getPropertyValue('--inset'));
+    const gap = px('--inset');
     const usable = Math.max(0, whole.width - gap);
     const left = Math.round(usable * split.ratio / 1000);
     return id === split.left

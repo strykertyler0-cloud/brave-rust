@@ -411,7 +411,6 @@
   function renderPanes() {
     const split = splitNow();
     const builtin = builtinTab();
-    const whole = contentRect();
     for (const el of all('.page')) {
       const r = split && builtin && !el.hidden ? pageRect(builtin.id) : null;
       el.style.left = r ? `${r.left}px` : '';
@@ -421,6 +420,7 @@
     $('split-ring').hidden = !split || S.fullscreen;
     $('btn-split').hidden = !split;
     if (!split) return;
+    const whole = contentRect();
     const left = pageRect(split.left);
     const right = pageRect(split.right);
     Object.assign($('split-divider').style, { left: `${left.right}px`, width: `${right.left - left.right}px`, top: `${whole.top}px`, height: `${whole.height}px` });

@@ -1,7 +1,6 @@
 //! Page views: creating them, sending them places and following what they report.
 
 use std::cell::Cell;
-use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -13,7 +12,8 @@ use crate::types::TabSleepState;
 
 /// Long enough for the page that used the spare to get going first.
 const SPARE_REFILL_DELAY: Duration = Duration::from_millis(1500);
-pub const FIRST_SPARE_DELAY: Duration = Duration::from_millis(400);
+/// A spare page costs about 40 MB, so one that nobody needed does not stay.
+const SPARE_LASTS: Duration = Duration::from_secs(45);
 /// How long a site may take to answer over `https` before `http` is tried.
 const UPGRADE_PATIENCE: Duration = Duration::from_secs(4);
 const INSECURE_URL: &str = "brave://insecure/";
@@ -25,13 +25,11 @@ pub struct PageView {
     pub is_shown: bool,
 }
 
-/// Pages that are ready before a tab needs them: creating a view and starting its
-/// process takes far longer than sending an existing one somewhere.
-#[derive(Default)]
-pub struct Spares {
-    pub ready: HashMap<WindowId, PageView>,
-    /// Given to pages that opened a window, in that order, until their tab exists.
-    adopted: VecDeque<PageView>,
+/// A page made before a tab needs it: creating a view and starting its process takes
+/// far longer than sending an existing one somewhere.
+pub struct Spare {
+    view: PageView,
+    wanted_at: Instant,
 }
 
 impl BrowserApp {
@@ -52,31 +50,46 @@ impl BrowserApp {
 
     /// Bring every page view in line with the Shields switches; loads use it next.
     pub(super) fn apply_start_scripts(&self) {
-        let spares = self.spares.borrow();
         for (id, win) in &self.windows {
             let script = self.start_script(win.is_private);
             let views = win.tabs.iter().filter_map(|t| t.view.as_ref());
-            for view in views.chain(spares.ready.get(id)) {
+            for view in views.chain(self.spares.get(id).map(|s| &s.view)) {
                 view.web.set_start_script(&script);
             }
         }
     }
 
-    pub(super) fn schedule_spare(&self, window_id: WindowId, delay: Duration) {
-        self.after(delay, move |app| app.prepare_spare(window_id));
-    }
-
-    fn prepare_spare(&mut self, window_id: WindowId) {
-        let idle = self
+    /// A website is likely to be opened in a moment: the user types an address or
+    /// points at a link.
+    pub(super) fn warm_up(&mut self, window_id: WindowId) {
+        let now = Instant::now();
+        if let Some(spare) = self.spares.get_mut(&window_id) {
+            spare.wanted_at = now;
+            return;
+        }
+        let usable = self
             .windows
             .get(&window_id)
             .is_some_and(|w| !w.is_closing && !w.window.is_minimized());
-        if !idle || self.spares.borrow().ready.contains_key(&window_id) {
+        if !usable {
             return;
         }
         if let Some(view) = self.create_page(window_id) {
-            self.spares.borrow_mut().ready.insert(window_id, view);
+            self.spares.insert(window_id, Spare { view, wanted_at: now });
+            self.expire_spare(window_id, SPARE_LASTS);
         }
+    }
+
+    fn expire_spare(&self, window_id: WindowId, after: Duration) {
+        self.after(after, move |app| {
+            let Some(age) = app.spares.get(&window_id).map(|s| s.wanted_at.elapsed()) else {
+                return;
+            };
+            match SPARE_LASTS.checked_sub(age).filter(|left| !left.is_zero()) {
+                Some(left) => app.expire_spare(window_id, left),
+                None => drop(app.spares.remove(&window_id)),
+            }
+        });
     }
 
     fn create_page(&mut self, window_id: WindowId) -> Option<PageView> {
@@ -96,24 +109,12 @@ impl BrowserApp {
             let tab_id = reporter.get();
             let _ = proxy.send_event(AppEvent::Page { tab_id, event });
         });
-        // Runs while a page waits for the window it opened. The spare is given away
-        // at once; its tab follows with `PageEvent::OpenedWindow`.
-        let spares = Rc::clone(&self.spares);
-        let adopt = Rc::new(move || {
-            let mut spares = spares.borrow_mut();
-            let view = spares.ready.remove(&window_id)?;
-            let core = view.web.core();
-            spares.adopted.push_back(view);
-            Some(core)
-        });
-
         let created = ChildWebView::create_content(
             &win.window,
             &mut self.pool,
             appearance,
             webview::make_logical_rect(x, y, w, h),
             &self.guard,
-            adopt,
             report,
         );
         match created {
@@ -135,11 +136,9 @@ impl BrowserApp {
 
     /// A view for `tab_id`, ready to load.
     pub(super) fn take_page(&mut self, window_id: WindowId, tab_id: TabId) -> Option<PageView> {
-        let spare = self.spares.borrow_mut().ready.remove(&window_id);
-        self.schedule_spare(window_id, SPARE_REFILL_DELAY);
-        let view = match spare {
-            Some(view) => {
-                self.prepare_adopted(window_id, &view);
+        let view = match self.spares.remove(&window_id) {
+            Some(Spare { view, .. }) => {
+                self.update_spare(window_id, &view);
                 view
             }
             None => self.create_page(window_id)?,
@@ -149,7 +148,7 @@ impl BrowserApp {
     }
 
     /// The theme or zoom may have changed since the spare was made.
-    fn prepare_adopted(&self, window_id: WindowId, view: &PageView) {
+    fn update_spare(&self, window_id: WindowId, view: &PageView) {
         if let Some(win) = self.windows.get(&window_id) {
             let look = self.appearance_of(&win.window, win.is_private);
             let theme = PageTheme::from_setting(&self.settings.theme);
@@ -326,6 +325,7 @@ impl BrowserApp {
             match event {
                 PageEvent::DownloadOffered(offer) => webview::refuse_download(offer.id),
                 PageEvent::PermissionAsked { id, .. } => webview::answer_permission(id, false),
+                PageEvent::NewWindow { id, .. } => webview::refuse_new_window(id),
                 _ => {}
             }
             return;
@@ -426,19 +426,26 @@ impl BrowserApp {
                 }
             }
             PageEvent::Blocked(kind) => self.count_blocked(window_id, tab_id, kind),
-            PageEvent::OpenLink { url, background } => {
-                // Without the engine's own checks, only ordinary addresses are safe.
-                if url.starts_with("https://") || url.starts_with("http://") {
-                    self.open_link(window_id, tab_id, url, !background);
+            PageEvent::NewWindow {
+                id,
+                url,
+                background,
+                is_wanted,
+            } => {
+                if !is_wanted {
+                    webview::refuse_new_window(id);
+                    self.emit_to(window_id, &UiEvent::PopupBlocked { url });
+                    return;
                 }
-            }
-            PageEvent::OpenedWindow { url, background } => {
-                let adopted = self.spares.borrow_mut().adopted.pop_front();
-                if let Some(view) = adopted {
-                    self.prepare_adopted(window_id, &view);
+                let Some(view) = self.take_page(window_id, tab_id) else {
+                    webview::refuse_new_window(id);
+                    return;
+                };
+                if view.web.become_window(id) {
                     self.add_opened_window(window_id, tab_id, url, view, !background);
                 }
-                self.schedule_spare(window_id, SPARE_REFILL_DELAY);
+                // Links are often opened several in a row.
+                self.after(SPARE_REFILL_DELAY, move |app| app.warm_up(window_id));
             }
             PageEvent::CloseRequested => self.close_tab(window_id, tab_id),
             PageEvent::Focused => {

@@ -668,8 +668,13 @@ pub enum IpcCommand {
     SettingsReady,
 
     // Bootstrap / handshake
-    UiReady,
+    UiReady {
+        /// The page already holds the state it was served with.
+        booted: bool,
+    },
     NtpReady,
+    /// The user is about to go somewhere: have a page ready.
+    WarmUp,
 }
 
 /// Events pushed from Rust to Chrome UI / New Tab Page via `window.__BRAVE_EVENT__(event)`.
@@ -689,6 +694,10 @@ pub enum UiEvent {
         side_panel: SidePanelKind,
         stats: ShieldStats,
         settings: AppSettings,
+        restart_needed: bool,
+        zoom_percent: u16,
+        is_fullscreen: bool,
+        wallpaper_url: Option<String>,
         is_portable: bool,
         data_dir: String,
         version: String,
@@ -857,4 +866,8 @@ pub enum UiEvent {
     FocusOmnibox,
     /// The user clicked into a page.
     PageFocused,
+    /// A page tried to open a window without a click.
+    PopupBlocked {
+        url: String,
+    },
 }

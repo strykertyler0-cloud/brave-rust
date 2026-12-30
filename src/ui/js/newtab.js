@@ -44,7 +44,7 @@
     if (show && !ntpShown) {
       $('ntp-input').value = '';
       renderNtpSections();
-      send('ntp_ready');
+      if (!booting) send('ntp_ready');
     }
     if (show && tab.id === S.activeId && document.activeElement === document.body) $('ntp-input').focus({ preventScroll: true });
     if (!show && drawerOpen) openDrawer(false);
@@ -66,6 +66,8 @@
 
   function renderNtpSections() {
     const n = ntp();
+    const { kind } = S.settings.search_engine || {};
+    setText($('ntp-engine'), kind === 'custom' ? 'Custom' : ENGINES[kind] || 'Google');
     const allowed = (s) => s.visible && (!S.isPrivate || s.kind === 'search' || s.kind === 'shortcuts');
     for (const s of n.sections) {
       const node = sectionNode(s);
@@ -133,6 +135,7 @@
     const input = $('ntp-input').value.trim();
     if (input) send('navigate', { input });
   };
+  $('ntp-input').addEventListener('input', warmUp);
   $('ntp-engine').onclick = () => {
     const now = S.settings.search_engine?.kind;
     menuAt(Object.entries(ENGINES).filter(([kind]) => kind !== 'custom').map(([kind, name]) => [
@@ -327,6 +330,7 @@
     $('ntp').classList.toggle('drawer-open', open);
     $('ntp-customize').setAttribute('aria-expanded', open);
     placeNtpControls();
+    if (open) renderControls();
   }
   $('ntp-customize').onclick = () => openDrawer(!drawerOpen);
   $('ntp-drawer-close').onclick = () => openDrawer(false);
@@ -341,12 +345,10 @@
     toggle.onclick = () => pushNtp({ [toggle.dataset.ntpToggle]: !ntp()[toggle.dataset.ntpToggle] });
   }
 
-  function renderNtpSettings() {
+  function renderNtpControls() {
     const n = ntp();
     for (const group of all('[data-ntp-setting]')) for (const btn of group.children) btn.setAttribute('aria-checked', btn.dataset.value === n[group.dataset.ntpSetting]);
     for (const toggle of all('[data-ntp-toggle]')) toggle.setAttribute('aria-checked', !!n[toggle.dataset.ntpToggle]);
-    const { kind } = S.settings.search_engine || {};
-    setText($('ntp-engine'), kind === 'custom' ? 'Custom' : ENGINES[kind] || 'Google');
     $('ntp-section-list').replaceChildren(...n.sections.map((s, i) => {
       const [icon, label] = KINDS[s.kind];
       const name = s.title || label;
@@ -362,9 +364,6 @@
     }));
     setText($('weather-now'), n.weather_place ? n.weather_place.name : 'No place chosen');
     $('btn-weather-clear').hidden = !n.weather_place;
-    renderWallpaper();
-    renderNtpSections();
-    renderNtpStats();
   }
   for (const btn of all('[data-add-widget]')) {
     btn.onclick = () => {

@@ -7,14 +7,14 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{mpsc, Arc, RwLock};
+use std::sync::{mpsc, Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use tao::dpi::LogicalSize;
 use tao::event::{ElementState, Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
 use tao::keyboard::{KeyCode, ModifiersState};
-use tao::window::{Fullscreen, Icon, ResizeDirection, Theme, Window, WindowBuilder};
+use tao::window::{Fullscreen, ResizeDirection, Theme, Window, WindowBuilder};
 use wry::Rect;
 
 use crate::config::{self, AppConfig};
@@ -43,6 +43,7 @@ mod memory;
 mod pages;
 mod privacy;
 mod profiles;
+mod standby;
 mod strip;
 mod tabs;
 
@@ -56,6 +57,7 @@ const PAGE_CORNER_RADIUS: f64 = 8.0;
 const MAX_OVERLAYS: usize = 8;
 /// Clearing data on the way out must not keep a closed window's process around.
 const MAX_CLEANUP_TIME: Duration = Duration::from_secs(4);
+const AFTER_FIRST_PAINT: Duration = Duration::from_millis(250);
 const CLOSE_AGAIN_WITHIN: Duration = Duration::from_secs(8);
 
 type Target = EventLoopWindowTarget<AppEvent>;
@@ -108,6 +110,9 @@ struct BrowserWindow {
     is_focused: bool,
     is_closing: bool,
     modifiers: ModifiersState,
+    ui_page: RefCell<UiPage>,
+    /// The state that the UI's page starts with, taken when the page is served.
+    boot: Arc<Mutex<String>>,
 }
 
 impl BrowserWindow {
@@ -224,13 +229,27 @@ impl BrowserWindow {
     }
 
     fn emit(&self, event: &UiEvent) {
-        match ui::ui_event_script(event) {
-            Ok(script) => {
+        let script = match ui::ui_event_script(event) {
+            Ok(script) => script,
+            Err(e) => {
+                log_error!("could not encode a UI event: {e}");
+                return;
+            }
+        };
+        match &mut *self.ui_page.borrow_mut() {
+            UiPage::Loading(waiting) => waiting.push(script),
+            UiPage::Ready => {
                 let _ = self.chrome.evaluate_script(&script);
             }
-            Err(e) => log_error!("could not encode a UI event: {e}"),
         }
     }
+}
+
+/// How far the page that draws the browser's UI is.
+enum UiPage {
+    /// It cannot take events yet, so they wait here.
+    Loading(Vec<String>),
+    Ready,
 }
 
 /// What a new window starts with.
@@ -262,11 +281,13 @@ struct BrowserApp {
     wallpaper_version: u64,
     weather: Option<homepage::CachedWeather>,
     timers: mpsc::Sender<(Instant, Job)>,
-    window_icon: Option<Icon>,
     pool: WebViewProfilePool,
-    spares: Rc<RefCell<pages::Spares>>,
+    spares: HashMap<WindowId, pages::Spare>,
     proxy: EventLoopProxy<AppEvent>,
     windows: HashMap<WindowId, BrowserWindow>,
+    /// Kept out of sight so that opening the browser again takes no time.
+    standby: Option<(WindowId, BrowserWindow)>,
+    is_ticking: bool,
     tao_to_win: HashMap<tao::window::WindowId, WindowId>,
     downloads: downloads::Downloads,
     extensions: extensions::Extensions,
@@ -289,23 +310,16 @@ struct BrowserApp {
 impl BrowserApp {
     fn new(
         config: AppConfig,
+        Prepared {
+            storage,
+            settings,
+            mut pool,
+            shields,
+        }: Prepared,
         proxy: EventLoopProxy<AppEvent>,
         timers: mpsc::Sender<(Instant, Job)>,
-    ) -> Result<Self, String> {
-        let storage = Storage::open(&config.db_path())
-            .map_err(|e| format!("failed to open SQLite database: {e}"))?;
-
-        let mut settings = storage.get_settings().unwrap_or_else(|e| {
-            log_error!("settings could not be read, using the defaults: {e}");
-            AppSettings::default()
-        });
-        settings.sanitize();
-        if let Err(e) = engine_prefs::apply(&config.webview_data_dir(), &settings) {
-            log_error!("engine preferences could not be written: {e}");
-        }
+    ) -> Self {
         webview::set_shortcuts(Keymap::new(&settings.shortcuts));
-
-        let shields = ShieldsEngine::load_in_background(config.adblock_cache_path());
         shields.set_default_enabled(settings.shields_enabled_default);
         shields.set_exceptions(storage.list_disabled_shield_domains().unwrap_or_default());
         let guard = Guard::new(
@@ -314,17 +328,14 @@ impl BrowserApp {
         );
         guard.apply(&settings);
 
-        let mut pool = WebViewProfilePool::new(config.webview_data_dir());
         pool.set_theme(PageTheme::from_setting(&settings.theme));
         let downloads = downloads::Downloads::new(storage.list_downloads().unwrap_or_default());
-        let (icon_rgba, icon_w, icon_h) = config::app_icon_rgba();
 
-        Ok(Self {
+        Self {
             memory_saver: MemorySaver::from_settings(&settings),
             shared_wallpaper_file: Arc::new(RwLock::new(settings.custom_wallpaper_file.clone())),
             stats: storage.get_stats().unwrap_or_default(),
             previous_session: storage.get_session().unwrap_or_default(),
-            window_icon: Icon::from_rgba(icon_rgba, icon_w, icon_h).ok(),
             fingerprint_salt: RandomState::new().build_hasher().finish(),
             engine_settings: settings.clone(),
             config,
@@ -340,7 +351,9 @@ impl BrowserApp {
             weather: None,
             timers,
             pool,
-            spares: Rc::default(),
+            spares: HashMap::new(),
+            standby: None,
+            is_ticking: false,
             proxy,
             windows: HashMap::new(),
             tao_to_win: HashMap::new(),
@@ -356,7 +369,7 @@ impl BrowserApp {
             is_exiting: false,
             is_done: false,
             warned_at: None,
-        })
+        }
     }
 
     // ---- Work that finishes later --------------------------------------------------
@@ -518,7 +531,7 @@ impl BrowserApp {
         let window_id = WindowId(self.next_window_id);
         self.next_window_id += 1;
 
-        let mut builder = WindowBuilder::new()
+        let builder = WindowBuilder::new()
             .with_title(if is_private {
                 "Brave Rust — Private"
             } else {
@@ -529,9 +542,6 @@ impl BrowserApp {
             .with_resizable(true)
             .with_inner_size(LogicalSize::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT))
             .with_min_inner_size(LogicalSize::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT));
-        if let Some(icon) = self.window_icon.clone() {
-            builder = builder.with_window_icon(Some(icon));
-        }
         let window = builder
             .build(target)
             .map_err(|e| format!("failed to build window: {e}"))?;
@@ -541,15 +551,22 @@ impl BrowserApp {
         let logical: LogicalSize<f64> = window
             .inner_size()
             .to_logical(window.scale_factor().max(0.5));
+        let shows_ntp = matches!(first, FirstTab::Open(None)) && !is_private;
+        self.sketch_window(&window, appearance, logical, shows_ntp);
 
         let wallpaper = self.wallpaper_loader();
         let (ipc, keys) = (self.proxy.clone(), self.proxy.clone());
+        let boot: Arc<Mutex<String>> = Arc::default();
+        let (page, state) = (ui::render_chrome_page(&self.settings, is_private), Arc::clone(&boot));
         let chrome = ChildWebView::create_chrome(
             &window,
             &mut self.pool,
             appearance,
             webview::make_logical_rect(0.0, 0.0, logical.width, logical.height),
-            ui::render_chrome_page(&self.settings, is_private),
+            move || {
+                let state = state.lock().map(|mut s| std::mem::take(&mut *s));
+                ui::with_boot_state(&page, &state.unwrap_or_default())
+            },
             wallpaper,
             move |raw| {
                 let _ = ipc.send_event(AppEvent::Ipc { window_id, raw });
@@ -583,18 +600,37 @@ impl BrowserApp {
                 is_focused: true,
                 is_closing: false,
                 modifiers: ModifiersState::empty(),
+                ui_page: RefCell::new(UiPage::Loading(Vec::new())),
+                boot,
             },
         );
-        if !is_private {
-            self.load_extensions(window_id);
-        }
         if let FirstTab::Open(input) = first {
             self.open_tab(window_id, input, true);
         }
+        self.prepare_boot(window_id);
         Ok(window_id)
     }
 
+    /// Show the shape of the browser at once; its UI takes the engine's start to draw.
+    fn sketch_window(
+        &self,
+        window: &Window,
+        look: Appearance,
+        size: LogicalSize<f64>,
+        shows_ntp: bool,
+    ) {
+        let prefs = self.layout_prefs();
+        let (w, h) = (size.width, size.height);
+        let page = compute_content_bounds(w, h, prefs, false, window.is_maximized());
+        let tabs_height = if prefs.vertical_tabs { 0.0 } else { f64::from(TOP_TABS_HEIGHT) };
+        let scene = shows_ntp.then_some(self.settings.wallpaper_preset.as_str());
+        webview::sketch::begin(window, look, tabs_height, page, scene);
+    }
+
     fn new_window(&mut self, target: &Target, is_private: bool, input: Option<String>) {
+        if !is_private && self.wake_standby(input.clone()).is_some() {
+            return;
+        }
         if let Err(e) = self.create_window(target, is_private, FirstTab::Open(input)) {
             log_error!("{e}");
         }
@@ -654,8 +690,7 @@ impl BrowserApp {
         let Some(win) = self.windows.remove(&window_id) else {
             return;
         };
-        self.tao_to_win.remove(&win.tao_id);
-        self.spares.borrow_mut().ready.remove(&window_id);
+        self.spares.remove(&window_id);
         for tab in win.tabs.iter() {
             self.withdraw_permissions(tab.id);
         }
@@ -663,8 +698,12 @@ impl BrowserApp {
             self.guard.forget_private();
             self.forget_private_downloads();
         }
-        drop(win);
-        self.is_done = self.windows.is_empty();
+        let tao_id = win.tao_id;
+        let is_last = self.windows.is_empty() && self.standby.is_none();
+        if !(is_last && self.stand_by(window_id, win)) {
+            self.tao_to_win.remove(&tao_id);
+        }
+        self.is_done = self.windows.is_empty() && (self.standby.is_none() || self.is_exiting);
     }
 
     /// Close everything, keeping the open tabs for next time.
@@ -773,6 +812,12 @@ impl BrowserApp {
 
     fn launched(&mut self, request: Request, target: &Target) {
         match request {
+            Request::QuitIfIdle => self.is_done |= self.windows.is_empty(),
+            Request::NewWindow { private: false } if self.standby.is_some() => {
+                if let Err(e) = self.open_first_windows(target) {
+                    log_error!("{e}");
+                }
+            }
             Request::NewWindow { private } => self.new_window(target, private, None),
             Request::Open(url) => match self.normal_window().map(|(id, _)| id) {
                 Some(id) => {
@@ -870,8 +915,12 @@ impl BrowserApp {
     fn settings_event(&self) -> UiEvent {
         UiEvent::SettingsUpdated {
             settings: self.settings.clone(),
-            restart_needed: engine_prefs::needs_restart(&self.engine_settings, &self.settings),
+            restart_needed: self.restart_needed(),
         }
+    }
+
+    fn restart_needed(&self) -> bool {
+        engine_prefs::needs_restart(&self.engine_settings, &self.settings)
     }
 
     fn change_zoom(&mut self, window_id: WindowId, delta: i16) {
@@ -984,6 +1033,12 @@ impl BrowserApp {
                 return;
             }
         };
+        if self.standby.as_ref().is_some_and(|(id, _)| *id == window_id) {
+            if matches!(cmd, C::UiReady { .. }) {
+                self.standby_ready();
+            }
+            return;
+        }
         match cmd {
             C::StartWindowDrag => {
                 if let Some(win) = self.windows.get(&window_id) {
@@ -1313,17 +1368,28 @@ impl BrowserApp {
                 self.push_passwords();
             }
 
-            C::UiReady => {
-                self.push_init_state(window_id);
-                self.push_bookmarks(window_id);
-                self.push_extensions(None);
-                self.push_profiles();
-                self.list_downloads(window_id);
+            C::UiReady { booted } => {
+                self.ui_ready(window_id, booted);
+                // The rest can wait until the window has been drawn.
+                self.after(AFTER_FIRST_PAINT, move |app| {
+                    app.end_sketch(window_id);
+                    app.push_profiles();
+                    app.refresh_weather(false);
+                    if !app.is_private(window_id) {
+                        app.load_extensions(window_id);
+                    }
+                });
             }
             C::NtpReady => {
                 self.push_ntp_data(window_id);
                 self.refresh_weather(false);
-                self.schedule_spare(window_id, pages::FIRST_SPARE_DELAY);
+            }
+            C::WarmUp => {
+                let win = self.windows.get(&window_id);
+                let tab = win.and_then(|w| w.tabs.active_tab());
+                if tab.is_some_and(|t| t.view.is_none()) {
+                    self.warm_up(window_id);
+                }
             }
         }
     }
@@ -1388,7 +1454,10 @@ impl BrowserApp {
         }
         pages.extend(urls);
         let first = first.or_else(|| (!pages.is_empty()).then(|| pages.remove(0)));
-        let window_id = self.create_window(target, false, FirstTab::Open(first))?;
+        let window_id = match self.wake_standby(first.clone()) {
+            Some(window_id) => window_id,
+            None => self.create_window(target, false, FirstTab::Open(first))?,
+        };
         if restore {
             self.restore_previous_session(window_id, target);
         }
@@ -1397,6 +1466,35 @@ impl BrowserApp {
         }
         Ok(())
     }
+}
+
+/// What the browser needs before it can show a window.
+struct Prepared {
+    storage: Storage,
+    settings: AppSettings,
+    pool: WebViewProfilePool,
+    shields: ShieldsEngine,
+}
+
+/// Read the settings and get the engine and the filter lists going. Both take far
+/// longer than all else, so they run while the window is being made.
+fn prepare(config: &AppConfig) -> Result<Prepared, String> {
+    let storage = Storage::open(&config.db_path())
+        .map_err(|e| format!("failed to open SQLite database: {e}"))?;
+    let mut settings = storage.get_settings().unwrap_or_else(|e| {
+        log_error!("settings could not be read, using the defaults: {e}");
+        AppSettings::default()
+    });
+    settings.sanitize();
+    if let Err(e) = engine_prefs::apply(&config.webview_data_dir(), &settings) {
+        log_error!("engine preferences could not be written: {e}");
+    }
+    Ok(Prepared {
+        storage,
+        settings,
+        pool: WebViewProfilePool::start(config.webview_data_dir()),
+        shields: ShieldsEngine::load_in_background(config.adblock_cache_path()),
+    })
 }
 
 /// Run the browser until its last window closes.
@@ -1419,19 +1517,20 @@ pub fn run(config: AppConfig) -> Result<(), String> {
         .map_err(|e| format!("failed to initialize data directory: {e}"))?;
     crate::logging::init(&config.data_dir);
     log_info!("version {} starting", env!("CARGO_PKG_VERSION"));
-    config.profiles().set_last_used(&config.profile);
 
+    let prepared = prepare(&config)?;
     let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let (timers, due) = mpsc::channel();
     let data_dir = config.data_dir.clone();
-    let mut app = BrowserApp::new(config, proxy.clone(), timers)?;
+    let mut app = BrowserApp::new(config, prepared, proxy.clone(), timers);
 
     let launches = proxy.clone();
     app.instance_guard = instance::listen(&data_dir, move |request| {
         let _ = launches.send_event(AppEvent::Launch(request));
     });
     app.open_first_windows(&event_loop)?;
+    app.config.profiles().set_last_used(&app.config.profile);
     app.schedule_tick();
     let _ = std::thread::Builder::new()
         .name("timers".to_string())
