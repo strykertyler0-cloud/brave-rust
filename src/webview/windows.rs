@@ -26,7 +26,7 @@ use webview2_com::{
 };
 use windows::Win32::Foundation::{CloseHandle, FILETIME, HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Dwm::{
-    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_BORDER_COLOR,
+    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
     DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
     DWMWCP_ROUND, DWM_WINDOW_CORNER_PREFERENCE,
 };
@@ -117,6 +117,20 @@ pub fn apply_window_appearance(window: &Window, appearance: Appearance) {
             hwnd,
             DWMWA_BORDER_COLOR,
             (&border as *const u32).cast::<c_void>(),
+            std::mem::size_of::<u32>() as u32,
+        );
+    }
+}
+
+/// No line around the window, for one whose own picture reaches the edge.
+pub fn hide_window_outline(window: &Window) {
+    let hwnd = HWND(window.hwnd() as *mut c_void);
+    let none = DWMWA_COLOR_NONE;
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            (&raw const none).cast::<c_void>(),
             std::mem::size_of::<u32>() as u32,
         );
     }

@@ -18,7 +18,7 @@ pub use games::{game_in_front, is_in_front, set_memory_priority_low, watch_foreg
 pub use resources::{process_cost, CpuMeter, EngineProcess};
 pub use security::{answer_permission, sha256, verify_rsa};
 pub use windows::{
-    engine_version, match_shortcut, notify, refuse_new_window, set_shortcuts,
+    engine_version, hide_window_outline, match_shortcut, notify, refuse_new_window, set_shortcuts,
     show_taskbar_progress, wait_for_exit,
 };
 

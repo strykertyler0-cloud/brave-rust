@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tao::dpi::{LogicalPosition, LogicalSize};
+use tao::platform::windows::WindowBuilderExtWindows;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::platform::run_return::EventLoopExtRunReturn;
@@ -98,6 +99,8 @@ fn show(mode: &Mode, mut pool: WebViewProfilePool) -> Option<i32> {
         .with_title(if mode.uninstall { "Remove Brave Rust" } else { "Brave Rust Setup" })
         .with_decorations(false)
         .with_resizable(false)
+        // Room for a resize border, which Windows paints white where nothing can be resized.
+        .with_undecorated_shadow(false)
         .with_inner_size(size)
         .with_visible(false)
         .build(&event_loop)
@@ -112,6 +115,7 @@ fn show(mode: &Mode, mut pool: WebViewProfilePool) -> Option<i32> {
     }
     let look = appearance(window.theme() == Theme::Dark);
     webview::apply_window_polish(&window, look);
+    webview::hide_window_outline(&window);
     webview::sketch::begin_setup(&window, look.dark, STAGE_WIDTH);
     window.set_visible(true);
 
