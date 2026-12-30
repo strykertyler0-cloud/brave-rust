@@ -5,6 +5,9 @@ use super::*;
 use crate::shields::BlockKind;
 
 const FLUSH_AFTER: Duration = Duration::from_millis(150);
+/// Some pages change their title or address many times a second. Drawing that more often
+/// than this is work nobody sees.
+const TAB_NEWS_GAP: Duration = Duration::from_millis(120);
 
 /// Updates collected during one pass of the event loop.
 #[derive(Default)]
@@ -13,6 +16,9 @@ pub struct PendingUi {
     tab_lists: HashSet<WindowId>,
     single_tabs: HashSet<(WindowId, TabId)>,
     shields: HashSet<(WindowId, TabId)>,
+    /// When something about a single tab was delivered last.
+    delivered: Option<Instant>,
+    is_scheduled: bool,
 }
 
 impl PendingUi {
@@ -120,8 +126,8 @@ impl BrowserApp {
 
     /// Deliver what was queued during this pass of the event loop.
     pub(super) fn flush_ui(&self) {
-        let pending = std::mem::take(&mut *self.pending_ui.borrow_mut());
-        for id in &pending.tab_lists {
+        let tab_lists = std::mem::take(&mut self.pending_ui.borrow_mut().tab_lists);
+        for id in &tab_lists {
             if let Some(win) = self.windows.get(id) {
                 win.emit(&UiEvent::TabsUpdated {
                     tabs: win.tabs.summaries(&self.shields),
@@ -132,17 +138,39 @@ impl BrowserApp {
                 });
             }
         }
-        for (window_id, tab_id) in pending.single_tabs {
-            if pending.tab_lists.contains(&window_id) {
+        let mut pending = self.pending_ui.borrow_mut();
+        pending.single_tabs.retain(|(id, _)| !tab_lists.contains(id));
+        if pending.is_scheduled || (pending.single_tabs.is_empty() && pending.shields.is_empty()) {
+            return;
+        }
+        let wait = pending.delivered.and_then(|at| TAB_NEWS_GAP.checked_sub(at.elapsed()));
+        if let Some(wait) = wait {
+            pending.is_scheduled = true;
+            self.after(wait, |app| {
+                let mut pending = app.pending_ui.borrow_mut();
+                pending.is_scheduled = false;
+                pending.delivered = None;
+            });
+            return;
+        }
+        pending.delivered = Some(Instant::now());
+        let single_tabs = std::mem::take(&mut pending.single_tabs);
+        let changed_shields = std::mem::take(&mut pending.shields);
+        drop(pending);
+        for (window_id, tab_id) in single_tabs {
+            let Some(win) = self.windows.get(&window_id) else {
                 continue;
-            }
-            if let Some(win) = self.windows.get(&window_id) {
-                if let Some(tab) = win.tabs.summary(tab_id, &self.shields) {
-                    win.emit(&UiEvent::TabUpdated { tab });
-                }
+            };
+            if let Some(tab) = win.tabs.summary(tab_id, &self.shields) {
+                let is_current_bookmarked =
+                    tab.is_active.then(|| self.is_bookmarked(win.active_url()));
+                win.emit(&UiEvent::TabUpdated {
+                    tab,
+                    is_current_bookmarked,
+                });
             }
         }
-        for (window_id, tab_id) in pending.shields {
+        for (window_id, tab_id) in changed_shields {
             self.emit_shields(window_id, tab_id);
         }
     }

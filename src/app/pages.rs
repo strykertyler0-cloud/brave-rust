@@ -630,12 +630,9 @@ impl BrowserApp {
 
     pub(super) fn tab_changed(&self, window_id: WindowId, tab_id: TabId) {
         self.session_dirty.set(true);
+        self.push_tab(window_id, tab_id);
         if self.active_tab_id(window_id) == Some(tab_id) {
-            // The bookmark star depends on the address as well.
-            self.push_tabs(window_id);
             self.push_active_shields(window_id);
-        } else {
-            self.push_tab(window_id, tab_id);
         }
     }
 

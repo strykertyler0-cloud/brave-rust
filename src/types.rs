@@ -719,6 +719,8 @@ pub enum UiEvent {
     },
     TabUpdated {
         tab: TabSummary,
+        /// Only for the current tab.
+        is_current_bookmarked: Option<bool>,
     },
     ShieldsUpdated {
         tab_id: TabId,

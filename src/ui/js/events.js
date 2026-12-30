@@ -59,7 +59,8 @@
       takeOldLinks();
     },
     tabs_updated: applyTabs,
-    tab_updated({ tab }) {
+    tab_updated({ tab, is_current_bookmarked: bookmarked }) {
+      if (bookmarked != null) S.bookmarked = bookmarked;
       const at = S.tabs.findIndex((t) => t.id === tab.id);
       if (at < 0) return;
       S.tabs[at] = named(tab);
