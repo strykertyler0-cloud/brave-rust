@@ -23,7 +23,7 @@ A small, fast browser for Windows that blocks ads and steps aside while you play
 
 You need 64-bit Windows 10 or 11 with the Microsoft Edge WebView2 Runtime. Windows 11 includes it.
 
-Download `BraveRust-Setup-0.7.0.exe` from the [latest release](https://github.com/strykertyler0-cloud/brave-rust/releases/latest) and run it. It installs for your Windows account only and needs no administrator rights. The first start helps you pick a look and bring your bookmarks. From then on the browser tells you when there is a new version and installs it if you say so. You can remove it in Windows Settings; it asks whether your data should go too.
+Download `BraveRust-Setup-0.8.0.exe` from the [latest release](https://github.com/strykertyler0-cloud/brave-rust/releases/latest) and run it. It installs for your Windows account only and needs no administrator rights. The first start helps you pick a look and bring your bookmarks. From then on the browser tells you when there is a new version and installs it if you say so. You can remove it in Windows Settings; it asks whether your data should go too.
 
 To use it without installing, download the zip, extract it and run `brave-rust.exe`. Your data lives in `%LOCALAPPDATA%\brave-rust` either way. To keep it next to the program instead, run `brave-rust.exe --portable`.
 
@@ -40,7 +40,7 @@ The program is not code signed, so Windows SmartScreen may warn you the first ti
 
 **Gaming mode**
 - Starts by itself when a game fills the screen, or from the menu. The browser moves to slow, efficient cores, puts background tabs to sleep, gives memory back, holds downloads to a limit you choose and waits with updates. Tabs that play sound keep playing.
-- Games are recognized from outside, by a window that fills the screen. The browser never opens a game's process.
+- Games are recognized from outside: by the list Windows keeps of them, or by a window that fills the screen. The browser never opens a game's process.
 - Limits for memory and download speed that also hold outside of games.
 
 **Getting around**
@@ -90,19 +90,19 @@ The program is not code signed, so Windows SmartScreen may warn you the first ti
 
 ## Speed
 
-Measured on one Windows 11 PC, 0.6.0 and 0.7.0 taking turns.
+Measured on one Windows 11 PC, 0.7.0 and 0.8.0 taking turns.
 
-| | 0.6.0 | 0.7.0 |
+| | 0.7.0 | 0.8.0 |
 |---|---:|---:|
-| Start until the new tab page is drawn, median | 457 ms | 457 ms |
-| Private memory with 10 tabs, same window size | 516 and 519 MB | 519 and 523 MB |
-| Processor time for four kinds of busy pages, 4 s each | 2.8 s | 2.7 s |
+| Start until the new tab page is drawn, median | 477 ms | 474 ms |
+| Private memory with 6 pages open | 554 and 541 MB | 548 and 539 MB |
+| A small page, loaded | 46 ms | 46 ms |
 
-The new Shields and animations cost nothing that can be told from chance. A window that fills the screen takes about 40 MB more than the smaller one 0.6.0 opened, because its picture is larger.
+The two are equally fast: the differences are chance. The work on safety costs nothing that can be measured.
 
-| Gaming mode, four tabs open | Before | During |
+| Gaming mode | Before | During |
 |---|---:|---:|
-| Memory in use (working set) | 487 MB | 66 MB |
+| Memory in use (working set), 5 pages open | 495 MB | 35 MB |
 
 Nearly all of a full start is Microsoft's WebView2 engine and the graphics driver getting ready. Memory levels off because at most six pages stay loaded. Nearly all of it is the engine as well; the browser's own process takes about 10 MB.
 
@@ -140,7 +140,10 @@ You need Rust with the MSVC toolchain (`x86_64-pc-windows-msvc`).
 cargo test
 cargo clippy --all-targets -- -D warnings
 cargo build --release
+./scripts/test-app.ps1 target/release/brave-rust.exe
 ```
+
+The last line uses the browser itself, out of sight and with profiles of its own: tabs, downloads, privacy, crashes, updates that fail, every page in three sizes, and hundreds of random clicks.
 
 The GNU toolchain also works, but `WebView2Loader.dll` then has to sit beside the program.
 
@@ -162,11 +165,16 @@ One WebView draws the whole interface, including the new tab page. Each open pag
 | `src/bookmarks.rs` | Reading the bookmarks of other browsers |
 | `src/former.rs` | Joining the profiles that versions before 0.7.0 had |
 | `src/setup/` | The installer: its window, installing, updating and removing |
+| `src/setup/trial.rs` | Going back to the version before when a new one does not start |
+| `src/webview/holder.rs` | Finding out what keeps the engine busy when a start fails |
+| `src/safety.rs` | The safety copy of the user's data, and mending a damaged database |
+| `src/app/recovery.rs` | What happens after a crash |
 | `src/updates.rs` | Asking GitHub for new versions, checking and fetching them |
 | `src/fetch.rs` | Downloads in several parts |
 | `src/store.rs`, `src/extensions.rs` | The Chrome Web Store, and unpacking extensions |
 | `src/storage.rs` | SQLite: bookmarks, history, settings, sessions, downloads |
 | `src/types.rs` | Shared types, layout sizes, messages between interface and host |
+| `tests/app/` | The tests that use the browser itself |
 
 See [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md) and [SECURITY.md](SECURITY.md).
 

@@ -4,6 +4,8 @@
     in ten areas, against websites that run on this machine only.
 .DESCRIPTION
     Nothing appears on the screen, and no profile but the ones made for the tests is touched.
+    The browsers have the rights of a normal user even if this script runs as administrator:
+    WebView2 takes no options from outside in a program with more.
     Two browsers run at a time at most. When a test is over or takes too long, everything
     it started ends with it.
 .EXAMPLE
@@ -27,7 +29,8 @@ using System;
 using System.Runtime.InteropServices;
 using System.Text;
 
-/// Runs a command on a desktop that is not shown, in a job that ends all it started.
+/// Runs a command with the rights of a normal user, on a desktop that is not shown, in a
+/// job that ends all it started.
 public sealed class HiddenRun : IDisposable {
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct StartupInfo { public int size; public string reserved, desktop, title; public int x, y, w, h, cx, cy, fill, flags; public short show, extra; public IntPtr more, input, output, error; }
@@ -35,7 +38,17 @@ public sealed class HiddenRun : IDisposable {
     [StructLayout(LayoutKind.Sequential)] struct Limits { public long time, jobTime; public uint flags; public UIntPtr min, max; public uint active; public UIntPtr affinity; public uint priority, scheduling; }
     [StructLayout(LayoutKind.Sequential)] struct AllLimits { public Limits basic; public ulong a, b, c, d, e, f; public UIntPtr g, h, i, j; }
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateDesktop(string name, IntPtr a, IntPtr b, int flags, uint access, IntPtr security);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CreateProcess(string app, StringBuilder command, IntPtr a, IntPtr b, bool inherit, uint flags, IntPtr environment, string folder, ref StartupInfo startup, out ProcessInfo process);
+    [StructLayout(LayoutKind.Sequential)] struct Security { public int size; public IntPtr descriptor; public int inherit; }
+    [StructLayout(LayoutKind.Sequential)] struct Label { public IntPtr sid; public uint attributes; }
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string text, int revision, out IntPtr descriptor, IntPtr size);
+    [DllImport("advapi32.dll")] static extern bool GetSecurityDescriptorDacl(IntPtr descriptor, out bool isThere, out IntPtr list, out bool isDefault);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern bool ConvertStringSidToSid(string text, out IntPtr sid);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool CreateRestrictedToken(IntPtr token, uint flags, uint a, IntPtr b, uint c, IntPtr d, uint e, IntPtr f, out IntPtr made);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool SetTokenInformation(IntPtr token, int kind, ref IntPtr value, int size);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool SetTokenInformation(IntPtr token, int kind, ref Label value, int size);
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CreateProcessAsUser(IntPtr token, string app, StringBuilder command, IntPtr a, IntPtr b, bool inherit, uint flags, IntPtr environment, string folder, ref StartupInfo startup, out ProcessInfo process);
     [DllImport("kernel32.dll")] static extern IntPtr CreateJobObject(IntPtr security, IntPtr name);
     [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int kind, ref AllLimits limits, int size);
     [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
@@ -47,17 +60,44 @@ public sealed class HiddenRun : IDisposable {
 
     IntPtr job; ProcessInfo child;
 
+    static readonly string Desktop = "BraveRustTests" + System.Diagnostics.Process.GetCurrentProcess().Id;
+    static readonly string User = System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;
+    static readonly string Access = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;" + User + ")";
+
+    static void Check(bool worked, string what) { if (!worked) throw new Exception(what + ": " + Marshal.GetLastWin32Error()); }
+    static IntPtr Descriptor(string text) {
+        IntPtr made; Check(ConvertStringSecurityDescriptorToSecurityDescriptor(text, 1, out made, IntPtr.Zero), "no descriptor"); return made;
+    }
+    /// What this script may do, without what only an administrator may.
+    static IntPtr NormalRights() {
+        IntPtr own, made, list, user, medium; bool isThere, isDefault;
+        Check(OpenProcessToken(GetCurrentProcess(), 0x2000000, out own), "no token");
+        Check(CreateRestrictedToken(own, 4, 0, IntPtr.Zero, 0, IntPtr.Zero, 0, IntPtr.Zero, out made), "no lesser token");
+        ConvertStringSidToSid(User, out user); ConvertStringSidToSid("S-1-16-8192", out medium);
+        GetSecurityDescriptorDacl(Descriptor(Access), out isThere, out list, out isDefault);
+        Check(SetTokenInformation(made, 4, ref user, IntPtr.Size), "no owner");
+        Check(SetTokenInformation(made, 6, ref list, IntPtr.Size), "no access list");
+        var label = new Label(); label.sid = medium; label.attributes = 0x20;
+        Check(SetTokenInformation(made, 25, ref label, Marshal.SizeOf(label)), "no level");
+        CloseHandle(own);
+        return made;
+    }
+
     public HiddenRun(string command, string folder, bool visible) {
         var startup = new StartupInfo(); startup.size = Marshal.SizeOf(startup);
         if (!visible) {
-            if (CreateDesktop("BraveRustTests", IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero) == IntPtr.Zero) throw new Exception("no desktop: " + Marshal.GetLastWin32Error());
-            startup.desktop = "winsta0\\BraveRustTests";
+            var security = new Security(); security.size = Marshal.SizeOf(security); security.descriptor = Descriptor(Access + "S:(ML;;NW;;;LW)");
+            var pointer = Marshal.AllocHGlobal(security.size); Marshal.StructureToPtr(security, pointer, false);
+            Check(CreateDesktop(Desktop, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, pointer) != IntPtr.Zero, "no desktop");
+            startup.desktop = "winsta0\\" + Desktop;
         }
         job = CreateJobObject(IntPtr.Zero, IntPtr.Zero);
         var limits = new AllLimits(); limits.basic.flags = 0x2000; // Ends with the job.
         SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(limits));
         const uint noWindow = 0x08000000, suspended = 4, belowNormal = 0x4000;
-        if (!CreateProcess(null, new StringBuilder(command), IntPtr.Zero, IntPtr.Zero, false, noWindow | suspended | belowNormal, IntPtr.Zero, folder, ref startup, out child)) throw new Exception("not started: " + Marshal.GetLastWin32Error());
+        var rights = NormalRights();
+        Check(CreateProcessAsUser(rights, null, new StringBuilder(command), IntPtr.Zero, IntPtr.Zero, false, noWindow | suspended | belowNormal, IntPtr.Zero, folder, ref startup, out child), "not started");
+        CloseHandle(rights);
         AssignProcessToJobObject(job, child.process);
         ResumeThread(child.thread);
     }
@@ -91,7 +131,7 @@ try {
         $free = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB
         if ($waiting.Count -and ($running.Count -eq 0 -or ($running.Count -lt 2 -and $free -gt 3))) {
             $case = $waiting.Dequeue(); $name = $case.BaseName; $log = "$work\$name.txt"
-            $inner = "& '$($case.FullName)' -Program '$Program' -SitePort $sitePort -Folder '$work\$name' *> '$log'; exit `$LASTEXITCODE"
+            $inner = "try { & '$($case.FullName)' -Program '$Program' -SitePort $sitePort -Folder '$work\$name' *> '$log'; exit `$LASTEXITCODE } catch { `$_ | Out-File -Append '$log'; exit 1 }"
             $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($inner))
             $run = [HiddenRun]::new("powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded", $root, $Visible)
             $running += [pscustomobject]@{ Name = $name; Log = $log; Run = $run; Clock = [Diagnostics.Stopwatch]::StartNew() }

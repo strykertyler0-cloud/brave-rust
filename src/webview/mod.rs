@@ -5,6 +5,7 @@ mod downloads;
 mod engine;
 mod extensions;
 mod games;
+mod holder;
 mod resources;
 mod security;
 pub mod sketch;
@@ -17,6 +18,7 @@ pub use downloads::{
 pub use engine::Crash;
 pub use extensions::{EngineExtension, ExtensionChange};
 pub use games::{game_in_front, is_in_front, set_memory_priority_low, watch_foreground, Game};
+pub use holder::{free_engine_folder, Holder};
 pub use resources::{process_cost, CpuMeter, EngineProcess};
 pub use security::{answer_permission, is_for_calls, random_token, sha256, verify_rsa};
 pub use windows::{

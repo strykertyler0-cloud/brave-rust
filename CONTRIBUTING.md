@@ -8,7 +8,7 @@ Thank you for your interest in contributing to **brave-rust**! Our goal is to ke
 2. Ensure **Microsoft Edge WebView2 Runtime** is installed (pre-installed on Windows 11).
 3. Clone and verify your environment:
    ```powershell
-   git clone https://github.com/AdhaRafi/brave-rust.git
+   git clone https://github.com/strykertyler0-cloud/brave-rust.git
    cd brave-rust
    cargo test
    cargo clippy --all-targets -- -D warnings
@@ -23,6 +23,7 @@ Thank you for your interest in contributing to **brave-rust**! Our goal is to ke
   - `cargo test` passes with 0 failures.
   - `cargo clippy --all-targets -- -D warnings` passes with 0 warnings.
   - `cargo build --release` builds cleanly.
+  - `./scripts/test-app.ps1 target/release/brave-rust.exe` passes. It uses the browser itself, out of sight; add a case in `tests/app/cases` for what you fix.
   - Pure JS edits in `src/ui/` pass `node --check`.
 
 ## Submitting a Pull Request

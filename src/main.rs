@@ -15,9 +15,11 @@ fn main() {
         std::process::exit(setup::run(&mode));
     }
     setup::tidy();
-    if let Err(err) = app::run(AppConfig::from_args()) {
+    let config = AppConfig::from_args();
+    let engine_dir = config.webview_data_dir();
+    if let Err(err) = app::run(config) {
         brave_rust::log_error!("brave-rust failed to start: {err}");
-        setup::report_failed_start(&err);
+        setup::after_failed_start(&engine_dir, &err);
         std::process::exit(1);
     }
 }

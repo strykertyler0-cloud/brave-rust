@@ -135,6 +135,20 @@ pub fn begin(args: &[String]) -> bool {
     }
 }
 
+/// Do not count this start: something else was in its way.
+pub fn forgive() {
+    if let Some(folder) = std::env::current_exe().ok().as_deref().and_then(Path::parent) {
+        forgive_in(folder);
+    }
+}
+
+fn forgive_in(folder: &Path) {
+    let trial = folder.join(TRIAL);
+    if let Some(failed) = fs::read_to_string(&trial).ok().and_then(|t| t.trim().parse::<u32>().ok()) {
+        let _ = fs::write(trial, failed.saturating_sub(1).to_string());
+    }
+}
+
 /// The browser is on screen: this version works.
 pub fn passed() {
     if let Some(folder) = std::env::current_exe().ok().as_deref().and_then(Path::parent) {
@@ -215,6 +229,20 @@ mod tests {
         assert_eq!(f.read("brave-rust.exe"), "one");
         assert!(!previous(&f.0).exists());
         assert_eq!(count_start(&f.0), Start::Usual, "the old one is not on trial");
+    }
+
+    #[test]
+    fn a_start_that_something_else_prevented_does_not_count() {
+        let f = Folder::new("blocked");
+        let (package, program) = (f.write("setup.exe", "two"), f.write("brave-rust.exe", "one"));
+        replace_program(&package, &program).unwrap();
+        for _ in 0..5 {
+            assert_eq!(count_start(&f.0), Start::OnTrial);
+            forgive_in(&f.0);
+        }
+        pass_in(&f.0);
+        forgive_in(&f.0);
+        assert!(!f.0.join(TRIAL).exists(), "nothing is on trial any more");
     }
 
     #[test]

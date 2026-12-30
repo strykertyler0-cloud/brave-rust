@@ -122,6 +122,49 @@ fn with_com<T>(work: impl FnOnce() -> T) -> T {
     work()
 }
 
+/// Started again after an engine was in the way. Once is enough.
+const SECOND_TRY: &str = "--second-try";
+
+/// Make room for another start if something keeps the engine busy, or tell the user why
+/// the browser did not start.
+pub fn after_failed_start(engine_dir: &Path, reason: &str) {
+    let args: Vec<String> = std::env::args().skip(1).filter(|a| a != SECOND_TRY).collect();
+    let is_second_try = std::env::args().any(|a| a == SECOND_TRY);
+    let holder = webview::free_engine_folder(engine_dir);
+    if holder.is_some() {
+        // That says nothing about whether this version works.
+        trial::forgive();
+    }
+    let start_again = || {
+        let started = std::env::current_exe()
+            .and_then(|exe| std::process::Command::new(exe).args(&args).arg(SECOND_TRY).spawn());
+        if let Err(e) = started {
+            crate::log_error!("starting again failed: {e}");
+        }
+    };
+    match holder {
+        Some(webview::Holder::Leftover) if !is_second_try => {
+            crate::log_info!("an engine was left over, starting again");
+            start_again();
+        }
+        Some(webview::Holder::Program(program)) => {
+            crate::log_info!("the engine is used by {}", program.display());
+            let text = format!(
+                "Another version is open and uses the same bookmarks and settings:\n{}\n\n\
+                 Close it, then try again.",
+                program.display()
+            );
+            let mut dialog = Dialog::new("Brave Rust is open already", &text);
+            dialog.buttons = vec![(1, "Try again")];
+            dialog.can_close = true;
+            if dialog.show().0 == 1 {
+                start_again();
+            }
+        }
+        _ => report_failed_start(reason),
+    }
+}
+
 /// Tell the user why the browser did not start.
 pub fn report_failed_start(reason: &str) {
     if webview::engine_version().is_empty() {

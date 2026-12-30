@@ -2,6 +2,49 @@
 
 All notable changes to **brave-rust** are documented in this file.
 
+## [0.8.0] - 2026-12-30
+
+This version adds no collection of features. It makes what is there safer and harder to break.
+
+### New
+- The cursor is in the address bar when the browser opens and in every new tab, so you can type at once.
+- A new logo: a white lion on black.
+
+### Safer
+- A window that a website opens and fills itself no longer shows the address of the site it pretends to be.
+- Websites can no longer open pages of the browser, such as the settings.
+- The icons of websites come through the engine and are kept on your PC. Before, the interface asked for them itself at every start.
+- The interface cannot load anything from the internet any more.
+- Only libraries of Windows are loaded at the start, not a file that happens to lie beside the program.
+- About says when Microsoft's WebView2 engine is out of date, and how to update it.
+
+### Starting
+- If another version is open and uses the same data, the browser says which one and offers to try again. Before, it only showed a number (0x8007139F).
+- An engine left over from a run before is ended, and the browser starts.
+
+### Your data and updates
+- A new version has to show that it starts. If it fails twice, the version before comes back by itself and tells you.
+- An update that does not run on your PC is not put in place at all.
+- A download of an update goes on after the connection was lost.
+- Once a day the browser checks its database and keeps a safety copy of bookmarks, passwords and settings. If the database is ever damaged, they come back from it. Your history is not in the copy, and deleting passwords deletes the copy too.
+- If the engine or the interface crashes, your tabs come back by themselves.
+
+### Gaming mode
+- Knows the games that Windows knows, so games in a window count as well.
+- Notices games that take long to start, and no longer takes a video or a presentation for a game.
+- Tabs with a call stay awake. If you end gaming mode yourself, it stays off for that game.
+
+### Websites
+- Tested with 315 real websites, with and without protection. The two that it broke, gamespot.com and realtor.com, work now, and with them others that are built the same way.
+
+### Fixed
+- In small windows, settings keep their switches beside their text, and nothing sticks out of its card.
+- Menus no longer open in the top left corner when their button is hidden.
+- The names of sleeping tabs are easier to read.
+
+### For developers
+- `scripts/test-app.ps1` starts the real browser, out of sight, and checks it in ten areas. It runs for every change and before every release.
+
 ## [0.7.0] - 2026-12-30
 
 ### Gaming mode
