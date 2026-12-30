@@ -516,8 +516,7 @@ kbd { font: inherit; font-size: 12px; color: var(--muted); }
 .ask-head > b, .ask-head > span:not(#install-icon) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .ask-head b { font-size: 14px; }
 .ask-head > span:not(#install-icon) > * { display: block; }
-.save-user { padding: 7px 10px; border-radius: var(--radius-sm); background: var(--hover); overflow-wrap: anywhere; }
-.check, .checks label { display: flex; align-items: center; gap: 8px; }
+.check { display: flex; align-items: center; gap: 8px; }
 .can { max-height: 200px; overflow-y: auto; list-style: disc; padding-left: 20px; }
 .can li { padding: 2px 0; }
 #install-icon .icon { width: 32px; height: 32px; }
