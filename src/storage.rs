@@ -6,11 +6,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rusqlite::{params, Connection, OptionalExtension, Result};
 
 use crate::types::{
-    AppSettings, AutocompleteSource, AutocompleteSuggestion, Bookmark, HistoryEntry, ShieldStats,
+    AppSettings, AutocompleteSource, AutocompleteSuggestion, Bookmark, HistoryEntry, SessionWindow,
+    ShieldStats,
 };
 
 const DEFAULT_BOOKMARK_FOLDER: &str = "Bookmarks Bar";
 const SETTINGS_KEY: &str = "app_settings";
+const SESSION_KEY: &str = "last_session";
 
 pub struct Storage {
     conn: Connection,
@@ -225,8 +227,8 @@ impl Storage {
             let mut stmt = self.conn.prepare_cached(
                 "SELECT id, title, url, visit_count, last_visited_at
                  FROM history
-                 WHERE lower(title) LIKE lower(?1) ESCAPE '\\'
-                    OR lower(url) LIKE lower(?1) ESCAPE '\\'
+                 WHERE title LIKE ?1 ESCAPE '\\'
+                    OR url LIKE ?1 ESCAPE '\\'
                  ORDER BY last_visited_at DESC, visit_count DESC
                  LIMIT ?2",
             )?;
@@ -258,6 +260,26 @@ impl Storage {
             })?;
             rows.collect()
         }
+    }
+
+    /// Most visited pages first, for the New Tab Page.
+    pub fn list_frequent(&self, limit: usize) -> Result<Vec<HistoryEntry>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, title, url, visit_count, last_visited_at
+             FROM history
+             ORDER BY visit_count DESC, last_visited_at DESC
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit.clamp(1, 50) as i64], |row| {
+            Ok(HistoryEntry {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                url: row.get(2)?,
+                visit_count: row.get(3)?,
+                last_visited_at: row.get(4)?,
+            })
+        })?;
+        rows.collect()
     }
 
     pub fn delete_history_entry(&self, id: i64) -> Result<bool> {
@@ -296,8 +318,8 @@ impl Storage {
             let mut stmt = self.conn.prepare_cached(
                 "SELECT title, url, visit_count, last_visited_at
                  FROM history
-                 WHERE lower(url) LIKE ?1 ESCAPE '\\'
-                    OR lower(title) LIKE ?1 ESCAPE '\\'
+                 WHERE url LIKE ?1 ESCAPE '\\'
+                    OR title LIKE ?1 ESCAPE '\\'
                  ORDER BY visit_count DESC, last_visited_at DESC
                  LIMIT ?2",
             )?;
@@ -338,8 +360,8 @@ impl Storage {
             let mut stmt = self.conn.prepare_cached(
                 "SELECT title, url, created_at
                  FROM bookmarks
-                 WHERE lower(url) LIKE ?1 ESCAPE '\\'
-                    OR lower(title) LIKE ?1 ESCAPE '\\'
+                 WHERE url LIKE ?1 ESCAPE '\\'
+                    OR title LIKE ?1 ESCAPE '\\'
                  ORDER BY created_at DESC, id DESC
                  LIMIT ?2",
             )?;
@@ -501,6 +523,38 @@ impl Storage {
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         )?;
         stmt.execute(params![SETTINGS_KEY, json])?;
+        Ok(())
+    }
+
+    // -------------------------------------------------------------------------
+    // Session (tabs open in normal windows, for "reopen last session")
+    // -------------------------------------------------------------------------
+
+    pub fn get_session(&self) -> Result<Vec<SessionWindow>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT value FROM settings WHERE key = ?1")?;
+        let raw: Option<String> = stmt
+            .query_row(params![SESSION_KEY], |row| row.get(0))
+            .optional()?;
+        Ok(raw
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default())
+    }
+
+    pub fn save_session(&self, windows: &[SessionWindow]) -> Result<()> {
+        let json = serde_json::to_string(windows).unwrap_or_else(|_| "[]".to_string());
+        let mut stmt = self.conn.prepare_cached(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        )?;
+        stmt.execute(params![SESSION_KEY, json])?;
+        Ok(())
+    }
+
+    pub fn clear_session(&self) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM settings WHERE key = ?1", params![SESSION_KEY])?;
         Ok(())
     }
 
@@ -683,6 +737,57 @@ mod tests {
     }
 
     #[test]
+    fn search_ignores_ascii_case_and_single_entries_can_be_deleted() {
+        let db = Storage::open_in_memory().unwrap();
+        let entry = db
+            .record_visit("The Rust Book", "https://doc.rust-lang.org/Book/")
+            .unwrap();
+        db.record_visit("100% pure", "https://example.org/a_b").unwrap();
+        assert_eq!(db.list_history(Some("RUST BOOK"), 20).unwrap().len(), 1);
+        assert_eq!(db.list_history(Some("/book/"), 20).unwrap().len(), 1);
+        assert_eq!(db.list_history(Some("0%"), 20).unwrap().len(), 1);
+        assert_eq!(db.autocomplete("rUsT", 5).unwrap().len(), 1);
+
+        assert!(db.delete_history_entry(entry.id).unwrap());
+        assert!(!db.delete_history_entry(entry.id).unwrap());
+        assert_eq!(db.list_history(None, 20).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn frequent_pages_come_back_most_visited_first() {
+        let db = Storage::open_in_memory().unwrap();
+        db.record_visit("Once", "https://once.example").unwrap();
+        for _ in 0..3 {
+            db.record_visit("Often", "https://often.example").unwrap();
+        }
+        let list = db.list_frequent(5).unwrap();
+        assert_eq!(list[0].url, "https://often.example");
+        assert_eq!(list.len(), 2);
+    }
+
+    #[test]
+    fn session_roundtrips_and_clears_without_touching_settings() {
+        let db = Storage::open_in_memory().unwrap();
+        assert!(db.get_session().unwrap().is_empty());
+        let session = vec![SessionWindow {
+            tabs: vec![crate::types::SessionTab {
+                url: "https://example.com/".to_string(),
+                title: "Example".to_string(),
+                favicon: None,
+                is_pinned: true,
+            }],
+            active: 0,
+        }];
+        db.save_session(&session).unwrap();
+        assert_eq!(db.get_session().unwrap(), session);
+
+        db.save_settings(&AppSettings::default()).unwrap();
+        db.clear_session().unwrap();
+        assert!(db.get_session().unwrap().is_empty());
+        assert_eq!(db.get_settings().unwrap(), AppSettings::default());
+    }
+
+    #[test]
     fn autocomplete_merges_and_ranks_bookmarks_and_history() {
         let db = Storage::open_in_memory().unwrap();
         db.add_bookmark("Brave Search", "https://search.brave.com", None)
@@ -809,11 +914,12 @@ mod tests {
 
         let loaded = db.get_settings().unwrap();
         assert_eq!(loaded.search_engine, SearchEngine::Brave);
-        assert_eq!(loaded.wallpaper_preset, "aurora");
+        assert_eq!(loaded.wallpaper_preset, "none");
         assert_eq!(loaded.custom_wallpaper_file, None);
         assert_eq!(loaded.wallpaper_dim, 30);
-        assert!(loaded.sidebar_visible);
-        assert_eq!(loaded.glass_style, "liquid");
+        assert_eq!(loaded.theme, "system");
+        assert_eq!(loaded.tab_layout, "vertical");
+        assert_eq!(loaded.startup_mode, "newtab");
         assert_eq!(loaded.zoom_percent, 100);
         assert_eq!(loaded.enabled_builtin_extensions, vec!["cookie-blocker"]);
 

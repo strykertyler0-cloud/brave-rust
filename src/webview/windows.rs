@@ -1,10 +1,11 @@
 //! Windows-specific WebView2 COM integration (Shields network interception,
 //! Hybrid Memory Saver TrySuspend/Resume/Audio detection, HWND z-order,
-//! Chrome WebView hardening, DWM Windows 11 Acrylic/Glass polish, process-tree
+//! Chrome WebView hardening, DWM window styling, window regions, process-tree
 //! RAM telemetry, working-set trimming, EcoQoS, real Chromium Manifest V3
-//! extensions via `ICoreWebView2Profile7`, downloads, print UI, browsing data
-//! clearing, native folder picker, and accelerator hooks).
+//! extensions via `ICoreWebView2Profile7`, downloads, print UI, find in page,
+//! browsing data clearing, native folder picker, and accelerator hooks).
 
+use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 use std::path::Path;
@@ -14,15 +15,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tao::platform::windows::WindowExtWindows;
 use tao::window::Window;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    ICoreWebView2, ICoreWebView2Controller2, ICoreWebView2DownloadOperation,
-    ICoreWebView2Profile2, ICoreWebView2Profile7, ICoreWebView2Settings4, ICoreWebView2Settings5,
-    ICoreWebView2Settings6, ICoreWebView2_13, ICoreWebView2_15, ICoreWebView2_16, ICoreWebView2_22,
-    ICoreWebView2_3, ICoreWebView2_4, ICoreWebView2_8, COREWEBVIEW2_BROWSING_DATA_KINDS,
+    ICoreWebView2, ICoreWebView2DownloadOperation, ICoreWebView2Environment15, ICoreWebView2Find,
+    ICoreWebView2Profile2, ICoreWebView2Profile7, ICoreWebView2Settings3, ICoreWebView2Settings4,
+    ICoreWebView2Settings5, ICoreWebView2Settings6, ICoreWebView2_13, ICoreWebView2_15,
+    ICoreWebView2_16, ICoreWebView2_22, ICoreWebView2_28, ICoreWebView2_3, ICoreWebView2_4, ICoreWebView2_8, COREWEBVIEW2_BROWSING_DATA_KINDS,
     COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_DOM_STORAGE,
     COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY,
     COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE, COREWEBVIEW2_BROWSING_DATA_KINDS_COOKIES,
     COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE,
-    COREWEBVIEW2_BROWSING_DATA_KINDS_DOWNLOAD_HISTORY, COREWEBVIEW2_COLOR,
+    COREWEBVIEW2_BROWSING_DATA_KINDS_DOWNLOAD_HISTORY,
     COREWEBVIEW2_DOWNLOAD_STATE, COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED,
     COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED, COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS,
     COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
@@ -42,7 +43,10 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 use webview2_com::{
     take_pwstr, AcceleratorKeyPressedEventHandler, BrowserExtensionEnableCompletedHandler,
     BrowserExtensionRemoveCompletedHandler, BytesReceivedChangedEventHandler,
-    ClearBrowsingDataCompletedHandler, DownloadStartingEventHandler, FaviconChangedEventHandler,
+    CallDevToolsProtocolMethodCompletedHandler, ClearBrowsingDataCompletedHandler,
+    ContainsFullScreenElementChangedEventHandler, DownloadStartingEventHandler,
+    FaviconChangedEventHandler, FindActiveMatchIndexChangedEventHandler,
+    FindMatchCountChangedEventHandler, FindStartCompletedHandler,
     HistoryChangedEventHandler, IsDocumentPlayingAudioChangedEventHandler,
     PermissionRequestedEventHandler, ProfileAddBrowserExtensionCompletedHandler,
     ProfileGetBrowserExtensionsCompletedHandler,
@@ -51,10 +55,12 @@ use webview2_com::{
 };
 use windows::Win32::Foundation::{CloseHandle, HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Dwm::{
-    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_MAINWINDOW,
-    DWMSBT_TRANSIENTWINDOW, DWMWA_BORDER_COLOR, DWMWA_SYSTEMBACKDROP_TYPE,
+    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_BORDER_COLOR,
     DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
-    DWMWCP_ROUND, DWM_SYSTEMBACKDROP_TYPE, DWM_WINDOW_CORNER_PREFERENCE,
+    DWMWCP_ROUND, DWM_WINDOW_CORNER_PREFERENCE,
+};
+use windows::Win32::Graphics::Gdi::{
+    CombineRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_DIFF,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -74,8 +80,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VK_ADD, VK_CONTROL, VK_DELETE, VK_F11, VK_F12, VK_F5, VK_LEFT, VK_MENU,
-    VK_NUMPAD0, VK_OEM_MINUS, VK_OEM_PLUS, VK_RIGHT, VK_SHIFT, VK_SUBTRACT, VK_TAB,
+    GetAsyncKeyState, GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
 use windows::Win32::UI::Shell::{
     FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
@@ -90,13 +95,10 @@ use windows_core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR};
 use wry::{MemoryUsageLevel, WebView, WebViewExtWindows};
 
 use crate::shields::{BlockKind, ShieldsEngine};
-use crate::types::DownloadItem;
-use crate::webview::{is_internal_or_chrome_url, BrowserShortcut, ZOrder};
-
-/// Normal Brave border color `#343440` as Win32 COLORREF (`0x00BBGGRR`).
-const DWM_BORDER_NORMAL: u32 = 0x0040_3434;
-/// Private Brave border color `#4b2f75` as Win32 COLORREF (`0x00BBGGRR`).
-const DWM_BORDER_PRIVATE: u32 = 0x0075_2F4B;
+use crate::types::{DownloadItem, OverlayRect};
+use crate::webview::{
+    is_internal_or_chrome_url, match_shortcut, Appearance, BrowserShortcut, ZOrder,
+};
 
 const BYTES_PER_MIB: f32 = 1024.0 * 1024.0;
 
@@ -110,66 +112,247 @@ pub struct WebViewExtensionRecord {
     pub enabled: bool,
 }
 
-/// Apply native Windows 11 DWM glass & polish to the frameless browser window:
-/// - Immersive dark mode (so Acrylic/Mica renders dark frosted glass)
-/// - Full-client glass frame (`DwmExtendFrameIntoClientArea` with `-1` margins)
-/// - Frosted Acrylic system backdrop (`DWMSBT_TRANSIENTWINDOW`, falling back to
-///   `DWMSBT_MAINWINDOW` Mica on older Win11 builds, gracefully ignored on Win10)
-/// - Rounded corners, crisp hairline border, and embedded EXE `WM_SETICON` binding
-pub fn apply_window_polish(window: &Window, is_private: bool) {
+/// Give the frameless window a drop shadow, rounded corners and its icons.
+pub fn apply_window_polish(window: &Window) {
     let hwnd = HWND(window.hwnd() as *mut c_void);
     unsafe {
-        let dark = BOOL::from(true);
+        // A one-pixel frame is enough for DWM to draw the shadow.
+        let margins = MARGINS {
+            cxLeftWidth: 0,
+            cxRightWidth: 0,
+            cyTopHeight: 0,
+            cyBottomHeight: 1,
+        };
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+        apply_embedded_window_icons(hwnd);
+    }
+
+    update_window_corners(window, window.is_maximized());
+}
+
+/// Match the parts of the window that DWM draws to the current theme.
+pub fn apply_window_appearance(window: &Window, appearance: Appearance) {
+    let hwnd = HWND(window.hwnd() as *mut c_void);
+    let dark = BOOL::from(appearance.dark || appearance.is_private);
+    let (r, g, b) = appearance.border_rgb();
+    let border = u32::from_le_bytes([r, g, b, 0]);
+    unsafe {
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_USE_IMMERSIVE_DARK_MODE,
             (&dark as *const BOOL).cast::<c_void>(),
             std::mem::size_of::<BOOL>() as u32,
         );
-
-        let margins = MARGINS {
-            cxLeftWidth: -1,
-            cxRightWidth: -1,
-            cyTopHeight: -1,
-            cyBottomHeight: -1,
-        };
-        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
-
-        // Prefer Windows 11 frosted Acrylic (`DWMSBT_TRANSIENTWINDOW`), falling back to Mica.
-        let acrylic = DWMSBT_TRANSIENTWINDOW;
-        if DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_SYSTEMBACKDROP_TYPE,
-            (&acrylic as *const DWM_SYSTEMBACKDROP_TYPE).cast::<c_void>(),
-            std::mem::size_of::<DWM_SYSTEMBACKDROP_TYPE>() as u32,
-        )
-        .is_err()
-        {
-            let mica = DWMSBT_MAINWINDOW;
-            let _ = DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_SYSTEMBACKDROP_TYPE,
-                (&mica as *const DWM_SYSTEMBACKDROP_TYPE).cast::<c_void>(),
-                std::mem::size_of::<DWM_SYSTEMBACKDROP_TYPE>() as u32,
-            );
-        }
-
-        let border_color: u32 = if is_private {
-            DWM_BORDER_PRIVATE
-        } else {
-            DWM_BORDER_NORMAL
-        };
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_BORDER_COLOR,
-            (&border_color as *const u32).cast::<c_void>(),
+            (&border as *const u32).cast::<c_void>(),
             std::mem::size_of::<u32>() as u32,
         );
+    }
+}
 
-        apply_embedded_window_icons(hwnd);
+/// See [`crate::webview::ChildWebView::set_shape`].
+pub fn set_shape(webview: &WebView, width: i32, height: i32, radius: i32, holes: &[OverlayRect]) {
+    let hwnd = webview.hwnd();
+    unsafe {
+        if radius <= 0 && holes.is_empty() {
+            let _ = SetWindowRgn(hwnd, None, true);
+            return;
+        }
+        // GDI regions exclude their right and bottom edges, hence the +1.
+        let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2);
+        for hole in holes {
+            let cut = CreateRoundRectRgn(
+                hole.x,
+                hole.y,
+                hole.x + hole.w + 1,
+                hole.y + hole.h + 1,
+                hole.r * 2,
+                hole.r * 2,
+            );
+            let _ = CombineRgn(Some(region), Some(region), Some(cut), RGN_DIFF);
+            let _ = DeleteObject(cut.into());
+        }
+        // The window owns the region once this succeeds.
+        if SetWindowRgn(hwnd, Some(region), true) == 0 {
+            let _ = DeleteObject(region.into());
+        }
+    }
+}
+
+type FindResultCallback = Rc<dyn Fn(u32, u32)>;
+
+struct ActiveFind {
+    find: ICoreWebView2Find,
+    term: String,
+}
+
+/// Find-in-page state for one tab, backed by WebView2's native `Find` API.
+#[derive(Default)]
+pub struct FindSession {
+    active: RefCell<Option<ActiveFind>>,
+    on_result: Option<FindResultCallback>,
+}
+
+impl FindSession {
+    pub fn new(on_result: FindResultCallback) -> Self {
+        Self {
+            active: RefCell::new(None),
+            on_result: Some(on_result),
+        }
     }
 
-    update_window_corners(window, window.is_maximized());
+    /// Returns `false` if this WebView2 runtime has no native find support.
+    pub fn search(&self, webview: &WebView, term: &str, forward: bool) -> bool {
+        if let Some(active) = self.active.borrow_mut().as_mut() {
+            unsafe {
+                if active.term == term {
+                    let _ = if forward {
+                        active.find.FindNext()
+                    } else {
+                        active.find.FindPrevious()
+                    };
+                } else {
+                    active.term = term.to_string();
+                    let _ = start_find(webview, &active.find, term, self.on_result.clone());
+                }
+            }
+            return true;
+        }
+
+        let started = unsafe { self.attach(webview, term) };
+        match started {
+            Ok(find) => {
+                *self.active.borrow_mut() = Some(ActiveFind {
+                    find,
+                    term: term.to_string(),
+                });
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    unsafe fn attach(
+        &self,
+        webview: &WebView,
+        term: &str,
+    ) -> windows_core::Result<ICoreWebView2Find> {
+        let find = webview.webview().cast::<ICoreWebView2_28>()?.Find()?;
+        if let Some(on_result) = &self.on_result {
+            let mut token = 0i64;
+            let report = Rc::clone(on_result);
+            let count = FindMatchCountChangedEventHandler::create(Box::new(move |find, _| {
+                report_find(find.as_ref(), &report);
+                Ok(())
+            }));
+            find.add_MatchCountChanged(&count, &mut token)?;
+            let report = Rc::clone(on_result);
+            let index = FindActiveMatchIndexChangedEventHandler::create(Box::new(move |find, _| {
+                report_find(find.as_ref(), &report);
+                Ok(())
+            }));
+            find.add_ActiveMatchIndexChanged(&index, &mut token)?;
+        }
+        start_find(webview, &find, term, self.on_result.clone())?;
+        Ok(find)
+    }
+
+    /// Clear the highlights. The next search starts afresh.
+    pub fn stop(&self) {
+        if let Some(active) = self.active.borrow_mut().as_mut() {
+            active.term.clear();
+            unsafe {
+                let _ = active.find.Stop();
+            }
+        }
+    }
+}
+
+unsafe fn start_find(
+    webview: &WebView,
+    find: &ICoreWebView2Find,
+    term: &str,
+    on_result: Option<FindResultCallback>,
+) -> windows_core::Result<()> {
+    let options = webview
+        .environment()
+        .cast::<ICoreWebView2Environment15>()?
+        .CreateFindOptions()?;
+    options.SetFindTerm(&HSTRING::from(term))?;
+    options.SetShouldHighlightAllMatches(true)?;
+    options.SetSuppressDefaultFindDialog(true)?;
+    let started = find.clone();
+    let handler = FindStartCompletedHandler::create(Box::new(move |_| {
+        // A term with no matches raises no change events, so report once here.
+        if let Some(report) = &on_result {
+            report_find(Some(&started), report);
+        }
+        Ok(())
+    }));
+    find.Start(&options, &handler)
+}
+
+fn report_find(find: Option<&ICoreWebView2Find>, report: &FindResultCallback) {
+    let Some(find) = find else {
+        return;
+    };
+    let (mut total, mut active) = (0i32, 0i32);
+    unsafe {
+        let _ = find.MatchCount(&mut total);
+        let _ = find.ActiveMatchIndex(&mut active);
+    }
+    report(total.max(0) as u32, active.max(0) as u32);
+}
+
+/// Mute or unmute everything the page plays.
+pub fn set_muted(webview: &WebView, muted: bool) {
+    if let Ok(wv8) = webview.webview().cast::<ICoreWebView2_8>() {
+        unsafe {
+            let _ = wv8.SetIsMuted(muted);
+        }
+    }
+}
+
+/// Reload while bypassing the HTTP cache (Ctrl+Shift+R).
+pub fn hard_reload(webview: &WebView) {
+    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+    unsafe {
+        let _ = webview.webview().CallDevToolsProtocolMethod(
+            &HSTRING::from("Page.reload"),
+            &HSTRING::from(r#"{"ignoreCache":true}"#),
+            &handler,
+        );
+    }
+}
+
+/// Report when the page takes over the whole view (for example a video player).
+pub fn attach_fullscreen_hook<F>(webview: &WebView, on_change: F)
+where
+    F: Fn(bool) + 'static,
+{
+    let handler = ContainsFullScreenElementChangedEventHandler::create(Box::new(move |sender, _| {
+        if let Some(wv) = sender {
+            let mut on = BOOL::default();
+            unsafe { wv.ContainsFullScreenElement(&mut on)? };
+            on_change(on.as_bool());
+        }
+        Ok(())
+    }));
+    unsafe {
+        let mut token: i64 = 0;
+        let _ = webview
+            .webview()
+            .add_ContainsFullScreenElementChanged(&handler, &mut token);
+    }
+}
+
+/// `true` while Ctrl (without Shift) is held, i.e. a click that should open its
+/// link in the background.
+pub fn ctrl_click_in_progress() -> bool {
+    let down = |vk: i32| unsafe { GetAsyncKeyState(vk) as u16 & 0x8000 != 0 };
+    down(VK_CONTROL.0 as i32) && !down(VK_SHIFT.0 as i32)
 }
 
 unsafe fn apply_embedded_window_icons(hwnd: HWND) {
@@ -319,22 +502,6 @@ pub fn open_download_folder(path_str: &str) {
     }
 }
 
-/// Set `ICoreWebView2Controller2::SetDefaultBackgroundColor` explicitly so new
-/// tabs and window resizes never flash white.
-pub fn set_default_background_color(webview: &WebView, rgba: (u8, u8, u8, u8)) {
-    if let Ok(ctrl2) = webview.controller().cast::<ICoreWebView2Controller2>() {
-        let color = COREWEBVIEW2_COLOR {
-            R: rgba.0,
-            G: rgba.1,
-            B: rgba.2,
-            A: rgba.3,
-        };
-        unsafe {
-            let _ = ctrl2.SetDefaultBackgroundColor(color);
-        }
-    }
-}
-
 /// Toggle WebView2 `ICoreWebView2_19::SetMemoryUsageTargetLevel` (`Low` / `Normal`).
 pub fn set_memory_usage_low(webview: &WebView, low: bool) {
     let level = if low {
@@ -347,11 +514,8 @@ pub fn set_memory_usage_low(webview: &WebView, low: bool) {
 
 /// Strip unnecessary browser chrome features from the Chrome UI WebView
 /// (context menus, status bar, zoom control, built-in error pages, autofill,
-/// pinch zoom, swipe navigation, and release-mode DevTools) and immediately
-/// pin it to `MemoryUsageLevel::Low` so Chrome UI uses minimal RAM.
+/// browser accelerators, pinch zoom, swipe navigation, and release-mode DevTools).
 pub fn configure_chrome_settings(webview: &WebView) {
-    set_memory_usage_low(webview, true);
-
     let core = webview.webview();
     unsafe {
         if let Ok(settings) = core.Settings() {
@@ -361,6 +525,9 @@ pub fn configure_chrome_settings(webview: &WebView) {
             let _ = settings.SetIsBuiltInErrorPageEnabled(false);
             let _ = settings.SetAreDevToolsEnabled(cfg!(debug_assertions));
 
+            if let Ok(s3) = settings.cast::<ICoreWebView2Settings3>() {
+                let _ = s3.SetAreBrowserAcceleratorKeysEnabled(false);
+            }
             if let Ok(s4) = settings.cast::<ICoreWebView2Settings4>() {
                 let _ = s4.SetIsGeneralAutofillEnabled(false);
                 let _ = s4.SetIsPasswordAutosaveEnabled(false);
@@ -1328,63 +1495,6 @@ where
 #[inline]
 unsafe fn key_down(vk: i32) -> bool {
     (GetKeyState(vk) as u16 & 0x8000) != 0
-}
-
-fn match_shortcut(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option<BrowserShortcut> {
-    if ctrl && !alt {
-        match (vk, shift) {
-            (0x54, false) => return Some(BrowserShortcut::NewTab),          // Ctrl+T
-            (0x57, false) => return Some(BrowserShortcut::CloseTab),        // Ctrl+W
-            (0x4E, true) => return Some(BrowserShortcut::NewPrivateWindow), // Ctrl+Shift+N
-            (0x4E, false) => return Some(BrowserShortcut::NewWindow),       // Ctrl+N
-            (0x4C, false) => return Some(BrowserShortcut::FocusOmnibox),    // Ctrl+L
-            (0x52, false) => return Some(BrowserShortcut::Reload),          // Ctrl+R
-            (0x50, false) => return Some(BrowserShortcut::Print),           // Ctrl+P
-            (0x46, false) => return Some(BrowserShortcut::FindInPage),      // Ctrl+F
-            (0x4A, false) => return Some(BrowserShortcut::ToggleDownloads), // Ctrl+J
-            (0x49, true) => return Some(BrowserShortcut::OpenDevTools),     // Ctrl+Shift+I
-            (k, true) if k == VK_DELETE.0 as u32 => {
-                return Some(BrowserShortcut::OpenClearBrowsingData); // Ctrl+Shift+Del
-            }
-            (k, false) if k == VK_TAB.0 as u32 => return Some(BrowserShortcut::NextTab),
-            (k, true) if k == VK_TAB.0 as u32 => return Some(BrowserShortcut::PrevTab),
-            (k, _) if k == VK_OEM_PLUS.0 as u32 || k == VK_ADD.0 as u32 => {
-                return Some(BrowserShortcut::ZoomIn); // Ctrl+= / Ctrl++
-            }
-            (k, _) if k == VK_OEM_MINUS.0 as u32 || k == VK_SUBTRACT.0 as u32 => {
-                return Some(BrowserShortcut::ZoomOut); // Ctrl+-
-            }
-            (0x30, false) => return Some(BrowserShortcut::ZoomReset), // Ctrl+0
-            (k, false) if k == VK_NUMPAD0.0 as u32 => return Some(BrowserShortcut::ZoomReset),
-            _ => {}
-        }
-    }
-
-    if !ctrl && !alt && !shift {
-        if vk == VK_F5.0 as u32 {
-            return Some(BrowserShortcut::Reload);
-        }
-        if vk == VK_F11.0 as u32 {
-            return Some(BrowserShortcut::ToggleFullscreen);
-        }
-        if vk == VK_F12.0 as u32 {
-            return Some(BrowserShortcut::OpenDevTools);
-        }
-    }
-
-    if alt && !ctrl && !shift {
-        if vk == 0x44 {
-            return Some(BrowserShortcut::FocusOmnibox); // Alt+D
-        }
-        if vk == VK_LEFT.0 as u32 {
-            return Some(BrowserShortcut::GoBack);
-        }
-        if vk == VK_RIGHT.0 as u32 {
-            return Some(BrowserShortcut::GoForward);
-        }
-    }
-
-    None
 }
 
 unsafe fn read_source_url(webview: &ICoreWebView2) -> Option<String> {

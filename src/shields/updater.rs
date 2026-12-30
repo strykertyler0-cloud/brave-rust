@@ -3,8 +3,7 @@
 
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::{Path, PathBuf};
-use std::thread::{self, JoinHandle};
+use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use adblock::lists::{FilterSet, ParseOptions, RuleTypes};
@@ -179,23 +178,16 @@ pub fn is_cache_fresh(cache_path: &Path, max_age: Duration) -> bool {
     }
 }
 
-/// Spawn a background worker thread that refreshes EasyList + EasyPrivacy,
-/// compiles them alongside bundled rules, atomically swaps the live
-/// [`ShieldsEngine`], and persists `adblock.dat` for fast future startups.
-///
-/// Immediately exits without hitting the network if `cache_path` is <24h old.
-pub fn spawn_background_update(cache_path: PathBuf, engine: ShieldsEngine) -> JoinHandle<()> {
-    thread::Builder::new()
-        .name("shields-updater".to_string())
-        .spawn(move || {
-            if is_cache_fresh(&cache_path, CACHE_MAX_AGE) {
-                return;
-            }
-            if let Err(err) = refresh_lists_blocking(&cache_path, &engine) {
-                eprintln!("[shields] background filter update skipped: {err}");
-            }
-        })
-        .expect("failed to spawn shields-updater thread")
+/// Refresh EasyList + EasyPrivacy, swap the live [`ShieldsEngine`] and persist
+/// `adblock.dat`. Returns without touching the network if the cache is under 24h
+/// old. Blocks, so call it from a worker thread.
+pub fn refresh_if_stale(cache_path: &Path, engine: &ShieldsEngine) {
+    if is_cache_fresh(cache_path, CACHE_MAX_AGE) {
+        return;
+    }
+    if let Err(err) = refresh_lists_blocking(cache_path, engine) {
+        eprintln!("[shields] background filter update skipped: {err}");
+    }
 }
 
 /// Blocking implementation of the filter-list refresh.
@@ -237,7 +229,7 @@ fn build_agent_config() -> ureq::config::Config {
 
     ureq::Agent::config_builder()
         .timeout_global(Some(FETCH_TIMEOUT))
-        .user_agent("brave-rust/0.2")
+        .user_agent(concat!("brave-rust/", env!("CARGO_PKG_VERSION")))
         .tls_config(tls_config)
         .build()
 }
@@ -313,6 +305,28 @@ mod tests {
 
         let _ = fs::remove_file(&cache_path);
         let _ = fs::remove_dir(&tmp_dir);
+    }
+
+    #[test]
+    fn background_load_blocks_the_first_check_until_rules_are_in() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "brave_rust_background_load_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::create_dir_all(&tmp_dir);
+        let cache_path = tmp_dir.join("adblock.dat");
+        save_engine_to_cache(&cache_path, &compile_bundled_engine()).unwrap();
+
+        // Fresh cache, so the loader never goes to the network.
+        let shields = ShieldsEngine::load_in_background(cache_path);
+        let decision = shields.check_request(
+            "https://ad.doubleclick.net/pixel.gif",
+            "https://example.com/",
+            "image",
+        );
+        assert!(decision.blocked);
+
+        let _ = fs::remove_dir_all(&tmp_dir);
     }
 
     #[test]

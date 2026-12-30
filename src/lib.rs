@@ -1,5 +1,6 @@
 pub mod app;
 pub mod config;
+pub mod icon;
 pub mod memory_saver;
 pub mod shields;
 pub mod storage;

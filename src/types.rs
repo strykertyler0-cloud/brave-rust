@@ -1,9 +1,14 @@
 use serde::{Deserialize, Serialize};
 
-/// Shared layout constants so Chrome UI and native WebView2 child bounds never overlap.
-pub const CHROME_TOP_HEIGHT: u32 = 76;
-pub const SIDE_PANEL_WIDTH: u32 = 320;
-pub const SIDEBAR_RAIL_WIDTH: u32 = 42;
+/// Shared layout constants (logical px). `chrome.css` declares the same values so
+/// the page WebView and the browser UI always line up.
+pub const TOOLBAR_HEIGHT: u32 = 44;
+pub const TOP_TABS_HEIGHT: u32 = 38;
+pub const SIDEBAR_WIDTH: u32 = 224;
+pub const SIDEBAR_COLLAPSED_WIDTH: u32 = 48;
+pub const SIDE_PANEL_WIDTH: u32 = 340;
+/// Frame left around the page in a restored window; doubles as the resize border.
+pub const PAGE_INSET: u32 = 6;
 pub const NEWTAB_URL: &str = "brave://newtab";
 pub const CHROME_UI_ORIGIN: &str = "chrome-ui://app/index.html";
 
@@ -31,6 +36,7 @@ pub struct TabSummary {
     pub is_active: bool,
     pub is_loading: bool,
     pub is_audible: bool,
+    pub is_muted: bool,
     pub is_pinned: bool,
     pub can_go_back: bool,
     pub can_go_forward: bool,
@@ -94,19 +100,27 @@ impl SearchEngine {
 }
 
 fn default_wallpaper_preset() -> String {
-    "aurora".to_string()
+    "none".to_string()
 }
 
 fn default_wallpaper_dim() -> u8 {
     30
 }
 
-fn default_sidebar_visible() -> bool {
-    true
+fn default_theme() -> String {
+    "system".to_string()
 }
 
-fn default_glass_style() -> String {
-    "liquid".to_string()
+fn default_accent() -> String {
+    "oxide".to_string()
+}
+
+fn default_tab_layout() -> String {
+    "vertical".to_string()
+}
+
+fn default_startup_mode() -> String {
+    "newtab".to_string()
 }
 
 fn default_zoom_percent() -> u16 {
@@ -134,10 +148,20 @@ pub struct AppSettings {
     pub custom_wallpaper_file: Option<String>,
     #[serde(default = "default_wallpaper_dim")]
     pub wallpaper_dim: u8,
-    #[serde(default = "default_sidebar_visible")]
-    pub sidebar_visible: bool,
-    #[serde(default = "default_glass_style")]
-    pub glass_style: String,
+    /// `system`, `light` or `dark`.
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    /// `oxide`, `amber`, `fern`, `tide` or `plum`.
+    #[serde(default = "default_accent")]
+    pub accent: String,
+    /// `vertical` (tabs in a left sidebar) or `top`.
+    #[serde(default = "default_tab_layout")]
+    pub tab_layout: String,
+    #[serde(default)]
+    pub sidebar_collapsed: bool,
+    /// `newtab`, or `restore` to reopen the previous session on launch.
+    #[serde(default = "default_startup_mode")]
+    pub startup_mode: String,
     #[serde(default = "default_zoom_percent")]
     pub zoom_percent: u16,
     #[serde(default = "default_builtin_extensions")]
@@ -157,8 +181,11 @@ impl Default for AppSettings {
             wallpaper_preset: default_wallpaper_preset(),
             custom_wallpaper_file: None,
             wallpaper_dim: default_wallpaper_dim(),
-            sidebar_visible: default_sidebar_visible(),
-            glass_style: default_glass_style(),
+            theme: default_theme(),
+            accent: default_accent(),
+            tab_layout: default_tab_layout(),
+            sidebar_collapsed: false,
+            startup_mode: default_startup_mode(),
             zoom_percent: default_zoom_percent(),
             enabled_builtin_extensions: default_builtin_extensions(),
         }
@@ -171,16 +198,87 @@ impl AppSettings {
         self.wallpaper_dim = self.wallpaper_dim.min(80);
         self.zoom_percent = self.zoom_percent.clamp(50, 200);
         self.max_loaded_tabs = self.max_loaded_tabs.clamp(1, 50);
+        // Presets were renamed in 0.3; map the old names so upgrades keep their look.
+        let renamed = match self.wallpaper_preset.as_str() {
+            "aurora" | "minimal" => Some("none"),
+            "sunset" => Some("dusk"),
+            "midnight" => Some("tide"),
+            "emerald" => Some("moss"),
+            "sakura" => Some("clay"),
+            _ => None,
+        };
+        if let Some(name) = renamed {
+            self.wallpaper_preset = name.to_string();
+        }
         if !matches!(
             self.wallpaper_preset.as_str(),
-            "aurora" | "sunset" | "midnight" | "emerald" | "sakura" | "minimal" | "custom"
+            "none" | "dusk" | "tide" | "moss" | "clay" | "custom"
         ) {
             self.wallpaper_preset = default_wallpaper_preset();
         }
-        if !matches!(self.glass_style.as_str(), "liquid" | "subtle" | "solid") {
-            self.glass_style = default_glass_style();
+        if !matches!(self.theme.as_str(), "system" | "light" | "dark") {
+            self.theme = default_theme();
+        }
+        if !matches!(
+            self.accent.as_str(),
+            "oxide" | "amber" | "fern" | "tide" | "plum"
+        ) {
+            self.accent = default_accent();
+        }
+        if !matches!(self.tab_layout.as_str(), "vertical" | "top") {
+            self.tab_layout = default_tab_layout();
+        }
+        if !matches!(self.startup_mode.as_str(), "newtab" | "restore") {
+            self.startup_mode = default_startup_mode();
         }
     }
+
+    pub fn uses_vertical_tabs(&self) -> bool {
+        self.tab_layout == "vertical"
+    }
+
+    /// Overlay a partial JSON object on these settings. Unknown keys are ignored;
+    /// a patch with a wrongly typed value is rejected as a whole.
+    pub fn merged_with(&self, patch: &serde_json::Value) -> Option<Self> {
+        let mut base = serde_json::to_value(self).ok()?;
+        let target = base.as_object_mut()?;
+        for (key, value) in patch.as_object()? {
+            target.insert(key.clone(), value.clone());
+        }
+        let mut merged: Self = serde_json::from_value(base).ok()?;
+        merged.sanitize();
+        Some(merged)
+    }
+}
+
+/// One tab of a saved session. Private windows are never recorded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionTab {
+    pub url: String,
+    pub title: String,
+    #[serde(default)]
+    pub favicon: Option<String>,
+    #[serde(default)]
+    pub is_pinned: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionWindow {
+    pub tabs: Vec<SessionTab>,
+    #[serde(default)]
+    pub active: usize,
+}
+
+/// Rectangle in physical px, relative to the browser window, that the browser UI
+/// wants to show above the page (menus, suggestions, find bar).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayRect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    #[serde(default)]
+    pub r: i32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -240,8 +338,6 @@ impl ShieldStats {
 pub enum SidePanelKind {
     #[default]
     None,
-    Menu,
-    Shields,
     Bookmarks,
     History,
     Downloads,
@@ -255,6 +351,9 @@ pub enum SidePanelKind {
 pub enum IpcCommand {
     // Window controls
     StartWindowDrag,
+    StartWindowResize {
+        edge: String,
+    },
     MinimizeWindow,
     ToggleMaximizeWindow,
     CloseWindow,
@@ -265,6 +364,8 @@ pub enum IpcCommand {
     NewTab {
         #[serde(default)]
         url: Option<String>,
+        #[serde(default)]
+        background: bool,
     },
     CloseTab {
         tab_id: TabId,
@@ -275,6 +376,24 @@ pub enum IpcCommand {
     TogglePinTab {
         tab_id: TabId,
     },
+    ToggleMuteTab {
+        tab_id: TabId,
+    },
+    DuplicateTab {
+        tab_id: TabId,
+    },
+    MoveTab {
+        tab_id: TabId,
+        to_index: usize,
+    },
+    CloseOtherTabs {
+        tab_id: TabId,
+    },
+    CloseTabsAfter {
+        tab_id: TabId,
+    },
+    ReopenClosedTab,
+    RestoreSession,
 
     // Navigation
     Navigate {
@@ -289,9 +408,10 @@ pub enum IpcCommand {
     AutocompleteQuery {
         query: String,
     },
-    AutocompleteExpanded {
-        height_px: u32,
+    SetOverlay {
+        rects: Vec<OverlayRect>,
     },
+    FocusPage,
     ToggleSidePanel {
         panel: SidePanelKind,
     },
@@ -322,11 +442,15 @@ pub enum IpcCommand {
         #[serde(default)]
         limit: Option<usize>,
     },
+    DeleteHistoryEntry {
+        id: i64,
+    },
     ClearHistory,
 
     // Settings & Memory Saver
+    /// Partial update: only the keys present in `settings` change.
     UpdateSettings {
-        settings: AppSettings,
+        settings: serde_json::Value,
     },
     SleepInactiveTabs,
 
@@ -361,6 +485,7 @@ pub enum IpcCommand {
 
     // Downloads
     ListDownloads,
+    ClearDownloads,
     OpenDownloadFolder {
         path: String,
     },
@@ -432,6 +557,8 @@ pub enum UiEvent {
     },
     SidePanelChanged {
         panel: SidePanelKind,
+        /// Settings section to show, when opened by a specific command.
+        section: Option<String>,
     },
     SettingsUpdated {
         settings: AppSettings,
@@ -460,11 +587,67 @@ pub enum UiEvent {
         preset: String,
         custom_url: Option<String>,
         dim: u8,
-        glass_style: String,
     },
     OpenFindBar,
+    FindResult {
+        /// 1-based index of the highlighted match, 0 when there is none.
+        active: u32,
+        total: u32,
+    },
+    OpenCommandPalette,
+    NtpData {
+        frequent: Vec<HistoryEntry>,
+        /// Tabs that can be brought back from the previous run.
+        restorable_tabs: usize,
+    },
+    Toast {
+        message: String,
+    },
     BrowsingDataCleared {
         message: String,
     },
     FocusOmnibox,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_patch_changes_only_named_keys_and_sanitizes() {
+        let base = AppSettings::default();
+        let patch =
+            serde_json::json!({"theme": "dark", "accent": "neon", "sidebar_collapsed": true});
+        let merged = base.merged_with(&patch).unwrap();
+        assert_eq!(merged.theme, "dark");
+        assert_eq!(merged.accent, "oxide", "unknown accents fall back");
+        assert!(merged.sidebar_collapsed);
+        assert_eq!(merged.max_loaded_tabs, base.max_loaded_tabs);
+
+        assert!(base
+            .merged_with(&serde_json::json!({"zoom_percent": "big"}))
+            .is_none());
+        assert!(base.merged_with(&serde_json::json!([1])).is_none());
+    }
+
+    #[test]
+    fn renamed_wallpapers_map_to_new_presets() {
+        for (old, new) in [
+            ("aurora", "none"),
+            ("minimal", "none"),
+            ("sunset", "dusk"),
+            ("midnight", "tide"),
+            ("emerald", "moss"),
+            ("sakura", "clay"),
+            ("custom", "custom"),
+            ("bogus", "none"),
+        ] {
+            let mut s = AppSettings {
+                wallpaper_preset: old.to_string(),
+                ..AppSettings::default()
+            };
+            s.sanitize();
+            assert_eq!(s.wallpaper_preset, new, "{old}");
+        }
+    }
 }

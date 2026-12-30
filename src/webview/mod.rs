@@ -3,17 +3,20 @@
 //! All Windows-specific WebView2 COM logic (Shields `WebResourceRequested`,
 //! `TrySuspend`/`Resume`, `IsDocumentPlayingAudio`, HWND z-order, DWM polish,
 //! Chrome WebView hardening, process-tree RAM telemetry, working-set trim,
-//! EcoQoS, real Chromium Manifest V3 extensions, downloads, print UI, browsing
-//! data clearing, folder picker, and accelerator hooks) lives in [`windows`] so
-//! future macOS/Linux ports stay clean.
+//! EcoQoS, real Chromium Manifest V3 extensions, downloads, print UI, find in
+//! page, window regions, browsing data clearing, folder picker, and accelerator
+//! hooks) lives in [`windows`] so future macOS/Linux ports stay clean.
 
 #[cfg(target_os = "windows")]
 mod windows;
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use tao::window::Window;
 use wry::dpi::{LogicalPosition, LogicalSize};
@@ -24,43 +27,72 @@ use wry::{NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBu
 use wry::{Theme, WebViewBuilderExtWindows, WebViewExtWindows};
 
 use crate::shields::{self, BlockKind, ShieldsEngine};
-use crate::types::{DownloadItem, ExtensionInfo, ShieldStats, CHROME_UI_ORIGIN, NEWTAB_URL};
-use crate::ui::{self, NEWTAB_PROTOCOL_ORIGIN};
+use crate::types::{DownloadItem, ExtensionInfo, OverlayRect, CHROME_UI_ORIGIN, NEWTAB_URL};
+use crate::ui;
 
-/// Authentic Brave Dark surface (`#17171f`) for Normal content WebViews (strictly opaque).
-pub const NORMAL_BACKDROP_RGBA: (u8, u8, u8, u8) = (0x17, 0x17, 0x1F, 255);
-/// Authentic Brave Private surface (`#241639`) for Private content WebViews (strictly opaque).
-pub const PRIVATE_BACKDROP_RGBA: (u8, u8, u8, u8) = (0x24, 0x16, 0x39, 255);
-/// Transparent surface for the Chrome UI WebView so Windows 11 Acrylic glass shows through.
-pub const TRANSPARENT_BACKDROP_RGBA: (u8, u8, u8, u8) = (0, 0, 0, 0);
+/// Appearance shared by the native window frame and every WebView in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Appearance {
+    pub dark: bool,
+    pub is_private: bool,
+}
 
-/// Aggressive low-RAM & low-CPU Chromium/WebView2 flags shared identically across
-/// the single `ICoreWebView2Environment`:
-/// - Keeps native Win32 occlusion active (stops occluded/background painting!)
-/// - Keeps Chromium Component Updater + background networking active so Edge
-///   WebView2 downloads and activates Widevine CDM for DRM playback (Spotify, etc.)
-/// - Enables `IntensiveWakeUpThrottling` so background tabs throttle JS timers
-/// - Keeps `msSmartScreenProtection` enabled for phishing/malware protection
-/// - Disables BFCache, spare renderer, prerender, MediaRouter, Edge bloat/telemetry
-/// - Caps renderer processes (`--renderer-process-limit=2`) + reuses per-site (`--process-per-site`)
-/// - Optimizes V8 heap/JIT footprint (`--js-flags=--optimize-for-size`)
-/// - Caps disk cache (20 MB) and disables GPU shader disk cache while leaving MSE
-///   media buffers unconstrained for smooth DRM audio/video streaming
+impl Appearance {
+    /// Window frame colour; matches `--frame` in `chrome.css`.
+    pub fn frame_rgba(self) -> (u8, u8, u8, u8) {
+        match self {
+            Self { is_private: true, .. } => (0x1b, 0x16, 0x20, 255),
+            Self { dark: true, .. } => (0x14, 0x17, 0x1a, 255),
+            Self { dark: false, .. } => (0xe3, 0xe7, 0xea, 255),
+        }
+    }
+
+    /// Hairline colour around the window; matches `--line` in `chrome.css`.
+    pub fn border_rgb(self) -> (u8, u8, u8) {
+        match self {
+            Self { is_private: true, .. } => (0x3d, 0x33, 0x48),
+            Self { dark: true, .. } => (0x33, 0x3a, 0x40),
+            Self { dark: false, .. } => (0xb9, 0xc1, 0xc7),
+        }
+    }
+
+    /// Colour behind a page until it paints its own background. Pages that never
+    /// set one expect white, unless the user browses in dark mode.
+    pub fn page_rgba(self) -> (u8, u8, u8, u8) {
+        match self {
+            Self { is_private: true, .. } => (0x24, 0x1d, 0x2b, 255),
+            Self { dark: true, .. } => (0x1b, 0x1f, 0x23, 255),
+            Self { dark: false, .. } => (255, 255, 255, 255),
+        }
+    }
+}
+
+/// Chromium flags for the single shared `ICoreWebView2Environment`:
+/// - no crash reporter, telemetry upload, sync or first-run work
+/// - one renderer per site, and hard timer throttling in background tabs
+/// - a bounded 128 MB disk cache
+/// - no prerendering, spare renderer, casting or Edge-only overlays
+///
+/// Component updates stay on (WebView2 needs them to fetch Widevine for DRM
+/// playback) and so do SmartScreen, native occlusion and the GPU shader cache.
 #[cfg(target_os = "windows")]
-const LIGHTWEIGHT_BROWSER_ARGS: &str = concat!(
+const BROWSER_ARGS: &str = concat!(
     "--disable-breakpad ",
     "--disable-domain-reliability ",
     "--disable-sync ",
     "--metrics-recording-only ",
     "--no-first-run ",
-    "--disable-gpu-shader-disk-cache ",
-    "--renderer-process-limit=2 ",
     "--process-per-site ",
-    "--js-flags=--optimize-for-size ",
-    "--disk-cache-size=20971520 ",
+    "--disk-cache-size=134217728 ",
     "--enable-features=IntensiveWakeUpThrottling ",
-    "--disable-features=BackForwardCache,SpareRendererForSitePerProcess,Prerender2,OptimizationHints,MediaRouter,DialMediaRouteProvider,msEdgeMouseGestureSupported,msEdgeMiniMenu,msWebOOUI,msPdfOOUI,Translate"
+    "--disable-features=SpareRendererForSitePerProcess,Prerender2,OptimizationHints,MediaRouter,DialMediaRouteProvider,msEdgeMouseGestureSupported,msEdgeMiniMenu,msWebOOUI,msPdfOOUI,Translate"
 );
+
+/// Middle-clicks open links in the background, but WebView2's new-window request
+/// does not say which button was used. This tells the host just before it happens.
+const MIDDLE_CLICK_SCRIPT: &str = "addEventListener('mousedown',e=>{if(e.button===1&&window.ipc)window.ipc.postMessage('middle-click')},true);";
+const MIDDLE_CLICK_MESSAGE: &str = "middle-click";
+const MIDDLE_CLICK_WINDOW: Duration = Duration::from_millis(1500);
 
 /// Metadata for a real Chromium extension registered inside WebView2.
 #[derive(Debug, Clone)]
@@ -78,12 +110,18 @@ pub type WallpaperLoader = Arc<dyn Fn() -> Option<(&'static str, Vec<u8>)> + Sen
 pub enum BrowserShortcut {
     NewTab,
     CloseTab,
+    ReopenClosedTab,
     NewWindow,
     NewPrivateWindow,
     FocusOmnibox,
     NextTab,
     PrevTab,
+    /// Zero-based tab index.
+    SelectTab(usize),
+    SelectLastTab,
+    ToggleMute,
     Reload,
+    HardReload,
     GoBack,
     GoForward,
     ZoomIn,
@@ -92,9 +130,93 @@ pub enum BrowserShortcut {
     ToggleFullscreen,
     Print,
     FindInPage,
+    ToggleBookmark,
+    ToggleBookmarks,
+    ToggleHistory,
     ToggleDownloads,
+    ToggleSidebar,
+    CommandPalette,
     OpenDevTools,
     OpenClearBrowsingData,
+}
+
+/// Map a Win32 virtual-key code and modifiers to a browser command. Used by both
+/// the WebView2 accelerator hook and the native window's own key events.
+pub fn match_shortcut(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option<BrowserShortcut> {
+    use BrowserShortcut::*;
+
+    const TAB: u32 = 0x09;
+    const LEFT: u32 = 0x25;
+    const RIGHT: u32 = 0x27;
+    const DELETE: u32 = 0x2E;
+    const NUMPAD_0: u32 = 0x60;
+    const NUMPAD_ADD: u32 = 0x6B;
+    const NUMPAD_SUBTRACT: u32 = 0x6D;
+    const F4: u32 = 0x73;
+    const F5: u32 = 0x74;
+    const F11: u32 = 0x7A;
+    const F12: u32 = 0x7B;
+    const OEM_PLUS: u32 = 0xBB;
+    const OEM_MINUS: u32 = 0xBD;
+    const fn key(c: char) -> u32 {
+        c as u32
+    }
+    const A: [u32; 14] = [
+        key('T'), key('W'), key('N'), key('L'), key('R'), key('P'), key('F'),
+        key('D'), key('B'), key('O'), key('H'), key('J'), key('I'), key('M'),
+    ];
+    let [t, w, n, l, r, p, f, d, b, o, h, j, i, m] = A;
+
+    match (ctrl, alt, shift) {
+        (true, false, false) => match vk {
+            k if k == t => Some(NewTab),
+            k if k == w || k == F4 => Some(CloseTab),
+            k if k == n => Some(NewWindow),
+            k if k == l => Some(FocusOmnibox),
+            k if k == r => Some(Reload),
+            k if k == p => Some(Print),
+            k if k == f => Some(FindInPage),
+            k if k == d => Some(ToggleBookmark),
+            k if k == h => Some(ToggleHistory),
+            k if k == j => Some(ToggleDownloads),
+            k if k == m => Some(ToggleMute),
+            F5 => Some(HardReload),
+            TAB => Some(NextTab),
+            0x31..=0x38 => Some(SelectTab((vk - 0x31) as usize)),
+            0x39 => Some(SelectLastTab),
+            0x30 | NUMPAD_0 => Some(ZoomReset),
+            OEM_PLUS | NUMPAD_ADD => Some(ZoomIn),
+            OEM_MINUS | NUMPAD_SUBTRACT => Some(ZoomOut),
+            _ => None,
+        },
+        (true, false, true) => match vk {
+            k if k == t => Some(ReopenClosedTab),
+            k if k == n => Some(NewPrivateWindow),
+            k if k == p => Some(CommandPalette),
+            k if k == r => Some(HardReload),
+            k if k == b => Some(ToggleSidebar),
+            k if k == o => Some(ToggleBookmarks),
+            k if k == i => Some(OpenDevTools),
+            DELETE => Some(OpenClearBrowsingData),
+            TAB => Some(PrevTab),
+            OEM_PLUS | NUMPAD_ADD => Some(ZoomIn),
+            OEM_MINUS | NUMPAD_SUBTRACT => Some(ZoomOut),
+            _ => None,
+        },
+        (false, true, false) => match vk {
+            k if k == d => Some(FocusOmnibox),
+            LEFT => Some(GoBack),
+            RIGHT => Some(GoForward),
+            _ => None,
+        },
+        (false, false, false) => match vk {
+            F5 => Some(Reload),
+            F11 => Some(ToggleFullscreen),
+            F12 => Some(OpenDevTools),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// Deterministic child HWND stacking order for sibling WebViews.
@@ -104,13 +226,18 @@ pub enum ZOrder {
     Top,
 }
 
-/// Apply OS-native frameless window polish (Windows 11 dark mode, Acrylic glass,
-/// rounded corners, hairline border, embedded EXE icons).
-pub fn apply_window_polish(window: &Window, is_private: bool) {
+/// Style the frameless window: shadow, rounded corners, hairline border and icons.
+pub fn apply_window_polish(window: &Window, appearance: Appearance) {
     #[cfg(target_os = "windows")]
-    windows::apply_window_polish(window, is_private);
-    #[cfg(not(target_os = "windows"))]
-    let _ = (window, is_private);
+    windows::apply_window_polish(window);
+    apply_window_appearance(window, appearance);
+}
+
+/// Recolour the native window after a theme change.
+pub fn apply_window_appearance(window: &Window, appearance: Appearance) {
+    window.set_background_color(Some(appearance.frame_rgba()));
+    #[cfg(target_os = "windows")]
+    windows::apply_window_appearance(window, appearance);
 }
 
 /// Update OS-native window corner rounding when maximize/restore state changes.
@@ -180,20 +307,12 @@ pub fn set_process_eco_qos(enabled: bool) {
     let _ = enabled;
 }
 
-#[inline]
-fn backdrop_for_mode(is_private: bool) -> (u8, u8, u8, u8) {
-    if is_private {
-        PRIVATE_BACKDROP_RGBA
-    } else {
-        NORMAL_BACKDROP_RGBA
-    }
-}
-
 /// Single shared WebView context + `ICoreWebView2Environment` pool for all
 /// Chrome UI, Normal, and InPrivate WebViews (guarantees one process tree with
 /// browser extensions enabled).
 pub struct WebViewProfilePool {
     normal_context: WebContext,
+    theme: PageTheme,
     #[cfg(target_os = "windows")]
     shared_env: Option<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment>,
 }
@@ -202,26 +321,31 @@ impl WebViewProfilePool {
     pub fn new(webview_data_dir: PathBuf) -> Self {
         Self {
             normal_context: WebContext::new(Some(webview_data_dir)),
+            theme: PageTheme::System,
             #[cfg(target_os = "windows")]
             shared_env: None,
         }
     }
 
-    fn builder(&mut self, is_private: bool, transparent: bool) -> WebViewBuilder<'_> {
+    /// Colour scheme that pages opened from now on should prefer.
+    pub fn set_theme(&mut self, theme: PageTheme) {
+        self.theme = theme;
+    }
+
+    fn builder(&mut self, is_private: bool, background: (u8, u8, u8, u8)) -> WebViewBuilder<'_> {
+        #[cfg(target_os = "windows")]
+        let theme = self.theme.for_window(is_private);
+        #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
         let mut builder = WebViewBuilder::new_with_web_context(&mut self.normal_context)
             .with_incognito(is_private)
-            .with_transparent(transparent);
-
-        if !transparent {
-            builder = builder.with_background_color(backdrop_for_mode(is_private));
-        }
+            .with_background_color(background);
 
         #[cfg(target_os = "windows")]
         {
             builder = builder
-                .with_theme(Theme::Dark)
+                .with_theme(theme.into())
                 .with_browser_extensions_enabled(true)
-                .with_additional_browser_args(LIGHTWEIGHT_BROWSER_ARGS);
+                .with_additional_browser_args(BROWSER_ARGS);
             if let Some(env) = &self.shared_env {
                 builder = builder.with_environment(env.clone());
             }
@@ -242,9 +366,50 @@ impl WebViewProfilePool {
     }
 }
 
+/// Colour scheme reported to pages through `prefers-color-scheme`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageTheme {
+    System,
+    Light,
+    Dark,
+}
+
+impl PageTheme {
+    pub fn from_setting(value: &str) -> Self {
+        match value {
+            "light" => Self::Light,
+            "dark" => Self::Dark,
+            _ => Self::System,
+        }
+    }
+
+    /// Private windows are always dark.
+    fn for_window(self, is_private: bool) -> Self {
+        if is_private {
+            Self::Dark
+        } else {
+            self
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl From<PageTheme> for Theme {
+    fn from(value: PageTheme) -> Self {
+        match value {
+            PageTheme::System => Theme::Auto,
+            PageTheme::Light => Theme::Light,
+            PageTheme::Dark => Theme::Dark,
+        }
+    }
+}
+
 /// Callbacks wired from a Content WebView back to the `tao` event loop.
 pub struct ContentCallbacks {
-    pub on_ipc: Box<dyn Fn(String) + 'static>,
+    /// `(matches, active)` where `active` is the 1-based highlighted match.
+    pub on_find_result: Rc<dyn Fn(u32, u32) + 'static>,
+    /// The page entered (`true`) or left HTML fullscreen.
+    pub on_page_fullscreen: Box<dyn Fn(bool) + 'static>,
     pub on_title_changed: Box<dyn Fn(String) + 'static>,
     pub on_page_load: Box<dyn Fn(PageLoadEvent, String) + 'static>,
     pub on_source_changed: Box<dyn Fn(String) + 'static>,
@@ -255,13 +420,16 @@ pub struct ContentCallbacks {
     pub on_download_update: Box<dyn Fn(DownloadItem) + 'static>,
     pub on_shield_blocked: Box<dyn Fn(BlockKind) + 'static>,
     pub on_https_upgrade: Box<dyn Fn(String) + 'static>,
-    pub on_new_tab_requested: Box<dyn Fn(String) + 'static>,
+    /// `(url, open_in_background)`
+    pub on_new_tab_requested: Box<dyn Fn(String, bool) + 'static>,
     pub on_shortcut: Box<dyn Fn(BrowserShortcut) + 'static>,
 }
 
 /// Thin wrapper over a child `wry::WebView` with platform-isolated browser hooks.
 pub struct ChildWebView {
     inner: WebView,
+    #[cfg(target_os = "windows")]
+    find: windows::FindSession,
 }
 
 impl ChildWebView {
@@ -269,8 +437,9 @@ impl ChildWebView {
     pub fn create_chrome<FIpc, FShortcut>(
         window: &Window,
         pool: &mut WebViewProfilePool,
-        is_private: bool,
+        appearance: Appearance,
         bounds: Rect,
+        page: String,
         wallpaper_loader: WallpaperLoader,
         on_ipc: FIpc,
         on_shortcut: FShortcut,
@@ -279,8 +448,13 @@ impl ChildWebView {
         FIpc: Fn(String) + 'static,
         FShortcut: Fn(BrowserShortcut) + 'static,
     {
-        let mut builder = pool
-            .builder(is_private, true)
+        let builder = pool.builder(appearance.is_private, appearance.frame_rgba());
+        // InPrivate profiles upgrade http to https before the request reaches the
+        // handler, so private windows are served over https from the start. Normal
+        // windows keep the http origin, where saved shortcuts live.
+        #[cfg(target_os = "windows")]
+        let builder = builder.with_https_scheme(appearance.is_private);
+        let mut builder = builder
             .with_bounds(bounds)
             .with_visible(true)
             .with_focused(false)
@@ -295,10 +469,11 @@ impl ChildWebView {
                         None => build_not_found_response(),
                     };
                 }
-                match ui::resolve_chrome_asset(&uri) {
-                    Some(asset) => build_asset_response(asset.mime, asset.bytes),
-                    None => build_not_found_response(),
+                if ui::is_chrome_page(&uri) {
+                    let html = Cow::Owned(page.clone().into_bytes());
+                    return build_asset_response("text/html; charset=utf-8", html);
                 }
+                build_not_found_response()
             })
             .with_navigation_handler(|url| is_chrome_ui_url(&url))
             .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
@@ -320,7 +495,6 @@ impl ChildWebView {
 
         #[cfg(target_os = "windows")]
         {
-            windows::set_default_background_color(&webview, TRANSPARENT_BACKDROP_RGBA);
             windows::configure_chrome_settings(&webview);
             windows::configure_z_order(&webview, ZOrder::Bottom);
             windows::attach_accelerator_hook(&webview, on_shortcut);
@@ -328,61 +502,56 @@ impl ChildWebView {
         #[cfg(not(target_os = "windows"))]
         let _ = on_shortcut;
 
-        Ok(Self { inner: webview })
+        Ok(Self {
+            inner: webview,
+            #[cfg(target_os = "windows")]
+            find: windows::FindSession::default(),
+        })
     }
 
     /// Build a tab Content child WebView with Brave Shields, HTTPS auto-upgrade,
-    /// embedded `brave-ntp` protocol, downloads, Memory Saver hooks, and keyboard shortcuts.
+    /// downloads, Memory Saver hooks, and keyboard shortcuts.
     #[allow(clippy::too_many_arguments)]
     pub fn create_content(
         window: &Window,
         pool: &mut WebViewProfilePool,
-        is_private: bool,
-        initial_logical_url: &str,
+        appearance: Appearance,
+        initial_url: &str,
         bounds: Rect,
         visible: bool,
         zoom_percent: u16,
         shields: ShieldsEngine,
         https_upgrade_enabled: Arc<AtomicBool>,
-        shared_stats: Arc<RwLock<ShieldStats>>,
         callbacks: ContentCallbacks,
     ) -> wry::Result<Self> {
-        let initial_url = resolve_builder_url(initial_logical_url);
         let shields_for_nav = shields.clone();
         let on_https_upgrade = callbacks.on_https_upgrade;
-        let on_ipc = callbacks.on_ipc;
+        let last_middle_click: Rc<Cell<Option<Instant>>> = Rc::default();
+        let middle_click = Rc::clone(&last_middle_click);
         let on_title_changed = callbacks.on_title_changed;
         let on_page_load = callbacks.on_page_load;
         let on_new_tab_requested = callbacks.on_new_tab_requested;
 
         let builder = pool
-            .builder(is_private, false)
+            .builder(appearance.is_private, appearance.page_rgba())
             .with_bounds(bounds)
             .with_visible(visible)
             .with_focused(visible)
             .with_clipboard(true)
             .with_hotkeys_zoom(true)
             .with_url(initial_url)
-            .with_custom_protocol("brave-ntp".to_string(), move |_id, request| {
-                let uri = request.uri().to_string();
-                let stats_snapshot = shared_stats.read().ok().map(|s| *s);
-                match ui::resolve_newtab_asset(&uri, stats_snapshot.as_ref(), is_private) {
-                    Some(asset) => build_asset_response(asset.mime, asset.bytes),
-                    None => build_not_found_response(),
-                }
-            })
+            .with_initialization_script(MIDDLE_CLICK_SCRIPT)
             .with_ipc_handler(move |request| {
-                // Security boundary: only honor IPC from our embedded New Tab Page.
-                let origin = request.uri().to_string();
-                if is_newtab_url(&origin) {
-                    on_ipc(request.into_body());
+                // Pages are untrusted: this hint is the only message they can send.
+                if request.body() == MIDDLE_CLICK_MESSAGE {
+                    last_middle_click.set(Some(Instant::now()));
                 }
             })
             .with_document_title_changed_handler(move |title| {
                 on_title_changed(title);
             })
             .with_on_page_load_handler(move |event, url| {
-                on_page_load(event, display_url(&url));
+                on_page_load(event, url);
             })
             .with_navigation_handler(move |url| {
                 if is_internal_or_chrome_url(&url) {
@@ -399,7 +568,10 @@ impl ChildWebView {
             })
             .with_new_window_req_handler(move |url, _features| {
                 if !url.is_empty() && url != "about:blank" {
-                    on_new_tab_requested(url);
+                    let middle = middle_click
+                        .take()
+                        .is_some_and(|at| at.elapsed() < MIDDLE_CLICK_WINDOW);
+                    on_new_tab_requested(url, middle || ctrl_click_in_progress());
                 }
                 NewWindowResponse::Deny
             });
@@ -409,8 +581,8 @@ impl ChildWebView {
 
         #[cfg(target_os = "windows")]
         {
-            windows::set_default_background_color(&webview, backdrop_for_mode(is_private));
             windows::configure_content_zoom_settings(&webview);
+            windows::attach_fullscreen_hook(&webview, callbacks.on_page_fullscreen);
             windows::configure_z_order(&webview, ZOrder::Top);
             if !visible {
                 windows::set_memory_usage_low(&webview, true);
@@ -424,7 +596,7 @@ impl ChildWebView {
             windows::attach_download_hook(&webview, callbacks.on_download_update);
             windows::attach_content_state_hooks(
                 &webview,
-                move |raw_url| (callbacks.on_source_changed)(display_url(&raw_url)),
+                callbacks.on_source_changed,
                 callbacks.on_history_changed,
                 callbacks.on_audio_changed,
                 callbacks.on_favicon_changed,
@@ -446,10 +618,73 @@ impl ChildWebView {
                 callbacks.on_audio_changed,
                 callbacks.on_favicon_changed,
                 callbacks.on_shortcut,
+                callbacks.on_page_fullscreen,
+                callbacks.on_find_result,
             );
         }
 
-        Ok(Self { inner: webview })
+        Ok(Self {
+            inner: webview,
+            #[cfg(target_os = "windows")]
+            find: windows::FindSession::new(callbacks.on_find_result),
+        })
+    }
+
+    /// Cut the page's corners and open `holes` in it, through which the browser UI
+    /// underneath shows. All values are physical px relative to the page.
+    pub fn set_shape(&self, width: i32, height: i32, radius: i32, holes: &[OverlayRect]) {
+        #[cfg(target_os = "windows")]
+        windows::set_shape(&self.inner, width, height, radius, holes);
+        #[cfg(not(target_os = "windows"))]
+        let _ = (width, height, radius, holes);
+    }
+
+    /// Switch the preferred colour scheme and backdrop. `theme` applies to the
+    /// whole WebView2 profile.
+    pub fn set_theme(&self, theme: PageTheme, is_private: bool, background: (u8, u8, u8, u8)) {
+        #[cfg(target_os = "windows")]
+        {
+            let _ = self.inner.set_theme(theme.for_window(is_private).into());
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = (theme, is_private);
+        let _ = self.inner.set_background_color(background);
+    }
+
+    /// Highlight `query` in the page and move to the next or previous match.
+    pub fn find(&self, query: &str, forward: bool) {
+        #[cfg(target_os = "windows")]
+        if self.find.search(&self.inner, query, forward) {
+            return;
+        }
+        if let Ok(escaped) = serde_json::to_string(query) {
+            let backwards = !forward;
+            let _ = self
+                .inner
+                .evaluate_script(&format!("window.find({escaped}, false, {backwards}, true);"));
+        }
+    }
+
+    pub fn stop_find(&self) {
+        #[cfg(target_os = "windows")]
+        self.find.stop();
+    }
+
+    pub fn set_muted(&self, muted: bool) {
+        #[cfg(target_os = "windows")]
+        windows::set_muted(&self.inner, muted);
+        #[cfg(not(target_os = "windows"))]
+        let _ = muted;
+    }
+
+    /// Reload the page and revalidate everything it uses.
+    pub fn hard_reload(&self) {
+        #[cfg(target_os = "windows")]
+        windows::hard_reload(&self.inner);
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = self.inner.reload();
+        }
     }
 
     pub fn set_bounds(&self, rect: Rect) -> wry::Result<()> {
@@ -614,11 +849,8 @@ impl ChildWebView {
         self.inner.focus()
     }
 
-    /// Navigate to a logical URL (`brave://newtab` is automatically mapped to
-    /// the platform custom-protocol URI).
-    pub fn load_url(&self, logical_url: &str) -> wry::Result<()> {
-        let target = resolve_nav_url(logical_url);
-        self.inner.load_url(&target)
+    pub fn load_url(&self, url: &str) -> wry::Result<()> {
+        self.inner.load_url(url)
     }
 
     pub fn reload(&self) -> wry::Result<()> {
@@ -647,7 +879,7 @@ impl ChildWebView {
     }
 
     pub fn url(&self) -> Option<String> {
-        self.inner.url().ok().map(|u| display_url(&u))
+        self.inner.url().ok()
     }
 
     pub fn evaluate_script(&self, js: &str) -> wry::Result<()> {
@@ -851,46 +1083,14 @@ pub fn make_logical_rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
     }
 }
 
-/// URL passed to `WebViewBuilder::with_url` (wry applies its custom protocol workaround at build time).
-fn resolve_builder_url(logical_url: &str) -> String {
-    let trimmed = logical_url.trim();
-    if is_newtab_url(trimmed) || trimmed.is_empty() {
-        NEWTAB_PROTOCOL_ORIGIN.to_string()
-    } else {
-        trimmed.to_string()
-    }
-}
-
-/// URL passed to `WebView::load_url` on an already-created WebView.
-pub fn resolve_nav_url(logical_url: &str) -> String {
-    let trimmed = logical_url.trim();
-    if is_newtab_url(trimmed) || trimmed.is_empty() {
-        #[cfg(target_os = "windows")]
-        {
-            return "http://brave-ntp.newtab/index.html".to_string();
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            return NEWTAB_PROTOCOL_ORIGIN.to_string();
-        }
-    }
-
+fn ctrl_click_in_progress() -> bool {
     #[cfg(target_os = "windows")]
-    if let Some(rest) = trimmed.strip_prefix("brave-ntp://") {
-        return format!("http://brave-ntp.{rest}");
+    {
+        windows::ctrl_click_in_progress()
     }
-
-    trimmed.to_string()
-}
-
-/// Convert raw WebView URLs (including Windows custom-protocol workaround URLs)
-/// back into clean logical URLs shown in the omnibox and stored in `TabSummary`.
-pub fn display_url(raw_url: &str) -> String {
-    let trimmed = raw_url.trim();
-    if is_newtab_url(trimmed) {
-        NEWTAB_URL.to_string()
-    } else {
-        trimmed.to_string()
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
     }
 }
 
@@ -934,29 +1134,11 @@ pub fn is_chrome_ui_url(url: &str) -> bool {
     }
 }
 
-/// Strictly validates that `url` represents the embedded New Tab Page in any
-/// supported protocol form, rejecting spoofed domains like `brave-ntp.localhost.evil.com`.
+/// Returns `true` for `brave://newtab`, which the browser UI draws itself.
 pub fn is_newtab_url(url: &str) -> bool {
-    let Ok(parsed) = url::Url::parse(url.trim()) else {
-        return false;
-    };
-    let Some(host) = parsed.host_str() else {
-        return false;
-    };
-    if parsed.port().is_some() || !parsed.username().is_empty() || parsed.password().is_some() {
-        return false;
-    }
-    match parsed.scheme() {
-        "brave" => host.eq_ignore_ascii_case("newtab"),
-        "brave-ntp" => {
-            host.eq_ignore_ascii_case("newtab") || host.eq_ignore_ascii_case("localhost")
-        }
-        "http" | "https" => {
-            host.eq_ignore_ascii_case("brave-ntp.newtab")
-                || host.eq_ignore_ascii_case("brave-ntp.localhost")
-        }
-        _ => false,
-    }
+    url.trim()
+        .trim_end_matches('/')
+        .eq_ignore_ascii_case(NEWTAB_URL)
 }
 
 /// Returns `true` for internal UI, New Tab Page, or non-network schemes that
@@ -999,32 +1181,21 @@ mod tests {
     #[test]
     fn maps_newtab_and_internal_urls_cleanly() {
         assert!(is_newtab_url("brave://newtab"));
-        assert!(is_newtab_url("brave-ntp://newtab/index.html"));
-        assert!(is_newtab_url("http://brave-ntp.newtab/index.html"));
+        assert!(is_newtab_url(" BRAVE://newtab/ "));
         assert!(!is_newtab_url("https://brave.com"));
-
-        assert_eq!(display_url("http://brave-ntp.newtab/index.html"), NEWTAB_URL);
-        assert_eq!(display_url("brave-ntp://newtab/index.html"), NEWTAB_URL);
-        assert_eq!(display_url("https://example.com/"), "https://example.com/");
+        assert!(!is_newtab_url("brave://newtab.evil.com"));
 
         assert!(is_internal_or_chrome_url("http://chrome-ui.app/index.html"));
-        assert!(is_internal_or_chrome_url("http://brave-ntp.newtab/newtab.css"));
         assert!(is_internal_or_chrome_url("about:blank"));
         assert!(!is_internal_or_chrome_url("https://example.com"));
 
         assert!(is_wallpaper_route("chrome-ui://app/wallpaper?v=123"));
         assert!(is_wallpaper_route("http://chrome-ui.app/wallpaper"));
         assert!(!is_wallpaper_route("chrome-ui://app/index.html"));
-
-        #[cfg(target_os = "windows")]
-        assert_eq!(
-            resolve_nav_url("brave://newtab"),
-            "http://brave-ntp.newtab/index.html"
-        );
     }
 
     #[test]
-    fn chrome_ui_and_newtab_origin_checks_reject_spoofed_hosts() {
+    fn chrome_ui_origin_check_rejects_spoofed_hosts() {
         assert!(is_chrome_ui_url("chrome-ui://app/index.html"));
         assert!(is_chrome_ui_url("http://chrome-ui.app/index.html"));
         assert!(is_chrome_ui_url("http://chrome-ui.localhost/index.html"));
@@ -1036,23 +1207,40 @@ mod tests {
         assert!(!is_chrome_ui_url("https://example.com/?next=chrome-ui://app/"));
         assert!(!is_chrome_ui_url("javascript:alert(1)"));
 
-        assert!(is_newtab_url("brave://newtab"));
-        assert!(is_newtab_url("brave-ntp://newtab/index.html"));
-        assert!(is_newtab_url("http://brave-ntp.newtab/index.html"));
-        assert!(is_newtab_url("https://brave-ntp.localhost/index.html"));
-        assert!(!is_newtab_url("http://brave-ntp.localhost.evil.com/index.html"));
-        assert!(!is_newtab_url("http://brave-ntp.newtab.evil.com/"));
-        assert!(!is_newtab_url("https://brave-ntp.evil.com/"));
-        assert!(!is_newtab_url("http://brave-ntp.newtab:8080/"));
-
         assert!(!is_internal_or_chrome_url("http://chrome-ui.localhost.evil.com/"));
-        assert!(!is_internal_or_chrome_url("http://brave-ntp.localhost.evil.com/"));
     }
 
     #[test]
-    fn backdrop_colors_match_brave_themes() {
-        assert_eq!(backdrop_for_mode(false), (0x17, 0x17, 0x1F, 255));
-        assert_eq!(backdrop_for_mode(true), (0x24, 0x16, 0x39, 255));
+    fn shortcuts_map_to_commands() {
+        use BrowserShortcut::*;
+        let ctrl = |c: char| match_shortcut(c as u32, true, false, false);
+        let ctrl_shift = |c: char| match_shortcut(c as u32, true, true, false);
+        assert_eq!(ctrl('T'), Some(NewTab));
+        assert_eq!(ctrl_shift('T'), Some(ReopenClosedTab));
+        assert_eq!(ctrl('1'), Some(SelectTab(0)));
+        assert_eq!(ctrl('8'), Some(SelectTab(7)));
+        assert_eq!(ctrl('9'), Some(SelectLastTab));
+        assert_eq!(ctrl('0'), Some(ZoomReset));
+        assert_eq!(ctrl('D'), Some(ToggleBookmark));
+        assert_eq!(ctrl_shift('P'), Some(CommandPalette));
+        assert_eq!(match_shortcut(0x74, false, false, false), Some(Reload));
+        assert_eq!(match_shortcut(0x74, true, false, false), Some(HardReload));
+
+        // Editing keys, plain typing and AltGr (Ctrl+Alt) must reach the page.
+        for c in ['A', 'C', 'V', 'X', 'Z', 'B'] {
+            assert_eq!(ctrl(c), None, "Ctrl+{c}");
+        }
+        assert_eq!(match_shortcut('T' as u32, false, false, false), None);
+        assert_eq!(match_shortcut('T' as u32, true, false, true), None);
+        assert_eq!(match_shortcut('L' as u32, true, false, true), None);
+    }
+
+    #[test]
+    fn private_windows_ignore_the_light_theme() {
+        assert_eq!(PageTheme::from_setting("light").for_window(true), PageTheme::Dark);
+        assert_eq!(PageTheme::from_setting("light").for_window(false), PageTheme::Light);
+        let light_private = Appearance { dark: false, is_private: true };
+        assert_ne!(light_private.page_rgba(), (255, 255, 255, 255));
     }
 
     #[test]

@@ -2,6 +2,38 @@
 
 All notable changes to **brave-rust** are documented in this file.
 
+## [0.3.0] - 2026-12-29
+
+### Redesigned
+- A new interface throughout: toolbar, tabs, panels, menus, settings, new tab page and icon.
+- Tabs sit in a side list that collapses to icons, or across the top if you prefer.
+- Light, dark and system themes with five accent colours. Private windows have their own colours.
+- Menus, suggestions, find and Shields open over the page without moving it.
+
+### Added
+- Command palette (`Ctrl+Shift+P`) for open tabs, commands, bookmarks and history.
+- Reopen closed tabs (`Ctrl+Shift+T`), and reopen the tabs from last time on request or at every start.
+- Drag to reorder tabs, plus a tab menu to pin, mute, duplicate, copy the address, or close other tabs.
+- Middle-click or `Ctrl`-click opens links in a background tab.
+- Address bar suggests open tabs and completes site names.
+- Find in page shows the number of matches.
+- New tab page lists the pages you visit often.
+- Remove single history entries. Custom search addresses.
+- Shortcuts for bookmarks, history, muting, the sidebar, and jumping to a tab by number.
+
+### Faster
+- First paint about 45% sooner (861 ms to 461 ms on the test PC): filter lists now load in the background, and no page request goes out until they are ready.
+- About 125 MB less private memory with one new tab open.
+- Interface updates are sent in batches instead of one by one.
+
+### Fixed
+- Private windows opened blank with current WebView2 versions.
+- WebView2's own PDF and clipboard components no longer appear as extensions.
+
+### Changed
+- The lion artwork is replaced by an original mark. The glass effects and the old wallpapers are gone; saved choices move to the closest new one.
+- The program file is about a third larger, because the filter engine is compiled for speed.
+
 ## [0.2.0] - 2026-12-18
 
 ### Added

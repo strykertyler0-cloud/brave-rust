@@ -7,9 +7,9 @@ pub mod updater;
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::net::IpAddr;
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
 
 use adblock::request::Request;
 use adblock::Engine;
@@ -53,11 +53,40 @@ impl BlockDecision {
     }
 }
 
+/// One-shot latch that opens once the filter engine has been loaded.
+#[derive(Default)]
+struct ReadyLatch {
+    open: AtomicBool,
+    lock: Mutex<bool>,
+    signal: Condvar,
+}
+
+impl ReadyLatch {
+    fn open(&self) {
+        if let Ok(mut guard) = self.lock.lock() {
+            *guard = true;
+        }
+        self.open.store(true, Ordering::Release);
+        self.signal.notify_all();
+    }
+
+    #[inline]
+    fn wait(&self) {
+        if self.open.load(Ordering::Acquire) {
+            return;
+        }
+        if let Ok(guard) = self.lock.lock() {
+            let _guard = self.signal.wait_while(guard, |ready| !*ready);
+        }
+    }
+}
+
 /// Thread-safe Brave Shields filter engine with atomic snapshot swapping and
 /// per-domain exception tracking.
 #[derive(Clone)]
 pub struct ShieldsEngine {
     engine: Arc<RwLock<Engine>>,
+    ready: Arc<ReadyLatch>,
     /// Global default for whether Shields is enabled on sites without an explicit override.
     default_enabled: Arc<AtomicBool>,
     /// Fast atomic flag avoiding `exceptions` lock acquisition when no site exceptions exist.
@@ -82,11 +111,30 @@ impl ShieldsEngine {
         Self::from_engine(engine)
     }
 
-    /// Fast startup loader: deserializes `cache_path` (`adblock.dat`) if present
-    /// and valid, otherwise falls back to compiling the offline bundled rules.
-    pub fn load_or_bundled(cache_path: &Path) -> Self {
-        let engine = updater::load_engine_or_bundled(cache_path);
-        Self::from_engine(engine)
+    /// Load the engine on a background thread so the window can appear first, then
+    /// refresh the filter lists if they are stale. The first request check waits
+    /// until the engine is ready, so nothing is ever let through unfiltered.
+    pub fn load_in_background(cache_path: PathBuf) -> Self {
+        let shields = Self {
+            ready: Arc::default(),
+            ..Self::from_engine(Engine::default())
+        };
+        let worker = shields.clone();
+        let spawned = std::thread::Builder::new()
+            .name("shields-loader".to_string())
+            .spawn({
+                let cache_path = cache_path.clone();
+                move || {
+                    worker.swap_engine(updater::load_engine_or_bundled(&cache_path));
+                    worker.ready.open();
+                    updater::refresh_if_stale(&cache_path, &worker);
+                }
+            });
+        if spawned.is_err() {
+            shields.swap_engine(updater::load_engine_or_bundled(&cache_path));
+            shields.ready.open();
+        }
+        shields
     }
 
     /// Build an engine from custom filter lines (useful for tests).
@@ -101,8 +149,11 @@ impl ShieldsEngine {
 
     fn from_engine(engine: Engine) -> Self {
         updater::apply_low_ram_policy(&engine);
+        let ready = ReadyLatch::default();
+        ready.open();
         Self {
             engine: Arc::new(RwLock::new(engine)),
+            ready: Arc::new(ready),
             default_enabled: Arc::new(AtomicBool::new(true)),
             has_exceptions: Arc::new(AtomicBool::new(false)),
             exceptions: Arc::new(RwLock::new(HashSet::new())),
@@ -231,12 +282,14 @@ impl ShieldsEngine {
         method: &str,
     ) -> BlockDecision {
         // Zero-alloc pre-filter BEFORE acquiring any lock: immediately bypass
-        // internal schemes (`chrome-ui://`, `brave-ntp://`, `brave://`, `about:`,
+        // internal schemes (`chrome-ui://`, `brave://`, `about:`,
         // `data:`, `blob:`, `file://`, `javascript:`), CORS preflight (`OPTIONS`)
         // requests, and any non-HTTP(S) URL.
         if method.eq_ignore_ascii_case("options") || !is_http_or_https(url) {
             return BlockDecision::allow();
         }
+
+        self.ready.wait();
 
         // Respect global default + per-site Shields toggle (keyed on page/source
         // domain, or target domain when source_url is absent). The exceptions
@@ -739,7 +792,7 @@ mod tests {
         let cache_path = tmp_dir.join("adblock.dat");
 
         std::fs::write(&cache_path, &bytes).expect("write cache file");
-        let reloaded = ShieldsEngine::load_or_bundled(&cache_path);
+        let reloaded = ShieldsEngine::from_engine(updater::load_engine_or_bundled(&cache_path));
 
         let _ = std::fs::remove_file(&cache_path);
         let _ = std::fs::remove_dir(&tmp_dir);
@@ -868,7 +921,7 @@ mod tests {
         for url in [
             "chrome-ui://app/index.html",
             "CHROME-UI://app/chrome.js",
-            "brave-ntp://newtab/index.html",
+            "chrome-ui://app/index.html",
             "brave://newtab",
             "about:blank",
             "data:text/html,<h1>hi</h1>",
