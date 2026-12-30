@@ -23,37 +23,6 @@ pub enum BlockKind {
     Tracker,
 }
 
-/// Decision returned by [`ShieldsEngine::check_request`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BlockDecision {
-    pub blocked: bool,
-    pub kind: Option<BlockKind>,
-    pub matched_filter: Option<String>,
-    pub exception: Option<String>,
-}
-
-impl BlockDecision {
-    /// Request is allowed to proceed.
-    pub fn allow() -> Self {
-        Self {
-            blocked: false,
-            kind: None,
-            matched_filter: None,
-            exception: None,
-        }
-    }
-
-    /// Request is blocked by Shields.
-    pub fn block(kind: BlockKind, matched_filter: Option<String>) -> Self {
-        Self {
-            blocked: true,
-            kind: Some(kind),
-            matched_filter,
-            exception: None,
-        }
-    }
-}
-
 /// One-shot latch that opens once the filter engine has been loaded.
 #[derive(Default)]
 struct ReadyLatch {
@@ -106,6 +75,7 @@ impl std::fmt::Debug for ShieldsEngine {
 }
 
 impl ShieldsEngine {
+    #[cfg(test)]
     /// Compile the offline bundled starter rules into a fresh `ShieldsEngine`.
     pub fn new_bundled() -> Self {
         let engine = updater::compile_bundled_engine();
@@ -138,6 +108,7 @@ impl ShieldsEngine {
         shields
     }
 
+    #[cfg(test)]
     /// Build an engine from custom filter lines (useful for tests).
     pub fn from_rules<I, S>(rules: I) -> Self
     where
@@ -248,6 +219,7 @@ impl ShieldsEngine {
         }
     }
 
+    #[cfg(test)]
     /// Serialize the current engine to raw binary bytes for `adblock.dat` caching.
     pub fn serialize_raw(&self) -> Result<Vec<u8>, String> {
         let guard = self
@@ -257,7 +229,17 @@ impl ShieldsEngine {
         updater::serialize_engine(&guard)
     }
 
-    /// Fast hot-path check for a network request.
+    #[cfg(test)]
+    pub fn check_request(
+        &self,
+        url: &str,
+        source_url: &str,
+        request_type: &str,
+    ) -> Option<BlockKind> {
+        self.check_request_as(url, source_url, request_type, "get")
+    }
+
+    /// Whether a request is to be blocked, and as what. Runs for every request.
     ///
     /// - `url`: Target resource URL.
     /// - `source_url`: Page / document URL initiating the request (may be empty
@@ -265,29 +247,19 @@ impl ShieldsEngine {
     /// - `request_type`: Resource type string understood by `adblock-rust`
     ///   (e.g. `"script"`, `"image"`, `"xmlhttprequest"`, `"subdocument"`,
     ///   `"document"`, `"stylesheet"`, `"font"`, `"media"`, `"other"`).
-    pub fn check_request(
-        &self,
-        url: &str,
-        source_url: &str,
-        request_type: &str,
-    ) -> BlockDecision {
-        self.check_request_with_method(url, source_url, request_type, "get")
-    }
-
-    /// Variant of [`Self::check_request`] accepting an explicit HTTP method (e.g. `"get"`, `"post"`).
-    pub fn check_request_with_method(
+    pub fn check_request_as(
         &self,
         url: &str,
         source_url: &str,
         request_type: &str,
         method: &str,
-    ) -> BlockDecision {
+    ) -> Option<BlockKind> {
         // Zero-alloc pre-filter BEFORE acquiring any lock: immediately bypass
         // internal schemes (`chrome-ui://`, `brave://`, `about:`,
         // `data:`, `blob:`, `file://`, `javascript:`), CORS preflight (`OPTIONS`)
         // requests, and any non-HTTP(S) URL.
         if method.eq_ignore_ascii_case("options") || !is_http_or_https(url) {
-            return BlockDecision::allow();
+            return None;
         }
 
         self.ready.wait();
@@ -301,7 +273,7 @@ impl ShieldsEngine {
             url
         };
         if !self.is_shields_enabled_for(site_ref) {
-            return BlockDecision::allow();
+            return None;
         }
 
         let effective_source = if source_url.is_empty() { url } else { source_url };
@@ -310,50 +282,27 @@ impl ShieldsEngine {
         // Widevine license & audio CDN) so previously cached `adblock.dat` snapshots
         // never break media playback while actual ads/trackers remain blocked.
         if is_essential_media_playback_request(url, effective_source) {
-            return BlockDecision::allow();
+            return None;
         }
 
         let Ok(request) = Request::new(url, effective_source, request_type, method) else {
-            return BlockDecision::allow();
+            return None;
         };
 
         let result = {
             let Ok(engine) = self.engine.read() else {
-                return BlockDecision::allow();
+                return None;
             };
             engine.check_network_request(&request)
         };
 
-        let blocked = result.should_block();
-        let matched_filter = result
-            .filter
-            .as_ref()
-            .map(|info| info.raw_line.clone().unwrap_or_else(|| info.to_string()));
-        let exception = result
-            .exception
-            .as_ref()
-            .map(|info| info.raw_line.clone().unwrap_or_else(|| info.to_string()));
-
-        if blocked {
-            let kind = if bundled_rules::is_likely_tracker_url(url) {
+        result.should_block().then(|| {
+            if bundled_rules::is_likely_tracker_url(url) {
                 BlockKind::Tracker
             } else {
                 BlockKind::Ad
-            };
-            BlockDecision {
-                blocked: true,
-                kind: Some(kind),
-                matched_filter,
-                exception,
             }
-        } else {
-            BlockDecision {
-                blocked: false,
-                kind: None,
-                matched_filter,
-                exception,
-            }
-        }
+        })
     }
 }
 
@@ -662,39 +611,39 @@ mod tests {
             "https://news.ycombinator.com/",
             "script",
         );
-        assert!(ad.blocked, "expected ad script to be blocked: {ad:?}");
-        assert_eq!(ad.kind, Some(BlockKind::Ad));
+        assert!(ad.is_some(), "expected ad script to be blocked: {ad:?}");
+        assert_eq!(ad, Some(BlockKind::Ad));
 
         let doubleclick = shields.check_request(
             "https://ad.doubleclick.net/ddm/ad/N1234.site/B5678",
             "https://example.com/article",
             "image",
         );
-        assert!(doubleclick.blocked);
-        assert_eq!(doubleclick.kind, Some(BlockKind::Ad));
+        assert!(doubleclick.is_some());
+        assert_eq!(doubleclick, Some(BlockKind::Ad));
 
         let tracker = shields.check_request(
             "https://www.google-analytics.com/analytics.js",
             "https://example.com/",
             "script",
         );
-        assert!(tracker.blocked, "expected tracker script to be blocked: {tracker:?}");
-        assert_eq!(tracker.kind, Some(BlockKind::Tracker));
+        assert!(tracker.is_some(), "expected tracker script to be blocked: {tracker:?}");
+        assert_eq!(tracker, Some(BlockKind::Tracker));
 
         let fb_pixel = shields.check_request(
             "https://connect.facebook.net/en_US/fbevents.js",
             "https://shop.example.com/",
             "script",
         );
-        assert!(fb_pixel.blocked);
-        assert_eq!(fb_pixel.kind, Some(BlockKind::Tracker));
+        assert!(fb_pixel.is_some());
+        assert_eq!(fb_pixel, Some(BlockKind::Tracker));
 
         let taboola = shields.check_request(
             "https://cdn.taboola.com/libtrc/publisher/loader.js",
             "https://blog.example.com/",
             "script",
         );
-        assert!(taboola.blocked);
+        assert!(taboola.is_some());
     }
 
     #[test]
@@ -706,21 +655,21 @@ mod tests {
             "https://www.rust-lang.org/",
             "document",
         );
-        assert!(!doc.blocked);
+        assert!(!doc.is_some());
 
         let img = shields.check_request(
             "https://github.githubassets.com/images/modules/logos_page/GitHub-Mark.png",
             "https://github.com/rust-lang/rust",
             "image",
         );
-        assert!(!img.blocked);
+        assert!(!img.is_some());
 
         let internal = shields.check_request(
             "brave://newtab",
             "brave://newtab",
             "document",
         );
-        assert!(!internal.blocked);
+        assert!(!internal.is_some());
     }
 
     #[test]
@@ -731,24 +680,24 @@ mod tests {
 
         // Enabled by default -> blocked.
         assert!(shields.is_shields_enabled_for(page_url));
-        assert!(shields.check_request(ad_url, page_url, "image").blocked);
+        assert!(shields.check_request(ad_url, page_url, "image").is_some());
 
         // Disable shields for example.com -> bypassed.
         shields.set_site_shields(page_url, false);
         assert!(!shields.is_shields_enabled_for("example.com"));
-        assert!(!shields.check_request(ad_url, page_url, "image").blocked);
+        assert!(!shields.check_request(ad_url, page_url, "image").is_some());
 
         // Other sites remain protected.
         assert!(
             shields
                 .check_request(ad_url, "https://other-site.org/", "image")
-                .blocked
+                .is_some()
         );
 
         // Re-enable shields for example.com -> blocked again.
         shields.set_site_shields("example.com", true);
         assert!(shields.is_shields_enabled_for(page_url));
-        assert!(shields.check_request(ad_url, page_url, "image").blocked);
+        assert!(shields.check_request(ad_url, page_url, "image").is_some());
     }
 
     #[test]
@@ -805,12 +754,12 @@ mod tests {
                     "https://example.com/",
                     "script"
                 )
-                .blocked
+                .is_some()
         );
         assert!(
             !reloaded
                 .check_request("https://example.com/main.js", "https://example.com/", "script")
-                .blocked
+                .is_some()
         );
     }
 
@@ -845,38 +794,38 @@ mod tests {
 
         for engine in [&bundled, &legacy_strict] {
             for url in allowed_urls {
-                let decision = engine.check_request_with_method(url, page, "xmlhttprequest", "post");
+                let decision = engine.check_request_as(url, page, "xmlhttprequest", "post");
                 assert!(
-                    !decision.blocked,
+                    !decision.is_some(),
                     "expected Spotify playback/DRM URL to be allowed: {url} -> {decision:?}"
                 );
             }
 
             // CORS preflight OPTIONS must NEVER be blocked even for blocked hosts.
-            let preflight = engine.check_request_with_method(
+            let preflight = engine.check_request_as(
                 "https://adeventtracker.spotify.com/v1/event",
                 page,
                 "xmlhttprequest",
                 "OPTIONS",
             );
-            assert!(!preflight.blocked, "OPTIONS preflight must never be blocked");
+            assert!(!preflight.is_some(), "OPTIONS preflight must never be blocked");
 
             // Actual ads & trackers on Spotify remain blocked.
-            let ad_doubleclick = engine.check_request_with_method(
+            let ad_doubleclick = engine.check_request_as(
                 "https://ad.doubleclick.net/ddm/ad/spotify-banner",
                 page,
                 "image",
                 "get",
             );
-            assert!(ad_doubleclick.blocked, "doubleclick ad must remain blocked");
+            assert!(ad_doubleclick.is_some(), "doubleclick ad must remain blocked");
 
-            let ad_tracker = engine.check_request_with_method(
+            let ad_tracker = engine.check_request_as(
                 "https://adeventtracker.spotify.com/v1/event",
                 page,
                 "xmlhttprequest",
                 "post",
             );
-            assert!(ad_tracker.blocked, "adeventtracker must remain blocked");
+            assert!(ad_tracker.is_some(), "adeventtracker must remain blocked");
         }
     }
 
@@ -886,12 +835,12 @@ mod tests {
         assert!(
             shields
                 .check_request("https://ads-a.example/x.js", "https://site.example/", "script")
-                .blocked
+                .is_some()
         );
         assert!(
             !shields
                 .check_request("https://ads-b.example/x.js", "https://site.example/", "script")
-                .blocked
+                .is_some()
         );
 
         let replacement = updater::compile_rules(["||ads-b.example^"]);
@@ -899,19 +848,19 @@ mod tests {
         assert!(
             !shields
                 .check_request("https://ads-a.example/x.js", "https://site.example/", "script")
-                .blocked
+                .is_some()
         );
         assert!(
             shields
                 .check_request("https://ads-b.example/x.js", "https://site.example/", "script")
-                .blocked
+                .is_some()
         );
 
         shields.set_default_enabled(false);
         assert!(
             !shields
                 .check_request("https://ads-b.example/x.js", "https://site.example/", "script")
-                .blocked
+                .is_some()
         );
     }
 
@@ -934,7 +883,7 @@ mod tests {
         ] {
             assert!(!is_http_or_https(url), "expected non-http(s): {url}");
             assert!(
-                !shields.check_request(url, "https://example.com/", "document").blocked,
+                !shields.check_request(url, "https://example.com/", "document").is_some(),
                 "non-http(s) URL must bypass shields: {url}"
             );
         }

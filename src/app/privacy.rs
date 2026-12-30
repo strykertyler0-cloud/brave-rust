@@ -116,7 +116,7 @@ impl BrowserApp {
             let done = self.then(|app, found: Vec<crate::types::SitePermission>| {
                 for p in found {
                     app.guard.set_permission(&p.origin, &p.kind, Some(p.allowed), false);
-                    let _ = app.storage.set_site_permission(&p.origin, &p.kind, Some(p.allowed));
+                    app.stored(app.storage.set_site_permission(&p.origin, &p.kind, Some(p.allowed)));
                 }
             });
             win.chrome.take_engine_permissions(done);
@@ -128,13 +128,13 @@ impl BrowserApp {
         self.shields.set_site_shields(domain, enabled);
         self.apply_start_scripts();
         if !self.is_private(window_id) {
-            let _ = self.storage.set_site_shields(domain, enabled);
+            self.stored(self.storage.set_site_shields(domain, enabled));
         }
         let affected = self
             .windows
             .get(&window_id)
             .and_then(|w| w.tabs.active_tab())
-            .and_then(|t| config::extract_domain(&t.url))
+            .and_then(|t| shields::extract_domain(&t.url))
             .is_some_and(|d| d.eq_ignore_ascii_case(domain));
         if affected {
             self.reload(window_id, false);
@@ -174,9 +174,10 @@ impl BrowserApp {
         cache: bool,
         cookies: bool,
     ) {
+        let mut is_history_gone = true;
         if history && !self.is_private(window_id) {
-            let _ = self.storage.clear_history();
-            self.forget_sessions();
+            is_history_gone = self.stored(self.storage.clear_history());
+            is_history_gone &= self.forget_sessions();
             self.push_history(window_id, None, 100);
         }
         let chosen = [(history, "history"), (cache, "cache"), (cookies, "cookies")];
@@ -188,7 +189,8 @@ impl BrowserApp {
         let cleared = format!("Deleted {}", names.join(", "));
         let done = self.then(move |app, result: Result<(), String>| {
             let message = match result {
-                Ok(()) => cleared,
+                Ok(()) if is_history_gone => cleared,
+                Ok(()) => "The history could not be deleted".to_string(),
                 Err(e) => format!("Not everything could be deleted ({e})"),
             };
             app.emit_to(window_id, &UiEvent::BrowsingDataCleared { message });

@@ -248,7 +248,7 @@ impl BrowserApp {
             ext.enabled = true;
             let old = self.extensions.installed.iter().find(|e| e.id == ext.id);
             if let Some(old) = old.and_then(|e| e.path.clone()).filter(|old| *old != path) {
-                let _ = self.storage.remove_unpacked_extension(&old);
+                self.stored(self.storage.remove_unpacked_extension(&old));
                 self.delete_package(&old);
             }
         }
@@ -369,8 +369,8 @@ impl BrowserApp {
         }
         if let Some(ext) = self.extensions.installed.iter_mut().find(|e| e.id == id) {
             ext.enabled = enabled;
-            if let Some(path) = &ext.path {
-                let _ = self.storage.set_unpacked_extension_enabled(path, enabled);
+            if let Some(path) = ext.path.clone() {
+                self.stored(self.storage.set_unpacked_extension_enabled(&path, enabled));
             }
         }
         self.set_enabled(id.to_string(), enabled);
@@ -385,7 +385,7 @@ impl BrowserApp {
         let index = self.extensions.installed.iter().position(|e| e.id == id);
         if let Some(ext) = index.map(|i| self.extensions.installed.remove(i)) {
             if let Some(path) = ext.path {
-                let _ = self.storage.remove_unpacked_extension(&path);
+                self.stored(self.storage.remove_unpacked_extension(&path));
                 self.delete_package(&path);
             }
         }

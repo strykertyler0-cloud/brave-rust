@@ -2,6 +2,15 @@
 
 All notable changes to **brave-rust** are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- If a bookmark, password, history or permission change cannot be written to disk, the browser now says so. Before, it failed without a word, and "Deleted history" could show when nothing was deleted.
+
+### Under the hood
+- The ad and tracker check no longer builds two descriptions per web request that nothing read.
+- The memory saver is simpler, one duplicate address parser is gone, and code nothing used was removed. The compiler now points out unused code by itself.
+
 ## [0.5.0] - 2026-12-30
 
 ### Tabs

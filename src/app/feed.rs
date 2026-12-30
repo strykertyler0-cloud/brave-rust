@@ -78,6 +78,7 @@ impl BrowserApp {
         let pending = std::mem::take(&mut self.pending_stats);
         self.pending_stats.is_scheduled = is_scheduled;
         if pending.ads + pending.trackers + pending.upgrades > 0 {
+            // Only counters, and this runs often: not worth a message.
             let _ = self
                 .storage
                 .increment_stats(pending.ads, pending.trackers, pending.upgrades);
@@ -147,7 +148,7 @@ impl BrowserApp {
         };
         let domain = match tab.is_internal() {
             true => String::new(),
-            false => config::extract_domain(&tab.url).unwrap_or_default(),
+            false => shields::extract_domain(&tab.url).unwrap_or_default(),
         };
         let site_enabled = if domain.is_empty() {
             self.shields.default_enabled()
@@ -209,11 +210,11 @@ impl BrowserApp {
             return;
         };
         if !win.is_private && !tab.is_internal() {
-            let _ = if self.is_bookmarked(&tab.url) {
+            self.stored(if self.is_bookmarked(&tab.url) {
                 self.storage.remove_bookmark_by_url(&tab.url).map(drop)
             } else {
                 self.storage.add_bookmark(&tab.title, &tab.url, None).map(drop)
-            };
+            });
         }
         self.bookmarks_changed(window_id);
     }

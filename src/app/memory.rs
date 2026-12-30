@@ -93,7 +93,7 @@ impl BrowserApp {
 
     pub(super) fn sleep_inactive_tabs(&mut self) {
         let tabs = self.tab_activities();
-        let actions = self.memory_saver.force_unload_inactive(&tabs);
+        let actions = MemorySaver::unload_all(&tabs);
         self.put_to_sleep(&actions);
         webview::trim_process_tree_memory();
         self.push_memory();

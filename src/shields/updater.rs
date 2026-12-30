@@ -42,6 +42,7 @@ fn network_only_parse_options() -> ParseOptions {
     }
 }
 
+#[cfg(test)]
 /// Compile an iterator of Adblock filter lines into an `adblock::Engine`.
 pub fn compile_rules<I, S>(lines: I) -> Engine
 where
@@ -307,7 +308,7 @@ mod tests {
             "https://example.com/",
             "image",
         );
-        assert!(decision.blocked);
+        assert!(decision.is_some());
 
         let _ = fs::remove_dir_all(&tmp_dir);
     }

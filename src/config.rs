@@ -530,12 +530,6 @@ fn looks_like_host(input: &str) -> bool {
     })
 }
 
-/// Extract lowercase host/domain from a URL string (used for per-site Shields rules).
-pub fn extract_domain(url_str: &str) -> Option<String> {
-    let parsed = Url::parse(url_str).ok()?;
-    parsed.host_str().map(|h| h.to_ascii_lowercase())
-}
-
 /// The 48x48 RGBA window icon.
 pub fn app_icon_rgba() -> (Vec<u8>, u32, u32) {
     let size = 48u32;
@@ -661,15 +655,6 @@ mod tests {
             ),
             "https://kagi.com/search?q=rust"
         );
-    }
-
-    #[test]
-    fn extract_domain_lowercases_host() {
-        assert_eq!(
-            extract_domain("https://Sub.Example.COM/path?a=1"),
-            Some("sub.example.com".to_string())
-        );
-        assert_eq!(extract_domain("not a url"), None);
     }
 
     #[test]

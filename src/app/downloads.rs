@@ -396,7 +396,7 @@ impl BrowserApp {
             DownloadAction::Show => webview::open_download_folder(&path.display().to_string()),
             DownloadAction::Remove if !is_open(state) => {
                 self.downloads.list.retain(|e| e.item.id != id);
-                let _ = self.storage.delete_download(id);
+                self.stored(self.storage.delete_download(id));
             }
             _ => {}
         }
@@ -457,7 +457,7 @@ impl BrowserApp {
             PageEvent::DownloadOffered(offer) => {
                 if let Some(old) = fetcher.replaces.take() {
                     self.downloads.list.retain(|e| e.item.id != old);
-                    let _ = self.storage.delete_download(old);
+                    self.stored(self.storage.delete_download(old));
                 }
                 self.downloads.sources.insert(offer.id, tab_id);
                 self.download_offered(window_id, offer);
@@ -560,7 +560,7 @@ impl BrowserApp {
             keep
         });
         for id in gone.into_iter().filter(|_| !is_private) {
-            let _ = self.storage.delete_download(id);
+            self.stored(self.storage.delete_download(id));
         }
         self.push_downloads();
     }

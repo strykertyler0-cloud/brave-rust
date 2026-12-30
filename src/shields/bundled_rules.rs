@@ -258,11 +258,6 @@ pub const TRACKER_HOST_HINTS: &[&str] = &[
     "pendo.io",
 ];
 
-/// Return the bundled starter filter lines as an iterator.
-pub fn bundled_rule_lines() -> impl Iterator<Item = &'static str> {
-    BUNDLED_RULES.lines()
-}
-
 /// Heuristic classification of a blocked URL as a tracker (true) vs ad (false).
 ///
 /// Zero-allocation ASCII case-insensitive scan so the hot path never allocates

@@ -65,7 +65,6 @@ use wry::{MemoryUsageLevel, WebView, WebViewExtWindows};
 
 use super::{is_internal_or_chrome_url, Appearance, PageEvent, PopupEvent, ZOrder};
 use crate::guard::Guard;
-use crate::shields::BlockKind;
 use crate::shortcuts::{BrowserShortcut, Keymap};
 use crate::types::OverlayRect;
 
@@ -1084,17 +1083,16 @@ pub fn attach_shields_hook(webview: &WebView, guard: Guard, report: Rc<dyn Fn(Pa
             let _ = args.ResourceContext(&mut ctx);
             let request_type = map_resource_context(ctx);
 
-            let decision =
-                guard
-                    .shields()
-                    .check_request_with_method(&uri, &source_url, request_type, &method);
-            if decision.blocked {
+            let blocked = guard
+                .shields()
+                .check_request_as(&uri, &source_url, request_type, &method);
+            if let Some(kind) = blocked {
                 let reason = HSTRING::from("No Content");
                 let headers = HSTRING::from("Content-Type: text/plain\r\n");
                 if let Ok(resp) = env.CreateWebResourceResponse(None, 204, &reason, &headers) {
                     let _ = args.SetResponse(&resp);
                 }
-                report(PageEvent::Blocked(decision.kind.unwrap_or(BlockKind::Ad)));
+                report(PageEvent::Blocked(kind));
             } else if guard.sends_gpc() {
                 if let Ok(headers) = request.Headers() {
                     let _ = headers.SetHeader(windows_core::w!("Sec-GPC"), windows_core::w!("1"));

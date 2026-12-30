@@ -317,18 +317,6 @@ pub struct ShieldStats {
     pub https_upgrades: u64,
 }
 
-impl ShieldStats {
-    /// Conservative Brave-style estimate: ~40 KB saved per blocked ad/tracker request.
-    pub fn estimated_bandwidth_saved_bytes(&self) -> u64 {
-        self.total_blocked.saturating_mul(40 * 1024)
-    }
-
-    /// Conservative Brave-style estimate: ~50 ms saved per blocked ad/tracker request.
-    pub fn estimated_time_saved_ms(&self) -> u64 {
-        self.total_blocked.saturating_mul(50)
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SidePanelKind {

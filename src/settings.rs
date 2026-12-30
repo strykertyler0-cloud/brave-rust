@@ -325,20 +325,6 @@ pub enum SearchEngine {
     Custom(String),
 }
 
-impl SearchEngine {
-    pub fn display_name(&self) -> &str {
-        match self {
-            SearchEngine::Brave => "Brave Search",
-            SearchEngine::DuckDuckGo => "DuckDuckGo",
-            SearchEngine::Google => "Google",
-            SearchEngine::Bing => "Bing",
-            SearchEngine::Ecosia => "Ecosia",
-            SearchEngine::Startpage => "Startpage",
-            SearchEngine::Custom(_) => "Custom",
-        }
-    }
-}
-
 fn default_wallpaper_preset() -> String {
     "dusk".to_string()
 }

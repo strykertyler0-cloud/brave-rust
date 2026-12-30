@@ -66,7 +66,7 @@ impl BrowserApp {
         let tab_id = self.alloc_tab_id();
         let title = match webview::builtin_page_title(&url) {
             Some(title) => title.to_string(),
-            None => config::extract_domain(&url).unwrap_or_else(|| url.clone()),
+            None => shields::extract_domain(&url).unwrap_or_else(|| url.clone()),
         };
         let win = self.windows.get_mut(&window_id)?;
         win.tabs.insert(TabState::new(tab_id, url, title), index);
@@ -119,7 +119,7 @@ impl BrowserApp {
     ) {
         let tab_id = self.alloc_tab_id();
         view.tab.set(tab_id);
-        let title = config::extract_domain(&url).unwrap_or_else(|| "New Tab".to_string());
+        let title = shields::extract_domain(&url).unwrap_or_else(|| "New Tab".to_string());
         let mut tab = TabState::new(tab_id, url, title);
         tab.is_loading = true;
         tab.view = Some(view);
@@ -691,17 +691,18 @@ impl BrowserApp {
         }
     }
 
-    /// Drop everything that could bring visited pages back.
-    pub(super) fn forget_sessions(&mut self) {
+    /// Drop everything that could bring visited pages back. `false` if some is left.
+    pub(super) fn forget_sessions(&mut self) -> bool {
         self.previous_session.clear();
         for win in self.windows.values_mut() {
             win.closed_tabs.clear();
         }
-        let _ = self.storage.clear_session();
+        let is_gone = self.stored(self.storage.clear_session());
         for id in self.window_ids() {
             self.push_ntp_data(id);
             self.push_tab_history(id);
         }
+        is_gone
     }
 
     /// Save the open tabs under a name.

@@ -1,50 +1,15 @@
-//! Hybrid Pintar Tab Sleeping policy (`MemorySaver`).
+//! When background tabs pause, and when they give their memory back. This only decides;
+//! `app/memory.rs` carries it out.
 //!
-//! Pure scheduling/policy engine with zero Win32/WebView2 coupling so `app.rs`
-//! can drive it cleanly from a periodic timer tick:
-//! - Active tabs, audible tabs, pinned tabs, and internal (`brave://`) tabs are
-//!   never slept.
-//! - Internal (`brave://newtab`, etc.) tabs hold zero Content WebViews and do
-//!   not count against the live content WebView cap.
-//! - Background tabs idle for > 5 minutes transition `Active -> Suspended`
-//!   (corresponding to WebView2 `TrySuspend`, preserving DOM/scroll state).
-//! - Background tabs idle for > 1 hour, OR least-recently-used
-//!   background tabs when total live content tabs exceed 12, transition to
-//!   `Unloaded` (full WebView teardown = 0 MB while retaining URL/title metadata).
-//! - [`MemorySaver::force_unload_inactive`] enables one-click "Free RAM Now".
+//! A paused tab keeps its page and stops running. An unloaded one keeps its address and
+//! title. Tabs on screen, pinned, playing sound or built in are left alone.
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use crate::types::{AppSettings, TabId, TabSleepState};
 
-/// Default idle duration before suspending a background tab.
-pub const DEFAULT_SUSPEND_AFTER: Duration = Duration::from_secs(5 * 60);
-
-/// Default idle duration before fully unloading a background tab.
-pub const DEFAULT_UNLOAD_AFTER: Duration = Duration::from_secs(60 * 60);
-
-/// Default maximum number of live (non-unloaded) content WebView tabs before LRU eviction kicks in.
-pub const DEFAULT_MAX_LIVE_TABS: usize = 12;
-
-/// Configuration thresholds for [`MemorySaver`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MemorySaverConfig {
-    pub suspend_after: Duration,
-    pub unload_after: Duration,
-    pub max_live_tabs: usize,
-}
-
-impl Default for MemorySaverConfig {
-    fn default() -> Self {
-        Self {
-            suspend_after: DEFAULT_SUSPEND_AFTER,
-            unload_after: DEFAULT_UNLOAD_AFTER,
-            max_live_tabs: DEFAULT_MAX_LIVE_TABS,
-        }
-    }
-}
-
-/// Snapshot of a single tab's activity and state passed into [`MemorySaver::evaluate`].
+/// What is known about a tab when deciding.
 #[derive(Debug, Clone)]
 pub struct TabActivity {
     pub id: TabId,
@@ -56,217 +21,80 @@ pub struct TabActivity {
     pub is_pinned: bool,
 }
 
-/// Action recommended by [`MemorySaver::evaluate`] for `app.rs` to execute.
+impl TabActivity {
+    /// Built-in pages have no page view of their own.
+    fn is_loaded(&self) -> bool {
+        self.state != TabSleepState::Unloaded && !is_internal_url(&self.url)
+    }
+
+    fn may_sleep(&self) -> bool {
+        !(self.is_active || self.is_audible || self.is_pinned)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SleepAction {
-    /// Soft-suspend the tab's WebView (e.g. WebView2 `TrySuspend`).
     Suspend(TabId),
-    /// Fully tear down the tab's WebView while keeping tab metadata in memory.
     Unload(TabId),
 }
 
-/// Stateless/configurable Hybrid Pintar tab-sleeping scheduler.
 #[derive(Debug, Clone)]
 pub struct MemorySaver {
-    config: MemorySaverConfig,
-    enabled: bool,
-}
-
-impl Default for MemorySaver {
-    fn default() -> Self {
-        Self::new()
-    }
+    is_enabled: bool,
+    suspend_after: Duration,
+    unload_after: Duration,
+    max_loaded: usize,
 }
 
 impl MemorySaver {
-    /// Create a new `MemorySaver` with the aggressive-smart Hybrid Pintar
-    /// thresholds (60s suspend, 5m unload, max 4 live content WebViews).
-    pub fn new() -> Self {
-        Self {
-            config: MemorySaverConfig::default(),
-            enabled: true,
-        }
-    }
-
-    /// Create a `MemorySaver` with custom thresholds.
-    pub fn with_config(config: MemorySaverConfig) -> Self {
-        Self {
-            config,
-            enabled: true,
-        }
-    }
-
-    /// Create a `MemorySaver` initialized from persisted [`AppSettings`].
     pub fn from_settings(settings: &AppSettings) -> Self {
-        let mut saver = Self::new();
-        saver.apply_settings(settings);
-        saver
-    }
-
-    /// Synchronize thresholds and enabled state from [`AppSettings`].
-    pub fn apply_settings(&mut self, settings: &AppSettings) {
-        self.enabled = settings.memory_saver_enabled;
-        self.config = MemorySaverConfig {
+        Self {
+            is_enabled: settings.memory_saver_enabled,
             suspend_after: Duration::from_secs(settings.suspend_after_secs),
             unload_after: Duration::from_secs(settings.unload_after_secs),
-            max_live_tabs: settings.max_loaded_tabs.max(1),
-        };
-    }
-
-    pub fn config(&self) -> MemorySaverConfig {
-        self.config
-    }
-
-    pub fn set_config(&mut self, config: MemorySaverConfig) {
-        self.config = config;
-    }
-
-    pub fn is_enabled(&self) -> bool {
-        self.enabled
-    }
-
-    pub fn set_enabled(&mut self, enabled: bool) {
-        self.enabled = enabled;
-    }
-
-    /// Returns `true` if a tab is exempt from both suspension and unloading.
-    pub fn is_protected(tab: &TabActivity) -> bool {
-        tab.is_active || tab.is_audible || tab.is_pinned || is_internal_url(&tab.url)
-    }
-
-    /// Count `(active, suspended, unloaded)` tabs across `tabs`.
-    pub fn count_states(tabs: &[TabActivity]) -> (u32, u32, u32) {
-        let mut active = 0u32;
-        let mut suspended = 0u32;
-        let mut unloaded = 0u32;
-        for tab in tabs {
-            match tab.state {
-                TabSleepState::Active => active += 1,
-                TabSleepState::Suspended => suspended += 1,
-                TabSleepState::Unloaded => unloaded += 1,
-            }
+            max_loaded: settings.max_loaded_tabs.max(1),
         }
-        (active, suspended, unloaded)
     }
 
-    /// Immediately unload every inactive, unprotected background tab currently
-    /// `Active` or `Suspended` (powers the one-click "Free RAM Now" button).
-    ///
-    /// Runs even when automatic timed sleeping is disabled, while still
-    /// protecting active, audible, pinned, and internal (`brave://`) tabs.
-    /// Zero allocations when no tabs qualify.
-    pub fn force_unload_inactive(&self, tabs: &[TabActivity]) -> Vec<SleepAction> {
-        let count = tabs
+    /// Every background tab, whatever the settings say: the user asked for it.
+    pub fn unload_all(tabs: &[TabActivity]) -> Vec<SleepAction> {
+        tabs.iter()
+            .filter(|t| t.is_loaded() && t.may_sleep())
+            .map(|t| SleepAction::Unload(t.id))
+            .collect()
+    }
+
+    /// Unload what has been idle for long, then the least recently used tabs for as long
+    /// as too many are loaded. Pause what has been idle for a while.
+    pub fn evaluate(&self, now: Instant, tabs: &[TabActivity]) -> Vec<SleepAction> {
+        if !self.is_enabled {
+            return Vec::new();
+        }
+        let idle = |t: &TabActivity| now.saturating_duration_since(t.last_active);
+        let loaded = tabs.iter().filter(|t| t.is_loaded()).count();
+        let mut background: Vec<&TabActivity> = tabs
             .iter()
-            .filter(|t| t.state != TabSleepState::Unloaded && !Self::is_protected(t))
-            .count();
-        if count == 0 {
-            return Vec::new();
-        }
+            .filter(|t| t.is_loaded() && t.may_sleep())
+            .collect();
+        background.sort_by_key(|t| (t.last_active, t.id.0));
 
-        let mut actions = Vec::with_capacity(count);
-        for tab in tabs {
-            if tab.state != TabSleepState::Unloaded && !Self::is_protected(tab) {
-                actions.push(SleepAction::Unload(tab.id));
+        let mut unload: HashSet<TabId> = HashSet::new();
+        for tab in &background {
+            let is_over = loaded - unload.len() > self.max_loaded;
+            if is_over || idle(tab) > self.unload_after {
+                unload.insert(tab.id);
             }
         }
-        actions
-    }
-
-    /// Evaluate all tabs at timestamp `now` and return the sleep actions to run.
-    ///
-    /// Guarantees:
-    /// - Zero heap allocations when no tabs need sleep actions (the common tick path).
-    /// - Zero sorting unless live content tabs exceed `max_live_tabs`.
-    /// - Protected tabs (active, audible, pinned, or internal `brave://` URLs)
-    ///   never appear in the returned actions.
-    /// - Internal (`brave://`, `brave-ntp://`, `chrome-ui://`) zero-WebView tabs
-    ///   do not consume the `max_live_tabs` content WebView budget.
-    /// - Already-`Unloaded` tabs never appear in the returned actions.
-    /// - Already-`Suspended` tabs are never issued a duplicate `Suspend`.
-    /// - A tab never receives both `Suspend` and `Unload` in the same evaluation.
-    pub fn evaluate(&mut self, now: Instant, tabs: &[TabActivity]) -> Vec<SleepAction> {
-        if !self.enabled || tabs.is_empty() {
-            return Vec::new();
-        }
-
-        // Fast Pass 1 (zero heap allocations): count live content WebView tabs
-        // and time-based triggers.
-        let mut live_count: usize = 0;
-        let mut time_unload_count: usize = 0;
-        let mut time_suspend_count: usize = 0;
-
-        for tab in tabs {
-            if tab.state == TabSleepState::Unloaded || is_internal_url(&tab.url) {
-                continue;
-            }
-            live_count += 1;
-
-            if Self::is_protected(tab) {
-                continue;
-            }
-
-            let idle = now.saturating_duration_since(tab.last_active);
-            if idle > self.config.unload_after {
-                time_unload_count += 1;
-            } else if idle > self.config.suspend_after && tab.state == TabSleepState::Active {
-                time_suspend_count += 1;
-            }
-        }
-
-        let remaining_live = live_count.saturating_sub(time_unload_count);
-        let excess = remaining_live.saturating_sub(self.config.max_live_tabs);
-
-        // Common no-op tick: zero allocations, zero sorting.
-        if time_unload_count == 0 && time_suspend_count == 0 && excess == 0 {
-            return Vec::new();
-        }
-
-        // Fast path when no LRU eviction is required: emit time-based actions directly
-        // without allocating any intermediate candidate Vec or sorting.
-        if excess == 0 {
-            let mut actions = Vec::with_capacity(time_unload_count + time_suspend_count);
-            for tab in tabs {
-                if tab.state == TabSleepState::Unloaded || Self::is_protected(tab) {
-                    continue;
+        tabs.iter()
+            .filter(|t| t.is_loaded() && t.may_sleep())
+            .filter_map(|t| match t.state {
+                _ if unload.contains(&t.id) => Some(SleepAction::Unload(t.id)),
+                TabSleepState::Active if idle(t) > self.suspend_after => {
+                    Some(SleepAction::Suspend(t.id))
                 }
-                let idle = now.saturating_duration_since(tab.last_active);
-                if idle > self.config.unload_after {
-                    actions.push(SleepAction::Unload(tab.id));
-                } else if idle > self.config.suspend_after && tab.state == TabSleepState::Active {
-                    actions.push(SleepAction::Suspend(tab.id));
-                }
-            }
-            return actions;
-        }
-
-        // Pass 2 (only when remaining_live > max_live_tabs): track per-index action
-        // and select least-recently-used unprotected background tabs to unload.
-        let mut planned: Vec<Option<SleepAction>> = vec![None; tabs.len()];
-        let mut lru_candidates: Vec<(Instant, u64, usize)> = Vec::new();
-
-        for (idx, tab) in tabs.iter().enumerate() {
-            if tab.state == TabSleepState::Unloaded || Self::is_protected(tab) {
-                continue;
-            }
-            let idle = now.saturating_duration_since(tab.last_active);
-            if idle > self.config.unload_after {
-                planned[idx] = Some(SleepAction::Unload(tab.id));
-            } else {
-                if idle > self.config.suspend_after && tab.state == TabSleepState::Active {
-                    planned[idx] = Some(SleepAction::Suspend(tab.id));
-                }
-                lru_candidates.push((tab.last_active, tab.id.0, idx));
-            }
-        }
-
-        // Evict least-recently-used first; deterministic tie-breaker by TabId.
-        lru_candidates.sort_unstable_by_key(|&(last_active, id, _)| (last_active, id));
-        for &(_, _, idx) in lru_candidates.iter().take(excess) {
-            planned[idx] = Some(SleepAction::Unload(tabs[idx].id));
-        }
-
-        planned.into_iter().flatten().collect()
+                _ => None,
+            })
+            .collect()
     }
 }
 
@@ -291,12 +119,16 @@ mod tests {
 
     /// Short, round limits, so the cases below stay easy to follow.
     fn strict_saver() -> MemorySaver {
-        MemorySaver::from_settings(&AppSettings {
+        MemorySaver::from_settings(&strict_settings())
+    }
+
+    fn strict_settings() -> AppSettings {
+        AppSettings {
             suspend_after_secs: 60,
             unload_after_secs: 300,
             max_loaded_tabs: 4,
             ..AppSettings::default()
-        })
+        }
     }
 
     fn make_tab(
@@ -321,7 +153,7 @@ mod tests {
 
     #[test]
     fn active_audible_pinned_and_internal_tabs_are_never_slept() {
-        let mut saver = strict_saver();
+        let saver = strict_saver();
         let t0 = Instant::now();
         let now = t0 + Duration::from_secs(60 * 60); // 1 hour idle
 
@@ -340,7 +172,7 @@ mod tests {
 
     #[test]
     fn suspends_after_sixty_seconds_idle() {
-        let mut saver = strict_saver();
+        let saver = strict_saver();
         let t0 = Instant::now();
 
         let tabs = vec![
@@ -365,7 +197,7 @@ mod tests {
 
     #[test]
     fn unloads_after_five_minutes_idle() {
-        let mut saver = strict_saver();
+        let saver = strict_saver();
         let t0 = Instant::now();
 
         let tabs = vec![
@@ -389,7 +221,7 @@ mod tests {
 
     #[test]
     fn evicts_lru_background_tabs_when_live_content_tabs_exceed_four() {
-        let mut saver = strict_saver();
+        let saver = strict_saver();
         let base = Instant::now();
         let now = base + Duration::from_secs(30); // All < 60s idle
 
@@ -427,7 +259,7 @@ mod tests {
 
     #[test]
     fn lru_eviction_upgrades_pending_suspend_to_unload_without_duplicates() {
-        let mut saver = strict_saver();
+        let saver = strict_saver();
         let base = Instant::now();
         // Tab 2 is idle 90s (would suspend), others idle 10s; total 5 live content tabs -> excess 1.
         let now = base + Duration::from_secs(90);
@@ -453,10 +285,7 @@ mod tests {
     }
 
     #[test]
-    fn force_unload_inactive_and_count_states_work() {
-        let mut saver = strict_saver();
-        // Even when auto-sleep is disabled, manual "Free RAM Now" unloads inactive background tabs.
-        saver.set_enabled(false);
+    fn asking_for_it_unloads_every_background_tab() {
         let now = Instant::now();
 
         let tabs = vec![
@@ -469,23 +298,18 @@ mod tests {
             make_tab(7, "https://bg-unloaded.example", TabSleepState::Unloaded, now, false, false, false),
         ];
 
-        assert_eq!(MemorySaver::count_states(&tabs), (5, 1, 1));
         assert_eq!(
-            saver.force_unload_inactive(&tabs),
+            MemorySaver::unload_all(&tabs),
             vec![SleepAction::Unload(TabId(5)), SleepAction::Unload(TabId(6))]
         );
-
-        // Zero allocations when only protected/unloaded tabs remain.
-        let protected_only = vec![tabs[0].clone(), tabs[1].clone(), tabs[6].clone()];
-        let empty = saver.force_unload_inactive(&protected_only);
-        assert!(empty.is_empty());
-        assert_eq!(empty.capacity(), 0);
     }
 
     #[test]
     fn disabled_memory_saver_emits_no_actions() {
-        let mut saver = strict_saver();
-        saver.set_enabled(false);
+        let saver = MemorySaver::from_settings(&AppSettings {
+            memory_saver_enabled: false,
+            ..strict_settings()
+        });
         let t0 = Instant::now();
         let tabs = vec![make_tab(
             1,
@@ -500,13 +324,7 @@ mod tests {
     }
 
     #[test]
-    fn from_and_apply_settings_updates_thresholds() {
-        // Default AppSettings and MemorySaverConfig stay locked in sync .
-        assert_eq!(
-            MemorySaver::from_settings(&AppSettings::default()).config(),
-            MemorySaverConfig::default()
-        );
-
+    fn follows_the_settings() {
         let mut settings = AppSettings {
             suspend_after_secs: 60,
             unload_after_secs: 120,
@@ -514,7 +332,7 @@ mod tests {
             ..AppSettings::default()
         };
 
-        let mut saver = MemorySaver::from_settings(&settings);
+        let saver = MemorySaver::from_settings(&settings);
         let t0 = Instant::now();
         let tabs = vec![
             make_tab(1, "https://a.example", TabSleepState::Active, t0, true, false, false),
@@ -531,13 +349,13 @@ mod tests {
         );
 
         settings.memory_saver_enabled = false;
-        saver.apply_settings(&settings);
+        let saver = MemorySaver::from_settings(&settings);
         assert!(saver.evaluate(t0 + Duration::from_secs(121), &tabs).is_empty());
     }
 
     #[test]
-    fn no_op_tick_returns_unallocated_empty_vec() {
-        let mut saver = strict_saver();
+    fn tabs_in_use_are_left_alone() {
+        let saver = strict_saver();
         let now = Instant::now();
         let tabs: Vec<TabActivity> = (1..=4u64)
             .map(|id| {
@@ -554,6 +372,5 @@ mod tests {
             .collect();
         let actions = saver.evaluate(now + Duration::from_secs(30), &tabs);
         assert!(actions.is_empty());
-        assert_eq!(actions.capacity(), 0);
     }
 }

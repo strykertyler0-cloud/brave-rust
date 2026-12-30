@@ -9,7 +9,6 @@ use super::strip::TabState;
 use super::*;
 use crate::guard::Route;
 use crate::passwords::origin_of;
-use crate::shields;
 use crate::types::TabSleepState;
 
 /// Long enough for the page that used the spare to get going first.
@@ -197,7 +196,7 @@ impl BrowserApp {
         let Some(tab) = win.tabs.get_mut(tab_id) else {
             return;
         };
-        if config::extract_domain(&tab.url) != config::extract_domain(&url) {
+        if shields::extract_domain(&tab.url) != shields::extract_domain(&url) {
             tab.favicon = None;
         }
         tab.url = url;
@@ -502,7 +501,7 @@ impl BrowserApp {
         }
         if !self.is_private(window_id) && origin_of(&url).is_some() {
             if title.is_empty() {
-                title = config::extract_domain(&url).unwrap_or_else(|| url.clone());
+                title = shields::extract_domain(&url).unwrap_or_else(|| url.clone());
             }
             if let Err(e) = self.storage.record_visit(&title, &url) {
                 log_error!("a visit could not be recorded: {e}");
@@ -598,7 +597,7 @@ impl BrowserApp {
 }
 
 fn leave_site(tab: &mut TabState, next: &str) {
-    if config::extract_domain(&tab.url) != config::extract_domain(next) {
+    if shields::extract_domain(&tab.url) != shields::extract_domain(next) {
         tab.shields_blocked = 0;
         tab.favicon = None;
     }

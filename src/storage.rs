@@ -39,6 +39,7 @@ impl Storage {
         Ok(storage)
     }
 
+    #[cfg(test)]
     /// Open an isolated in-memory SQLite database (useful for tests).
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
@@ -729,6 +730,7 @@ impl Storage {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn is_site_shields_enabled(&self, domain: &str, default_enabled: bool) -> Result<bool> {
         let domain = ascii_lower_cow(domain.trim());
         let mut stmt = self

@@ -21,7 +21,7 @@ use crate::config::{self, AppConfig};
 use crate::guard::Guard;
 use crate::instance::{self, Request};
 use crate::memory_saver::MemorySaver;
-use crate::shields::ShieldsEngine;
+use crate::shields::{self, ShieldsEngine};
 use crate::shortcuts::{BrowserShortcut, Keymap};
 use crate::storage::Storage;
 use crate::types::{
@@ -406,6 +406,18 @@ impl BrowserApp {
         self.emit_to(window_id, &UiEvent::Toast { message });
     }
 
+    /// Whether the database took a change. If not, the user has to know: what they see
+    /// would otherwise not be what is kept.
+    fn stored<T>(&self, result: rusqlite::Result<T>) -> bool {
+        if let Err(e) = &result {
+            log_error!("the database refused a change: {e}");
+            self.emit_to_all(&UiEvent::Toast {
+                message: "That could not be saved. Is the disk full?".to_string(),
+            });
+        }
+        result.is_ok()
+    }
+
     fn window_ids(&self) -> Vec<WindowId> {
         let mut ids: Vec<_> = self.windows.keys().copied().collect();
         ids.sort_unstable_by_key(|id| id.0);
@@ -616,7 +628,7 @@ impl BrowserApp {
             let has = |kind: &str| kinds.iter().any(|k| k == kind);
             let (history, cache, cookies) = (has("history"), has("cache"), has("cookies"));
             if history {
-                let _ = self.storage.clear_history();
+                self.stored(self.storage.clear_history());
                 self.forget_sessions();
             }
             if let Some(win) = self.windows.get_mut(&window_id) {
@@ -810,7 +822,7 @@ impl BrowserApp {
         }
         self.shields.set_default_enabled(new.shields_enabled_default);
         self.guard.apply(new);
-        self.memory_saver.apply_settings(new);
+        self.memory_saver = MemorySaver::from_settings(new);
         if new.shortcuts != old.shortcuts {
             webview::set_shortcuts(Keymap::new(&new.shortcuts));
         }
@@ -1090,7 +1102,7 @@ impl BrowserApp {
             C::SaveSession { name } => self.keep_session(window_id, &name),
             C::OpenSavedSession { id } => self.open_saved_session(window_id, id, target),
             C::DeleteSavedSession { id } => {
-                let _ = self.storage.delete_saved_session(id);
+                self.stored(self.storage.delete_saved_session(id));
                 self.push_tab_history(window_id);
             }
             C::CaptureTab { tab_id } => self.capture_tab(window_id, tab_id),
@@ -1167,13 +1179,13 @@ impl BrowserApp {
 
             C::AddBookmark { title, url, folder } => {
                 if !self.is_private(window_id) && !webview::is_internal_or_chrome_url(&url) {
-                    let _ = self.storage.add_bookmark(&title, &url, folder.as_deref());
+                    self.stored(self.storage.add_bookmark(&title, &url, folder.as_deref()));
                 }
                 self.bookmarks_changed(window_id);
             }
             C::RemoveBookmark { id } => {
                 if !self.is_private(window_id) {
-                    let _ = self.storage.remove_bookmark(id);
+                    self.stored(self.storage.remove_bookmark(id));
                 }
                 self.bookmarks_changed(window_id);
             }
@@ -1184,13 +1196,13 @@ impl BrowserApp {
             }
             C::DeleteHistoryEntry { id } => {
                 if !self.is_private(window_id) {
-                    let _ = self.storage.delete_history_entry(id);
+                    self.stored(self.storage.delete_history_entry(id));
                 }
                 self.push_ntp_data(window_id);
             }
             C::ClearHistory => {
                 if !self.is_private(window_id) {
-                    let _ = self.storage.clear_history();
+                    self.stored(self.storage.clear_history());
                     self.forget_sessions();
                 }
                 self.push_history(window_id, None, 100);
@@ -1280,11 +1292,11 @@ impl BrowserApp {
                 password,
             } => self.add_password(window_id, &url, username, &password),
             C::DeletePassword { id } => {
-                let _ = self.storage.delete_login(id);
+                self.stored(self.storage.delete_login(id));
                 self.push_passwords();
             }
             C::DeleteAllPasswords => {
-                let _ = self.storage.delete_all_logins();
+                self.stored(self.storage.delete_all_logins());
                 self.push_passwords();
             }
             C::RevealPassword { id } => {
@@ -1297,7 +1309,7 @@ impl BrowserApp {
             C::ListPageLogins => self.push_page_logins(window_id),
             C::AnswerSavePassword { answer } => self.answer_save_offer(window_id, answer),
             C::AllowPasswordSite { origin } => {
-                let _ = self.storage.set_never_save(&origin, false);
+                self.stored(self.storage.set_never_save(&origin, false));
                 self.push_passwords();
             }
 

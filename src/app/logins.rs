@@ -162,7 +162,7 @@ impl BrowserApp {
         match answer {
             SaveAnswer::NotNow => return,
             SaveAnswer::Never => {
-                let _ = self.storage.set_never_save(&offer.origin, true);
+                self.stored(self.storage.set_never_save(&offer.origin, true));
             }
             SaveAnswer::Save => {
                 self.store_login(window_id, offer.origin, offer.username, &offer.password);
