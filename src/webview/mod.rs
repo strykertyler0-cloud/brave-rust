@@ -434,6 +434,7 @@ pub struct ChildWebView {
 
 impl ChildWebView {
     /// Build the Chrome UI child WebView occupying `(0, 0, w, h)` at bottom z-order.
+    #[allow(clippy::too_many_arguments)]
     pub fn create_chrome<FIpc, FShortcut>(
         window: &Window,
         pool: &mut WebViewProfilePool,
