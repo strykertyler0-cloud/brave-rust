@@ -429,7 +429,9 @@
     } else if (name === 'save' || name === 'find' || name === 'download') {
       put(page.right - el.offsetWidth - 16, page.top + 8);
     } else if (anchors[name]) {
-      const a = anchors[name].getBoundingClientRect();
+      // Its button is not shown on every page and in every width. The menu always is.
+      const button = anchors[name].offsetWidth ? anchors[name] : anchors.menu;
+      const a = button.getBoundingClientRect();
       style.maxHeight = `${Math.round(innerHeight - a.bottom - 16)}px`;
       put(a.right - el.offsetWidth, a.bottom + 5);
     } else if (name === 'palette' || name === 'install') {
