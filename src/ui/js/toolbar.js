@@ -193,7 +193,7 @@
   // ---------------------------------------------------------------- pick lists (address bar, palette)
 
   /** A list driven from a text field: arrows move, Enter picks. */
-  function pickList(list, input) {
+  function pickList(list, box) {
     const self = {
       items: [],
       at: -1,
@@ -211,6 +211,7 @@
         self.mark();
       },
       mark() {
+        const input = box();
         [...list.children].forEach((li, i) => li.setAttribute('aria-selected', i === self.at));
         if (self.at >= 0) {
           input.setAttribute('aria-activedescendant', `${list.id}-${self.at}`);
@@ -237,7 +238,7 @@
   // ---------------------------------------------------------------- address bar
 
   const omni = $('omnibox');
-  const suggestions = pickList($('suggest-list'), omni);
+  const suggestions = pickList($('suggest-list'), () => field);
   /** The box the suggestions are for: the address bar or the one on the new tab page. */
   let field = omni;
   const fieldBox = () => (field === omni ? $('omnibox-wrap') : $('ntp-form'));
@@ -385,7 +386,7 @@
     requestAnimationFrame(() => { if (document.activeElement === omni && !typed) omni.select(); });
   });
   omni.addEventListener('blur', () => { typed = ''; closePop('suggest'); showAddress(); });
-  searchBox($('ntp-input'), { typing: () => {}, done: (isGivenUp) => { if (isGivenUp) $('ntp-input').value = ''; } });
+  searchBox($('ntp-input'), { typing: () => {}, done: () => { $('ntp-input').value = ''; } });
   $('ntp-input').addEventListener('blur', () => { if (field === $('ntp-input')) closePop('suggest'); });
 
   function focusAddress() {
@@ -398,7 +399,7 @@
   // ---------------------------------------------------------------- command palette
 
   const paletteInput = $('palette-input');
-  const palette = pickList($('palette-list'), paletteInput);
+  const palette = pickList($('palette-list'), () => paletteInput);
 
   function commands() {
     const tab = activeTab();

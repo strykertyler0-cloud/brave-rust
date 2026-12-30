@@ -179,7 +179,7 @@
           <h1 id="ntp-greeting" class="ntp-greeting" hidden></h1>
           <form id="ntp-form" class="ntp-search" role="search">
             <button id="ntp-engine" class="engine" type="button" title="Change search engine" aria-haspopup="menu"><svg aria-hidden="true"><use id="ntp-engine-use" href="#e-google" /></svg><svg class="more" aria-hidden="true"><use href="#i-chevron" /></svg></button>
-            <input id="ntp-input" type="text" autocomplete="off" spellcheck="false" placeholder="Search or enter an address" aria-label="Search or enter an address" />
+            <input id="ntp-input" role="combobox" aria-expanded="false" aria-controls="suggest-list" aria-autocomplete="both" type="text" autocomplete="off" spellcheck="false" placeholder="Search or enter an address" aria-label="Search or enter an address" />
             <button class="go" type="submit" title="Search" aria-label="Search"><svg aria-hidden="true"><use href="#i-search" /></svg></button>
           </form>
           <button id="ntp-restore" class="ntp-restore" type="button" hidden><svg aria-hidden="true"><use href="#i-undo" /></svg><span id="ntp-restore-label"></span></button>

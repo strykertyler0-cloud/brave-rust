@@ -157,7 +157,9 @@
   $('ntp-form').onsubmit = (e) => {
     e.preventDefault();
     const input = $('ntp-input').value.trim();
-    if (input) send('navigate', { input });
+    if (!input) return;
+    send('navigate', { input });
+    $('ntp-input').value = '';
   };
   $('ntp-engine').onclick = () => engineMenu($('ntp-engine'), () => $('ntp-input').focus());
 
