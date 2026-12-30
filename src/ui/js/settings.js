@@ -270,14 +270,15 @@
       pushSettings({ dns_custom: url });
     };
 
+    const blockedKinds = () => S.settings.blocked_permissions || [];
+    const permissionDefaults = Object.entries(PERMISSIONS).map(([kind, [icon, label]]) => {
+      const select = h('select', { class: 'field', 'aria-label': label }, h('option', { value: 'ask' }, 'Sites can ask'), h('option', { value: 'block' }, 'Always block'));
+      select.onchange = () => pushSettings({ blocked_permissions: select.value === 'block' ? [...blockedKinds(), kind] : blockedKinds().filter((k) => k !== kind) });
+      $('permission-defaults').append(h('li', null, h('span', { class: 'entry' }, h('span', { class: 'icon' }, svg(icon)), h('span', { class: 'text' }, h('span', null, label))), select));
+      return [kind, select];
+    });
     function renderPermissionDefaults() {
-      const blocked = S.settings.blocked_permissions || [];
-      $('permission-defaults').replaceChildren(...Object.entries(PERMISSIONS).map(([kind, [icon, label]]) => {
-        const select = h('select', { class: 'field', 'aria-label': label }, h('option', { value: 'ask' }, 'Sites can ask'), h('option', { value: 'block' }, 'Always block'));
-        select.value = blocked.includes(kind) ? 'block' : 'ask';
-        select.onchange = () => pushSettings({ blocked_permissions: select.value === 'block' ? [...blocked, kind] : blocked.filter((k) => k !== kind) });
-        return h('li', null, h('span', { class: 'entry' }, h('span', { class: 'icon' }, svg(icon)), h('span', { class: 'text' }, h('span', null, label))), select);
-      }));
+      for (const [kind, select] of permissionDefaults) select.value = blockedKinds().includes(kind) ? 'block' : 'ask';
     }
     function renderPermissions() {
       const sites = new Map();

@@ -353,7 +353,11 @@ mod tests {
                 && code[at..].lines().next().is_some_and(|l| l.contains(") {"));
             let is_declared = ["function ", "const ", "let ", "class "]
                 .iter()
-                .any(|word| code.contains(&format!("{word}{name}")))
+                .any(|word| {
+                    let whole = format!("{word}{name}");
+                    let ends = |(at, _): (usize, &str)| !code[at + whole.len()..].starts_with(is_name);
+                    code.match_indices(&whole).any(ends)
+                })
                 || [", ", "(", "{ "].iter().any(|b| {
                     [",", ")", " }", " ="].iter().any(|a| code.contains(&format!("{b}{name}{a}")))
                 });

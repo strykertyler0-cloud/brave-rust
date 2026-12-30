@@ -1138,7 +1138,11 @@ impl BrowserApp {
                     self.exit();
                 }
             }
-            C::RestartBrowser => self.restart(window_id),
+            C::RestartBrowser => {
+                if !self.warn_about_downloads(window_id) {
+                    self.restart(window_id);
+                }
+            }
             C::CheckForUpdates => self.check_for_updates(true),
             C::InstallUpdate => self.install_update(),
             C::RecordKeys { on: true } => webview::set_shortcuts(Keymap::empty()),

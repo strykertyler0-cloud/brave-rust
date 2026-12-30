@@ -291,8 +291,15 @@ impl BrowserApp {
         tab.url = url;
         tab.last_active = Instant::now();
         win.overlays.clear();
-        let is_shown = win.tabs.is_shown(tab_id);
         self.load(window_id, tab_id);
+        let is_shown = self.windows.get_mut(&window_id).is_some_and(|win| {
+            // The browser draws its own pages once, so they cannot fill both halves.
+            let is_ours = |id| win.tabs.get(id).is_some_and(TabState::is_builtin);
+            if win.tabs.partner(tab_id).is_some_and(is_ours) && is_ours(tab_id) {
+                win.tabs.unsplit(tab_id);
+            }
+            win.tabs.is_shown(tab_id)
+        });
         if is_shown {
             self.refresh(window_id);
             if let Some(win) = self.windows.get(&window_id) {

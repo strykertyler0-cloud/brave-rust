@@ -57,12 +57,21 @@ pub struct Downloads {
     fetchers: HashMap<TabId, Fetcher>,
     /// Which tab a download belongs to.
     sources: HashMap<u64, TabId>,
+    /// Everything was paused, so nothing that waits may take its place.
+    is_held: bool,
 }
 
 impl Downloads {
     /// `folder` has the notes of the ones that can go on.
     pub fn new(saved: Vec<DownloadItem>, folder: &Path) -> Self {
         webview::set_last_download_id(saved.iter().map(|d| d.id).max().unwrap_or(0));
+        for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = file.path();
+            let is_known = |d: &DownloadItem| d.state == DownloadState::Failed && notes_of(folder, d.id) == path;
+            if !saved.iter().any(is_known) {
+                forget_notes(&path);
+            }
+        }
         let entry = |mut item: DownloadItem| {
             let is_unfinished = item.state == DownloadState::Failed;
             let plan = is_unfinished.then(|| Plan::load(&notes_of(folder, item.id))).flatten();
@@ -119,6 +128,14 @@ impl Entry {
 
 fn notes_of(folder: &Path, id: u64) -> PathBuf {
     folder.join(format!("{id}.json"))
+}
+
+/// Give up on what an unfinished download has left.
+fn forget_notes(notes: &Path) {
+    if let Some(plan) = Plan::load(notes) {
+        plan.discard();
+    }
+    let _ = std::fs::remove_file(notes);
 }
 
 /// Not over yet.
@@ -178,6 +195,7 @@ impl BrowserApp {
         let is_private = self.is_private(window_id);
         let entry = Entry { referrer: offer.page, ..Entry::new(item, window_id, is_private) };
         self.downloads.list.insert(0, entry);
+        self.downloads.is_held = false;
         self.downloads.list.truncate(MAX_KEPT);
         self.save_download(offer.id);
         self.start_queued_downloads();
@@ -207,6 +225,11 @@ impl BrowserApp {
 
     /// Start waiting downloads as long as there is room.
     pub(super) fn start_queued_downloads(&mut self) {
+        let is_paused = |e: &Entry| e.item.state == DownloadState::Paused;
+        self.downloads.is_held &= self.downloads.list.iter().any(is_paused);
+        if self.downloads.is_held {
+            return;
+        }
         let room = usize::from(self.settings.downloads.max_parallel_downloads);
         while self.downloads.running() < room {
             // The list has the newest first; the oldest is next.
@@ -322,7 +345,12 @@ impl BrowserApp {
             }
             return;
         };
-        let (is_wanted, is_resumed) = (entry.item.state == DownloadState::InProgress, plan.is_some());
+        let (is_resumed, is_paused) = (plan.is_some(), entry.item.state == DownloadState::Paused);
+        if let (true, Some(plan)) = (is_paused, &plan) {
+            entry.transfer = Loader::Stopped(Box::new(plan.clone()));
+            return;
+        }
+        let is_wanted = is_paused || entry.item.state == DownloadState::InProgress;
         if !is_wanted || !matches!(entry.transfer, Loader::Asking) {
             // Cancelled in the meantime.
             if let Some(plan) = plan {
@@ -343,9 +371,15 @@ impl BrowserApp {
         });
         match started {
             Ok(transfer) => {
+                if is_paused {
+                    transfer.stop();
+                }
                 entry.transfer = Loader::Parts(transfer);
                 if !is_resumed {
+                    // The page it came from is not needed any more.
                     webview::refuse_download(id);
+                    self.downloads.sources.remove(&id);
+                    self.after(Duration::ZERO, |app| app.drop_idle_fetchers());
                 }
                 self.save_download(id);
             }
@@ -360,6 +394,9 @@ impl BrowserApp {
             Err(why) => {
                 log_info!("a download is left to the engine: {why}");
                 self.begin_in_engine(id);
+                if is_paused {
+                    webview::control_download(id, DownloadControl::Pause);
+                }
             }
         }
         self.downloads_changed();
@@ -633,18 +670,22 @@ impl BrowserApp {
         let state = entry.item.state;
         let path = PathBuf::from(&entry.item.save_path);
         let is_ours = !matches!(entry.transfer, Loader::Engine);
+        if matches!(action, DownloadAction::Resume | DownloadAction::Retry) {
+            // It may have been started in a window that is gone.
+            entry.window_id = window_id;
+        }
         match action {
             DownloadAction::Accept if state == DownloadState::Asking => {
                 entry.item.state = DownloadState::Queued;
+                self.downloads.is_held = false;
                 self.start_queued_downloads();
             }
             DownloadAction::Pause if state == DownloadState::InProgress && is_ours => {
-                // Without notes there is nothing to go on from, so only ask for those.
                 if let Loader::Parts(transfer) = &entry.transfer {
                     transfer.stop();
-                    self.set_paused(id);
-                    self.start_queued_downloads();
                 }
+                self.set_paused(id);
+                self.start_queued_downloads();
             }
             DownloadAction::Resume if state == DownloadState::Paused && is_ours => {
                 entry.item.state = DownloadState::InProgress;
@@ -770,12 +811,18 @@ impl BrowserApp {
 
     pub(super) fn control_all_downloads(&mut self, window_id: WindowId, action: DownloadAction) {
         let is_private = self.is_private(window_id);
-        let mine = self.downloads.list.iter().filter(|e| e.is_private == is_private);
-        for id in mine.map(|e| e.item.id).collect::<Vec<_>>() {
-            if matches!(action, DownloadAction::Pause | DownloadAction::Resume) {
-                self.control_download(window_id, id, action);
-            }
+        if !matches!(action, DownloadAction::Pause | DownloadAction::Resume) {
+            return;
         }
+        let mine = self.downloads.list.iter().filter(|e| e.is_private == is_private);
+        // Only what runs or waits for this now: pausing one must not start another.
+        let from = if action == DownloadAction::Pause { DownloadState::InProgress } else { DownloadState::Paused };
+        let ids: Vec<u64> = mine.filter(|e| e.item.state == from).map(|e| e.item.id).collect();
+        self.downloads.is_held = action == DownloadAction::Pause;
+        for id in ids {
+            self.control_download(window_id, id, action);
+        }
+        self.start_queued_downloads();
     }
 
     pub(super) fn open_download_dir(&mut self, window_id: WindowId) {
@@ -909,11 +956,7 @@ impl BrowserApp {
             keep
         });
         for id in gone.into_iter().filter(|_| !is_private) {
-            let notes = notes_of(&self.config.downloads_dir(), id);
-            if let Some(plan) = Plan::load(&notes) {
-                plan.discard();
-                let _ = std::fs::remove_file(notes);
-            }
+            forget_notes(&notes_of(&self.config.downloads_dir(), id));
             self.stored(self.storage.delete_download(id));
         }
         self.push_downloads();
@@ -947,7 +990,10 @@ impl BrowserApp {
     /// closes it again.
     pub(super) fn warn_about_downloads(&mut self, window_id: WindowId) -> bool {
         // The ones we load in parts go on after the next start.
-        let is_lost = |e: &&Entry| e.item.state == DownloadState::InProgress && (e.is_private || matches!(e.transfer, Loader::Engine));
+        let is_lost = |e: &&Entry| {
+            let is_kept = !e.is_private && !matches!(e.transfer, Loader::Engine);
+            is_open(e.item.state) && e.item.state != DownloadState::Asking && !is_kept
+        };
         let running = self.downloads.list.iter().filter(is_lost).count();
         let warned = self
             .warned_at
@@ -957,10 +1003,10 @@ impl BrowserApp {
         }
         self.warned_at = Some(Instant::now());
         let what = match running {
-            1 => "A download is".to_string(),
-            n => format!("{n} downloads are"),
+            1 => "A download is not done and".to_string(),
+            n => format!("{n} downloads are not done and"),
         };
-        self.say(window_id, format!("{what} still running. Close again to stop and quit."));
+        self.say(window_id, format!("{what} would be lost. Do it again to go on."));
         true
     }
 }
