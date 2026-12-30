@@ -687,6 +687,8 @@ pub enum IpcCommand {
 /// Events pushed from Rust to Chrome UI / New Tab Page via `window.__BRAVE_EVENT__(event)`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
+// Built once per window and written out as JSON right away, never kept or moved around.
+#[allow(clippy::large_enum_variant)]
 pub enum UiEvent {
     InitState {
         window_id: WindowId,
