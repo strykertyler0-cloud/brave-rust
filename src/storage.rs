@@ -1303,7 +1303,7 @@ mod tests {
         assert_eq!(loaded.wallpaper_dim, 30);
         assert_eq!(loaded.theme, "system");
         assert_eq!(loaded.tab_layout, "top");
-        assert_eq!(loaded.max_loaded_tabs, 12);
+        assert_eq!(loaded.max_loaded_tabs, 6);
         assert_eq!(loaded.startup_mode, "newtab");
         assert_eq!(loaded.zoom_percent, 100);
         assert_eq!(loaded.enabled_builtin_extensions, vec!["cookie-blocker"]);

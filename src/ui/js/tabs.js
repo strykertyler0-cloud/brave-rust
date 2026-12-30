@@ -291,6 +291,7 @@
         : ['i-split', id === S.activeId ? 'Split view with a new tab' : 'Show beside the current tab', () => send('split_with', id === S.activeId ? {} : args), id === S.activeId ? keyOf('split_view') : ''],
       ['i-window', 'Move to new window', () => send('move_tab_to_new_window', args), '', S.tabs.length < 2],
       ['i-sleep', 'Put to sleep', () => send('sleep_tab', args), '', shownIds().includes(id) || isBuiltin(tab.url) || tab.sleep_state === 'unloaded'],
+      ['i-sun', (S.settings.awake_sites || []).includes(hostOf(tab.url)) ? 'Let this site sleep' : 'Never let this site sleep', () => toggleAwake(tab.url), '', !isWeb(tab.url)],
       '-',
       ['i-close', 'Close', () => send('close_tab', args), keyOf('close_tab'), tab.is_locked],
       ['i-close', 'Close other tabs', () => send('close_other_tabs', args), '', !others],

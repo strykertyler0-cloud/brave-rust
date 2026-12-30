@@ -101,7 +101,11 @@ const BROWSER_ARGS: &str = concat!(
 
 /// Middle-clicks open links in the background, but WebView2's new-window request
 /// does not say which button was used. This tells the host just before it happens.
-const MIDDLE_CLICK_SCRIPT: &str = "addEventListener('mousedown',e=>{if(e.button===1&&window.ipc)window.ipc.postMessage('middle-click')},true);";
+///
+/// The buttons at the side of a mouse go through the engine's history, which is empty
+/// for a page that was asleep, so the host hears about them as well.
+const MOUSE_SCRIPT: &str = "addEventListener('mousedown',e=>{if(e.button===1&&window.ipc)window.ipc.postMessage('middle-click')},true);\
+addEventListener('mouseup',e=>{const m={3:'mouse-back',4:'mouse-forward'}[e.button];if(m&&e.isTrusted&&window.ipc)window.ipc.postMessage(m)},true);";
 const MIDDLE_CLICK_MESSAGE: &str = "middle-click";
 const MAX_LOGIN_HINT: usize = 8 * 1024;
 
@@ -207,6 +211,11 @@ pub fn open_file(path: &std::path::Path) -> bool {
 /// Reveal a downloaded file in the OS file manager (`explorer.exe /select,<path>` on Windows).
 pub fn open_download_folder(path: &str) {
     windows::open_download_folder(path);
+}
+
+/// How much of the computer's memory is taken, by whatever program.
+pub fn memory_in_use_percent() -> u32 {
+    windows::memory_in_use_percent()
 }
 
 /// Sample `(process_count, total_working_set_mb, total_private_mb)` for this
@@ -331,6 +340,10 @@ pub enum PageEvent {
         back: bool,
         forward: bool,
     },
+    /// A button at the side of the mouse was pressed.
+    MouseStep {
+        back: bool,
+    },
     Audio(bool),
     Favicon(Option<String>),
     Zoom(u16),
@@ -367,6 +380,13 @@ pub enum PageEvent {
     },
 }
 
+
+/// The addresses a view has been to, and which of them it shows.
+#[derive(Debug, Default, Clone)]
+pub struct EngineHistory {
+    pub urls: Vec<String>,
+    pub current: usize,
+}
 
 /// Thin wrapper over a child `wry::WebView` with platform-isolated browser hooks.
 pub struct ChildWebView {
@@ -471,14 +491,18 @@ impl ChildWebView {
             .with_focused(false)
             .with_clipboard(true)
             .with_hotkeys_zoom(true)
-            .with_initialization_script(MIDDLE_CLICK_SCRIPT)
+            .with_initialization_script(MOUSE_SCRIPT)
             .with_initialization_script(include_str!("login.js"))
             .with_ipc_handler(move |request| {
-                // Pages are untrusted: these two hints are all they can send, and
+                // Pages are untrusted: these hints are all they can send, and
                 // the page's address comes from WebView2, not from the message.
                 let body = request.body();
                 if body == MIDDLE_CLICK_MESSAGE {
                     last_middle_click.set(Some(Instant::now()));
+                } else if body == "mouse-back" || body == "mouse-forward" {
+                    on_message(PageEvent::MouseStep {
+                        back: body == "mouse-back",
+                    });
                 } else if body.len() <= MAX_LOGIN_HINT {
                     if let Ok(hint) = serde_json::from_str::<LoginMessage>(body) {
                         on_message(PageEvent::Login {
@@ -724,6 +748,24 @@ impl ChildWebView {
 
     pub fn go_forward(&self) -> wry::Result<()> {
         self.inner.go_forward()
+    }
+
+    /// The addresses this view has been to.
+    pub fn history(&self, done: impl FnOnce(EngineHistory) + 'static) {
+        windows::history(&self.inner, done);
+    }
+
+    /// The history together with what `script` finds out about the page.
+    pub fn describe_page(
+        &self,
+        script: &str,
+        done: impl FnOnce((EngineHistory, String)) + 'static,
+    ) {
+        let script = script.to_string();
+        let page = self.inner.webview();
+        windows::history(&self.inner, move |history| {
+            windows::run_script(&page, &script, move |state| done((history, state)));
+        });
     }
 
     pub fn can_go_back(&self) -> bool {

@@ -8,9 +8,24 @@ use crate::types::{MemoryInfo, ProcessResources, TabResources, TabSleepState};
 use crate::webview::EngineProcess;
 
 const TICK: Duration = Duration::from_secs(15);
+/// From here on the computer itself is short of memory.
+const SCARCE_PERCENT: u32 = 85;
+
+fn keeps_awake(sites: &[String], url: &str) -> bool {
+    !sites.is_empty()
+        && shields::extract_domain(url).is_some_and(|host| {
+            sites.iter().any(|site| {
+                host.strip_suffix(site.as_str())
+                    .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+            })
+        })
+}
 
 pub fn unload(tab: &mut TabState) {
     tab.view = None;
+    tab.note = None;
+    tab.is_asked = false;
+    tab.has_input = false;
     tab.is_loading = false;
     tab.is_audible = false;
     if !tab.is_builtin() {
@@ -40,10 +55,12 @@ impl BrowserApp {
     fn tab_activities(&mut self) -> Vec<TabActivity> {
         let now = Instant::now();
         let mut out = Vec::new();
+        let awake_sites = &self.settings.awake_sites;
         for win in self.windows.values_mut() {
             let shown = win.tabs.shown();
             for tab in win.tabs.iter_mut() {
                 let is_active = shown.contains(&tab.id);
+                let stays_awake = keeps_awake(awake_sites, &tab.url);
                 let web = tab.view.as_ref().map(|v| &v.web);
                 tab.is_audible = web.is_some_and(ChildWebView::is_playing_audio);
                 if is_active {
@@ -56,39 +73,29 @@ impl BrowserApp {
                     last_active: tab.last_active,
                     is_active,
                     is_audible: tab.is_audible,
-                    is_pinned: tab.is_pinned,
+                    is_pinned: tab.is_pinned || stays_awake,
+                    has_input: tab.has_input,
                 });
             }
         }
         out
     }
 
-    fn put_to_sleep(&mut self, actions: &[SleepAction]) {
+    fn put_to_sleep(&mut self, actions: &[SleepAction], is_asked_for: bool) {
         for action in actions {
-            let (SleepAction::Suspend(id) | SleepAction::Unload(id)) = action;
-            let Some(window_id) = self.window_of(*id) else {
-                continue;
-            };
-            if let Some(tab) = self.tab_mut(*id) {
-                match action {
-                    SleepAction::Suspend(_) => {
-                        if let Some(view) = &tab.view {
-                            view.web.suspend();
-                        }
-                        tab.sleep_state = TabSleepState::Suspended;
-                    }
-                    SleepAction::Unload(_) => unload(tab),
-                }
+            match *action {
+                SleepAction::Suspend(id) => self.pause_tab(id),
+                SleepAction::Unload(id) => self.unload_tab(id, is_asked_for),
             }
-            self.push_tabs(window_id);
         }
     }
 
     /// Put background tabs to sleep as the settings say.
     pub(super) fn save_memory(&mut self, is_tick: bool) {
         let tabs = self.tab_activities();
-        let actions = self.memory_saver.evaluate(Instant::now(), &tabs);
-        self.put_to_sleep(&actions);
+        let is_short = webview::memory_in_use_percent() >= SCARCE_PERCENT;
+        let actions = self.memory_saver.evaluate(Instant::now(), &tabs, is_short);
+        self.put_to_sleep(&actions, false);
         let settings_shown = || {
             let mut active = self.windows.values().filter_map(|w| w.tabs.active_tab());
             active.any(|t| webview::builtin_page_title(&t.url) == Some("Settings"))
@@ -101,9 +108,11 @@ impl BrowserApp {
     pub(super) fn sleep_inactive_tabs(&mut self) {
         let tabs = self.tab_activities();
         let actions = MemorySaver::unload_all(&tabs);
-        self.put_to_sleep(&actions);
-        webview::trim_process_tree_memory();
-        self.push_memory();
+        self.put_to_sleep(&actions, true);
+        self.after(Duration::from_secs(1), |app| {
+            webview::trim_process_tree_memory();
+            app.push_memory();
+        });
         let message = match actions.len() {
             0 => "No background tabs to put to sleep".to_string(),
             1 => "Put 1 tab to sleep".to_string(),

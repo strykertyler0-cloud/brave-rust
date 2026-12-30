@@ -312,10 +312,7 @@ impl BrowserApp {
             self.say(window_id, "Switch to another tab first");
             return;
         }
-        if let Some(tab) = win.tabs.get_mut(tab_id) {
-            memory::unload(tab);
-        }
-        self.push_tabs(window_id);
+        self.unload_tab(tab_id, true);
     }
 
     // ---- Groups and split views ----------------------------------------------------
@@ -772,6 +769,8 @@ fn put_away(tab: &mut TabState) {
 fn bring_up(tab: &mut TabState, zoom_percent: u16) {
     let was_suspended = tab.sleep_state == TabSleepState::Suspended;
     tab.sleep_state = TabSleepState::Active;
+    tab.note = None;
+    tab.has_input = false;
     if let Some(view) = tab.view.as_mut() {
         if was_suspended {
             view.web.resume();

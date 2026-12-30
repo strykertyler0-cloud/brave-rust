@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use super::strip::TabState;
+use super::trail::Trail;
 use super::*;
 use crate::guard::Route;
 use crate::passwords::origin_of;
@@ -327,8 +328,8 @@ impl BrowserApp {
             tab.title = title.to_string();
             tab.favicon = None;
             tab.is_audible = false;
-            tab.can_go_back = false;
-            tab.can_go_forward = false;
+            tab.trail = Trail::default();
+            tab.set_history(false, false);
         }
         if let Some(view) = new_view {
             view.web.set_muted(tab.is_muted);
@@ -415,6 +416,7 @@ impl BrowserApp {
             PageEvent::Title(title) => {
                 if let Some(tab) = self.tab_mut(tab_id).filter(|_| !title.trim().is_empty()) {
                     tab.title = title;
+                    tab.restore_scroll();
                 }
                 self.push_tab(window_id, tab_id);
             }
@@ -464,8 +466,7 @@ impl BrowserApp {
             }
             PageEvent::History { back, forward } => {
                 if let Some(tab) = self.tab_mut(tab_id) {
-                    tab.can_go_back = back;
-                    tab.can_go_forward = forward;
+                    tab.set_history(back, forward);
                 }
                 self.push_tab(window_id, tab_id);
             }
@@ -528,6 +529,15 @@ impl BrowserApp {
                 // Links are often opened several in a row.
                 self.after(SPARE_REFILL_DELAY, move |app| app.warm_up(window_id));
             }
+            PageEvent::MouseStep { back } => {
+                // Where the engine has pages to go to it has done so already.
+                let is_engines = self.tab_mut(tab_id).and_then(|t| t.view.as_ref()).is_some_and(|v| {
+                    if back { v.web.can_go_back() } else { v.web.can_go_forward() }
+                });
+                if !is_engines && self.active_tab_id(window_id) == Some(tab_id) {
+                    self.go_through_history(window_id, back);
+                }
+            }
             PageEvent::CloseRequested => self.close_tab(window_id, tab_id),
             PageEvent::Focused => {
                 self.focus_pane(window_id, tab_id);
@@ -573,14 +583,15 @@ impl BrowserApp {
             keep_zoom(tab, zoom);
             if let Some(view) = &tab.view {
                 view.web.use_white_background();
-                tab.can_go_back = view.web.can_go_back();
-                tab.can_go_forward = view.web.can_go_forward();
+                let (back, forward) = (view.web.can_go_back(), view.web.can_go_forward());
                 if !tab.is_internal() {
                     let icon = view.web.favicon_uri();
                     tab.favicon = icon
                         .or_else(|| tab.favicon.take())
                         .or_else(|| fallback_favicon_url(&url));
                 }
+                tab.set_history(back, forward);
+                tab.restore_scroll();
             }
             title.clone_from(&tab.title);
         }
@@ -644,12 +655,6 @@ impl BrowserApp {
                 let _ = view.web.reload();
             }
             None => {}
-        }
-    }
-
-    pub(super) fn go_through_history(&self, window_id: WindowId, back: bool) {
-        if let Some(web) = self.active_view(window_id) {
-            let _ = if back { web.go_back() } else { web.go_forward() };
         }
     }
 

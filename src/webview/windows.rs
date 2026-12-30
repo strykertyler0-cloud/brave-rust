@@ -15,7 +15,8 @@ use webview2_com::{
     take_pwstr, AcceleratorKeyPressedEventHandler,
     AddScriptToExecuteOnDocumentCreatedCompletedHandler,
     CallDevToolsProtocolMethodCompletedHandler, ClearBrowsingDataCompletedHandler,
-    ContainsFullScreenElementChangedEventHandler, FaviconChangedEventHandler,
+    ContainsFullScreenElementChangedEventHandler, ExecuteScriptCompletedHandler,
+    FaviconChangedEventHandler,
     FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler,
     FindStartCompletedHandler, FocusChangedEventHandler, HistoryChangedEventHandler,
     NewWindowRequestedEventHandler,
@@ -53,6 +54,7 @@ use windows::Win32::System::Threading::{
     PROCESS_POWER_THROTTLING_STATE, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION,
     PROCESS_SET_QUOTA, PROCESS_VM_READ,
 };
+use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT,
@@ -71,7 +73,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows_core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR};
 use wry::{MemoryUsageLevel, WebView, WebViewExtWindows};
 
-use super::{is_internal_or_chrome_url, Appearance, PageEvent, PopupEvent, ZOrder};
+use super::{is_internal_or_chrome_url, Appearance, EngineHistory, PageEvent, PopupEvent, ZOrder};
 use crate::guard::Guard;
 use crate::shortcuts::{BrowserShortcut, Keymap};
 use crate::types::OverlayRect;
@@ -281,6 +283,58 @@ pub fn set_muted(webview: &WebView, muted: bool) {
         unsafe {
             let _ = wv8.SetIsMuted(muted);
         }
+    }
+}
+
+/// Ask for the addresses a view has been to. No answer counts as none.
+pub fn history(webview: &WebView, done: impl FnOnce(EngineHistory) + 'static) {
+    #[derive(serde::Deserialize)]
+    struct Entry {
+        url: String,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Answer {
+        current_index: usize,
+        entries: Vec<Entry>,
+    }
+    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |_, json| {
+        let answer = serde_json::from_str::<Answer>(&json).ok();
+        done(answer.map_or_else(EngineHistory::default, |a| EngineHistory {
+            urls: a.entries.into_iter().map(|e| e.url).collect(),
+            current: a.current_index,
+        }));
+        Ok(())
+    }));
+    unsafe {
+        let _ = webview.webview().CallDevToolsProtocolMethod(
+            &HSTRING::from("Page.getNavigationHistory"),
+            &HSTRING::from("{}"),
+            &handler,
+        );
+    }
+}
+
+/// Run `script` and pass on its result as JSON. A page that hangs never answers.
+pub fn run_script(page: &ICoreWebView2, script: &str, done: impl FnOnce(String) + 'static) {
+    let handler = ExecuteScriptCompletedHandler::create(Box::new(move |_, json| {
+        done(json);
+        Ok(())
+    }));
+    unsafe {
+        let _ = page.ExecuteScript(&HSTRING::from(script), &handler);
+    }
+}
+
+/// How much of the computer's memory is taken, by whatever program.
+pub fn memory_in_use_percent() -> u32 {
+    let mut status = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    match unsafe { GlobalMemoryStatusEx(&mut status) } {
+        Ok(()) => status.dwMemoryLoad,
+        Err(_) => 0,
     }
 }
 

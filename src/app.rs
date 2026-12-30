@@ -46,6 +46,7 @@ mod profiles;
 mod standby;
 mod strip;
 mod tabs;
+mod trail;
 
 use strip::{TabState, TabStrip};
 

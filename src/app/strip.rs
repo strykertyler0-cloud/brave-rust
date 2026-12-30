@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::time::Instant;
 
 use super::pages::PageView;
+use super::trail::{Note, Trail};
 use crate::shields::ShieldsEngine;
 use crate::types::{
     GroupId, SessionTab, SessionWindow, Split, TabGroup, TabId, TabSleepState, TabSummary,
@@ -38,6 +39,15 @@ pub struct TabState {
     pub upgraded_from: Option<String>,
     /// `None` for pages the browser draws itself and for unloaded tabs.
     pub view: Option<PageView>,
+    pub trail: Trail,
+    /// Taken when the page was paused. It is still true, as nothing runs there.
+    pub note: Option<Note>,
+    /// The page was asked for its note and has not answered yet.
+    pub is_asked: bool,
+    /// Something was typed there and not sent, so the page must stay.
+    pub has_input: bool,
+    /// An unloaded page and how far it was scrolled.
+    pub scroll_to: Option<(String, (f64, f64))>,
 }
 
 impl TabState {
@@ -60,6 +70,11 @@ impl TabState {
             shields_blocked: 0,
             upgraded_from: None,
             view: None,
+            trail: Trail::default(),
+            note: None,
+            is_asked: false,
+            has_input: false,
+            scroll_to: None,
         }
     }
 

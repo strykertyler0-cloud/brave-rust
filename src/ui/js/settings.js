@@ -56,6 +56,7 @@
     $('restart-note').hidden = !S.restartNeeded;
     renderSearchWords();
     renderStartupPages();
+    renderAwakeSites();
     renderDownloadFolder();
     renderDns();
     renderPermissionDefaults();
@@ -257,6 +258,19 @@
 
   // Performance
   $('btn-sleep').onclick = () => send('sleep_inactive_tabs');
+  function renderAwakeSites() {
+    const sites = S.settings.awake_sites || [];
+    $('awake-hint').textContent = sites.length ? 'They keep running in the background, so they use more memory' : 'None yet. Right-click a tab to add its site';
+    $('awake-list').replaceChildren(...sites.map((site) => h('li', null,
+      h('span', { class: 'entry' }, siteIcon(`https://${site}/`), h('span', { class: 'text' }, h('span', null, site))),
+      removeButton('Remove', () => pushSettings({ awake_sites: sites.filter((s) => s !== site) })))));
+  }
+  function toggleAwake(url) {
+    const site = hostOf(url), sites = S.settings.awake_sites || [];
+    const isAwake = sites.includes(site);
+    pushSettings({ awake_sites: isAwake ? sites.filter((s) => s !== site) : [...sites, site] });
+    toast(isAwake ? `Tabs from ${site} can sleep again` : `Tabs from ${site} stay awake`);
+  }
   function renderMemory(m) {
     setText($('mem-private'), megabytes(m.total_private_mb));
     setText($('mem-active'), number(m.active_tabs));

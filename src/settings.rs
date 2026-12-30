@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 const MAX_STARTUP_PAGES: usize = 12;
+const MAX_AWAKE_SITES: usize = 200;
 const MAX_KEYWORDS: usize = 40;
 const MAX_PINNED_EXTENSIONS: usize = 12;
 
@@ -370,6 +371,8 @@ pub struct AppSettings {
     pub unload_after_secs: u64,
     #[serde(alias = "max_live_tabs")]
     pub max_loaded_tabs: usize,
+    /// Sites whose tabs never sleep.
+    pub awake_sites: Vec<String>,
     #[serde(default = "default_wallpaper_preset")]
     pub wallpaper_preset: String,
     #[serde(default)]
@@ -417,7 +420,7 @@ pub struct AppSettings {
     pub defaults_version: u8,
 }
 
-const DEFAULTS_VERSION: u8 = 4;
+const DEFAULTS_VERSION: u8 = 5;
 
 fn default_true() -> bool {
     true
@@ -432,8 +435,9 @@ impl Default for AppSettings {
             memory_saver_enabled: true,
             keep_ready: false,
             suspend_after_secs: 300,
-            unload_after_secs: 3600,
-            max_loaded_tabs: 12,
+            unload_after_secs: 1800,
+            max_loaded_tabs: 6,
+            awake_sites: Vec::new(),
             wallpaper_preset: default_wallpaper_preset(),
             custom_wallpaper_file: None,
             wallpaper_dim: default_wallpaper_dim(),
@@ -465,6 +469,16 @@ impl AppSettings {
         self.wallpaper_dim = self.wallpaper_dim.min(80);
         self.zoom_percent = self.zoom_percent.clamp(50, 200);
         self.max_loaded_tabs = self.max_loaded_tabs.clamp(1, 50);
+        if self.defaults_version == 4 {
+            // 0.5.2 keeps history, scroll position and typed text of sleeping tabs, so
+            // they may sleep earlier. What the user chose stays.
+            let new = Self::default();
+            if (self.unload_after_secs, self.max_loaded_tabs) == (3600, 12) {
+                self.unload_after_secs = new.unload_after_secs;
+                self.max_loaded_tabs = new.max_loaded_tabs;
+            }
+            self.defaults_version = DEFAULTS_VERSION;
+        }
         if self.defaults_version < DEFAULTS_VERSION {
             // 0.4 has a new look and keeps tabs loaded for longer, so that going
             // back to one does not load it again.
@@ -518,6 +532,8 @@ impl AppSettings {
         self.unload_after_secs = self
             .unload_after_secs
             .clamp(self.suspend_after_secs, 7 * 86_400);
+        self.awake_sites.retain(|s| !s.is_empty() && s.len() <= 253 && !s.contains(['/', ' ']));
+        self.awake_sites.truncate(MAX_AWAKE_SITES);
         self.startup_pages.retain(|u| is_web(u));
         self.startup_pages.truncate(MAX_STARTUP_PAGES);
         self.search_keywords.retain(SearchKeyword::is_usable);
