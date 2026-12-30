@@ -6,19 +6,9 @@
   const { apply } = Reflect;
   const { defineProperty, getOwnPropertyDescriptor } = Object;
 
-  // Pages can print a function to see whether it was replaced. Answer for the original.
-  const originals = new WeakMap();
-  const print = Function.prototype.toString;
-  const stand = (fn, traps) => {
-    const proxy = new Proxy(fn, traps);
-    originals.set(proxy, fn);
-    return proxy;
-  };
-  const patchPrint = () => {
-    const d = getOwnPropertyDescriptor(Function.prototype, 'toString');
-    d.value = stand(print, { apply: (fn, self, args) => apply(fn, originals.get(self) ?? self, args) });
-    defineProperty(Function.prototype, 'toString', d);
-  };
+  // The engine prints a stand-in as native code, like the original. Replacing the function
+  // that prints as well kept some sites from loading (realtor.com).
+  const stand = (fn, traps) => new Proxy(fn, traps);
 
   if (gpc && !('globalPrivacyControl' in Navigator.prototype)) {
     const like = getOwnPropertyDescriptor(Navigator.prototype, 'webdriver').get;
@@ -31,7 +21,7 @@
   // Frames share the identity of the site in the address bar.
   if (parents && parents.length) try { host = new URL(parents[parents.length - 1]).hostname; } catch { /* opaque origin */ }
   const level = Object.hasOwn(levels, host) ? levels[host] : base;
-  if (!protect || !level) { if (gpc) patchPrint(); return; }
+  if (!protect || !level) return;
 
   let seed = 2166136261;
   for (const c of salt + host) seed = Math.imul(seed ^ c.charCodeAt(0), 16777619);
@@ -178,5 +168,4 @@
 
   // Brave leaves this one out as well.
   delete Navigator.prototype.getBattery;
-  patchPrint();
 })

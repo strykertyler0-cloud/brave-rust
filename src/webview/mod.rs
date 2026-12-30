@@ -1044,7 +1044,8 @@ pub fn builtin_extensions_sync_script(enabled_ids: &[String], page_url: &str) ->
   }})();
 }})();"#,
         cookie_css = if cookie_on {
-            "'#onetrust-banner-sdk,#onetrust-consent-sdk,.cc-window,.cc-banner,[id*=\"cookie-banner\"],[class*=\"cookie-banner\"],[id*=\"cookie-consent\"],[class*=\"cookie-consent\"],[aria-label*=\"cookie\" i][role=\"dialog\"]{display:none !important;visibility:hidden !important;pointer-events:none !important;}'"
+            // Some sites note on the page itself that there is a banner (gamespot.com).
+            "'#onetrust-banner-sdk,#onetrust-consent-sdk,.cc-window,.cc-banner,:is([id*=\"cookie-banner\"],[class*=\"cookie-banner\"],[id*=\"cookie-consent\"],[class*=\"cookie-consent\"]):not(html,body,main,article,:has(main)),[aria-label*=\"cookie\" i][role=\"dialog\"]{display:none !important;visibility:hidden !important;pointer-events:none !important;}'"
         } else {
             "''"
         },
@@ -1270,6 +1271,7 @@ mod tests {
 
         let script = builtin_extensions_sync_script(&enabled, "https://www.youtube.com/watch?v=1");
         assert!(script.contains("__brave_rust_ext_cookie"));
+        assert!(script.contains(":not(html,body,main"), "never the page itself");
         assert!(script.contains("__braveRustYtTimer"));
     }
 
