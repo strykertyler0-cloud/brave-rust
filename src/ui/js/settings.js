@@ -408,7 +408,12 @@
 
     // About and updates
     setText($('app-version'), `Version ${S.version}${S.isPortable ? ', portable' : ''}`);
-    setText($('engine-version'), `Runs on WebView2 ${S.engine}`);
+    const { version: engine, built_at: built } = S.engine;
+    const since = built ? new Date(built * 1000).toLocaleDateString([], { month: 'long', year: 'numeric' }) : '';
+    setText($('engine-version'), `Runs on WebView2 ${engine}${since && `, from ${since}`}`);
+    $('engine-old').hidden = !S.engine.is_old;
+    setText($('engine-old-text'), `WebView2 shows the websites and comes with Windows. Yours is from ${since}, so it misses the security repairs made since.${S.engine.updates_off ? ' Its updates are turned off on this PC.' : ''}`);
+    $('btn-engine').onclick = () => send('new_tab', { url: ENGINE_PAGE });
     setText($('data-dir'), S.dataDir);
     $('btn-source').onclick = () => send('new_tab', { url: 'https://github.com/strykertyler0-cloud/brave-rust' });
     $('btn-default').onclick = () => send('make_default_browser');

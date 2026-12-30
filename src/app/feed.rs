@@ -221,7 +221,7 @@ impl BrowserApp {
             is_portable: self.config.portable,
             data_dir: self.config.data_dir.display().to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),
-            engine: webview::engine_version(),
+            engine: self.engine_info.get_or_init(|| win.chrome.engine_info()).clone(),
             is_current_bookmarked: self.is_bookmarked(win.active_url()),
             shortcuts: shortcuts::catalog(),
         };

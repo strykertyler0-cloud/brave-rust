@@ -1,7 +1,7 @@
 //! The browser: its windows, the event loop and the commands of the browser UI. Each
 //! area of work lives in a module of its own that extends [`BrowserApp`].
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hasher};
@@ -26,12 +26,12 @@ use crate::shields::{self, ShieldsEngine};
 use crate::shortcuts::{BrowserShortcut, Keymap};
 use crate::storage::Storage;
 use crate::types::{
-    AppSettings, IpcCommand, NtpSection, OverlayRect, SessionTab, SessionWindow, ShieldStats, SidePanelKind,
+    AppSettings, EngineInfo, IpcCommand, NtpSection, OverlayRect, SessionTab, SessionWindow, ShieldStats, SidePanelKind,
     TabId, UiEvent, WindowId, BOOKMARKS_BAR_HEIGHT, NEWTAB_URL, PAGE_INSET,
     SIDEBAR_COLLAPSED_WIDTH, SIDEBAR_WIDTH, SIDE_PANEL_WIDTH, TOOLBAR_HEIGHT, TOP_TABS_HEIGHT,
 };
 use crate::webview::{
-    self, Appearance, ChildWebView, PageEvent, PageTheme, WebViewProfilePool, ZOrder,
+    self, Appearance, ChildWebView, Crash, PageEvent, PageTheme, WebViewProfilePool, ZOrder,
 };
 use crate::{engine_prefs, log_error, log_info, setup, shortcuts, ui};
 
@@ -46,6 +46,7 @@ mod privacy;
 mod shields_ui;
 mod former;
 mod gaming;
+mod recovery;
 mod standby;
 mod strip;
 mod tabs;
@@ -338,6 +339,10 @@ struct BrowserApp {
     /// The session is saved and every window is on its way out.
     is_exiting: bool,
     is_done: bool,
+    started_at: Instant,
+    ui_crashes: Vec<Instant>,
+    /// Looked up when the first window is there.
+    engine_info: OnceCell<EngineInfo>,
     /// When the user was told that closing stops running downloads.
     warned_at: Option<Instant>,
     updates: updates::Updates,
@@ -423,6 +428,9 @@ impl BrowserApp {
             next_group_id: 1,
             is_exiting: false,
             is_done: false,
+            started_at: Instant::now(),
+            ui_crashes: Vec::new(),
+            engine_info: OnceCell::new(),
             warned_at: None,
             updates: updates::Updates::default(),
         }
@@ -639,6 +647,7 @@ impl BrowserApp {
             },
         )
         .map_err(|e| format!("failed to build the browser UI: {e}"))?;
+        self.watch_ui(window_id, &chrome);
 
         self.tao_to_win.insert(window.id(), window_id);
         self.windows.insert(

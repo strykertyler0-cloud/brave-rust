@@ -58,6 +58,7 @@
       applyTabs(e);
       takeOldLinks();
       adoptIcons();
+      setTimeout(noticeOldEngine, ENGINE_NOTICE_MS);
     },
     icon_kept({ host, icon }) {
       S.icons[host] = icon;

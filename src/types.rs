@@ -750,6 +750,18 @@ pub enum IpcCommand {
     },
 }
 
+/// About the engine that shows the pages.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EngineInfo {
+    pub version: String,
+    /// In seconds since 1970.
+    pub built_at: Option<i64>,
+    /// It is months behind, and misses what was repaired since.
+    pub is_old: bool,
+    /// Windows was told not to bring new versions.
+    pub updates_off: bool,
+}
+
 /// Events pushed from Rust to Chrome UI / New Tab Page via `window.__BRAVE_EVENT__(event)`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
@@ -779,7 +791,7 @@ pub enum UiEvent {
         is_portable: bool,
         data_dir: String,
         version: String,
-        engine: String,
+        engine: EngineInfo,
         is_current_bookmarked: bool,
         /// `(id, label, default keys)` of every keyboard shortcut.
         shortcuts: Vec<(String, String, Vec<String>)>,

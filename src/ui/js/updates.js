@@ -1,6 +1,18 @@
   // ---------------------------------------------------------------- new versions
 
   const SEEN_KEY = 'brave_rust_update_seen';
+  const SEEN_ENGINE_KEY = 'brave_rust_engine_seen';
+  const ENGINE_PAGE = 'https://developer.microsoft.com/microsoft-edge/webview2/consumer/';
+
+  /** Not while the user is busy with the start. */
+  const ENGINE_NOTICE_MS = 12000;
+
+  /** Say once that Windows left the engine behind. */
+  function noticeOldEngine() {
+    if (!S.engine.is_old || S.isPrivate || load(SEEN_ENGINE_KEY, '') === S.engine.version) return;
+    store(SEEN_ENGINE_KEY, S.engine.version);
+    toast('The engine that shows websites is out of date', 'See more', () => openSettings('about'));
+  }
 
   /** What to say about updates, and what the button beside it does. */
   function updateNews() {

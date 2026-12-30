@@ -55,7 +55,7 @@
     if (ntpTab !== null && current === null && !typed) leaveAddress();
     ntpTab = current;
     if (isFresh) {
-      const focus = () => omni.focus({ preventScroll: true });
+      const focus = () => { if (ntpTab !== null) omni.focus({ preventScroll: true }); };
       // Taking the focus lays the page out, so at the start that waits until all is there.
       if (booting) requestAnimationFrame(focus); else focus();
     }

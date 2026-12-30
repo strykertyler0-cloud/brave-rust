@@ -2,6 +2,7 @@
 //! themselves live in the submodules.
 
 mod downloads;
+mod engine;
 mod extensions;
 mod games;
 mod resources;
@@ -13,6 +14,7 @@ pub use downloads::{
     begin_download, control_download, mark_as_downloaded, refuse_download, release_download,
     saved_at, set_last_download_id, uses_proxy, DownloadControl, DownloadOffer, DownloadProgress, EngineState,
 };
+pub use engine::Crash;
 pub use extensions::{EngineExtension, ExtensionChange};
 pub use games::{game_in_front, is_in_front, set_memory_priority_low, watch_foreground, Game};
 pub use resources::{process_cost, CpuMeter, EngineProcess};
@@ -41,7 +43,7 @@ use crate::guard::{Guard, Route};
 use crate::shields::BlockKind;
 use crate::shortcuts::BrowserShortcut;
 use crate::types::{
-    ExtensionInfo, FieldRect, OverlayRect, CHROME_UI_ORIGIN, NEWTAB_URL,
+    EngineInfo, ExtensionInfo, FieldRect, OverlayRect, CHROME_UI_ORIGIN, NEWTAB_URL,
 };
 use crate::ui;
 
@@ -427,6 +429,8 @@ pub enum PageEvent {
         is_wanted: bool,
     },
     CloseRequested,
+    /// What drew the page is gone.
+    Crashed,
     Focused,
     Login {
         page: String,
@@ -621,6 +625,12 @@ impl ChildWebView {
         windows::set_memory_usage_low(&webview, true);
         windows::attach_shields_hook(&webview, guard.clone(), Rc::clone(&report));
         windows::attach_state_hooks(&webview, &report);
+        let on_crash = Rc::clone(&report);
+        engine::on_crash(&webview, move |crash| {
+            if crash == Crash::Page {
+                on_crash(PageEvent::Crashed);
+            }
+        });
         security::attach_permissions(
             &webview,
             guard.clone(),
@@ -689,6 +699,15 @@ impl ChildWebView {
     }
 
     /// Load the browser UI from the start, forgetting all it held.
+    /// `report` hears when the engine loses this page, or itself.
+    pub fn on_crash(&self, report: impl Fn(Crash) + 'static) {
+        engine::on_crash(&self.inner, report);
+    }
+
+    pub fn engine_info(&self) -> EngineInfo {
+        engine::info(&self.inner)
+    }
+
     pub fn reload_chrome(&self) {
         let _ = self.inner.reload();
     }

@@ -576,6 +576,7 @@ impl BrowserApp {
                 }
             }
             PageEvent::CloseRequested => self.close_tab(window_id, tab_id),
+            PageEvent::Crashed => self.page_crashed(window_id, tab_id),
             PageEvent::Focused => {
                 self.focus_pane(window_id, tab_id);
                 self.emit_to(window_id, &UiEvent::PageFocused);
