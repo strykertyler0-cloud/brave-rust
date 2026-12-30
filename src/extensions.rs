@@ -91,7 +91,7 @@ fn unpack(package: &[u8], parent: &Path) -> Result<Unpacked, String> {
             if let Some(key) = key {
                 add_key(&folder, key)?;
             }
-            describe(&folder).ok_or_else(|| "It has no readable manifest".to_string())
+            describe(&folder, parent).ok_or_else(|| "It has no readable manifest".to_string())
         });
     match result {
         Ok(info) => Ok(Unpacked { folder, id, info }),
@@ -316,10 +316,17 @@ fn strip_comments(text: &str) -> String {
 }
 
 /// What the browser shows about the extension in `folder`. The caller adds the ID.
-pub fn describe(folder: &Path) -> Option<ExtensionInfo> {
+/// `packages` is where the browser unpacks the files it installs.
+pub fn describe(folder: &Path, packages: &Path) -> Option<ExtensionInfo> {
     let manifest = read_manifest(folder)?;
     let text = |key: &str| manifest[key].as_str().unwrap_or_default().to_string();
-    let from_store = text("update_url").contains("google.com/service/update2");
+    let source = if folder.parent() != Some(packages) {
+        "folder"
+    } else if text("update_url").contains("google.com/service/update2") {
+        "store"
+    } else {
+        "file"
+    };
     Some(ExtensionInfo {
         id: String::new(),
         name: localized(folder, &manifest, &text("name")),
@@ -328,7 +335,7 @@ pub fn describe(folder: &Path) -> Option<ExtensionInfo> {
         enabled: true,
         is_builtin: false,
         path: Some(folder.display().to_string()),
-        source: if from_store { "store" } else { "folder" }.to_string(),
+        source: source.to_string(),
         icon: icon(folder, &manifest),
         has_popup: page(&manifest, "popup").is_some(),
         has_options: page(&manifest, "options").is_some(),

@@ -125,8 +125,12 @@ pub(super) fn attach_completion(webview: &WebView, report: Rc<dyn Fn(PageEvent)>
             args.WebErrorStatus(&mut status)?;
             let stopped = status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED;
             let url = read_text(|p| sender.Source(p));
-            // A page that answers with an error code did load.
-            let answered = ok.as_bool() || status == COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
+            // A site that answers with an error page did load.
+            let mut code = 0;
+            if let Ok(args) = args.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
+                let _ = args.HttpStatusCode(&mut code);
+            }
+            let answered = ok.as_bool() || code != 0;
             report(if answered || stopped {
                 PageEvent::LoadFinished(url)
             } else {

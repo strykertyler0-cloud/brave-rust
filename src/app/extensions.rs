@@ -57,10 +57,11 @@ impl BrowserApp {
             return;
         };
         self.extensions.is_supported = win.chrome.supports_extensions();
+        let packages = self.config.extensions_dir();
         let saved = self.storage.list_unpacked_extensions().unwrap_or_default();
         for (path, enabled) in &saved {
             let folder = Path::new(path);
-            if let Some(mut info) = extensions::describe(folder) {
+            if let Some(mut info) = extensions::describe(folder, &packages) {
                 info.id = extensions::id_of(folder);
                 info.enabled = *enabled;
                 self.extensions.installed.push(info);
@@ -72,8 +73,7 @@ impl BrowserApp {
         });
         win.chrome.list_extensions(done);
 
-        let folder = self.config.extensions_dir();
-        self.work(move || remove_leftovers(&folder, &saved), |_, ()| {});
+        self.work(move || remove_leftovers(&packages, &saved), |_, ()| {});
     }
 
     fn sync_extensions(&mut self, running: &[EngineExtension]) {
@@ -144,7 +144,7 @@ impl BrowserApp {
         let Some(folder) = path.map(PathBuf::from) else {
             return;
         };
-        match extensions::describe(&folder) {
+        match extensions::describe(&folder, &self.config.extensions_dir()) {
             Some(info) => {
                 let id = Some(extensions::id_of(&folder));
                 self.ask_install(window_id, Unpacked { folder, id, info }, true);
