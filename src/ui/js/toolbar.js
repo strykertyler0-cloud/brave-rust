@@ -313,8 +313,8 @@
     const display = $('omnibox-display');
     if (isNewTab(url)) {
       omni.value = '';
-      omni.placeholder = '';
-      display.replaceChildren(`Search ${engineName()} or enter an address`);
+      omni.placeholder = `Search ${engineName()} or enter an address`;
+      display.replaceChildren(omni.placeholder);
       return;
     }
     if (isInsecure(url)) url = url.slice(INSECURE.length);
@@ -431,6 +431,13 @@
     if (!isNewTab(activeTab()?.url) && !isInsecure(activeTab()?.url)) omni.value = activeTab().url;
     requestAnimationFrame(() => { if (document.activeElement === omni && !typed) omni.select(); });
   });
+  /** There is no blur event when the page has the keyboard already. */
+  function leaveAddress() {
+    omni.blur();
+    typed = '';
+    closePop('suggest');
+    showAddress();
+  }
   omni.addEventListener('blur', () => { typed = ''; closePop('suggest'); showAddress(); });
   searchBox($('ntp-input'), { typing: () => {}, done: () => { $('ntp-input').value = ''; } });
   $('ntp-input').addEventListener('blur', () => { if (field === $('ntp-input')) closePop('suggest'); });

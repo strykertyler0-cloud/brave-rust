@@ -37,6 +37,9 @@
     localStorage.removeItem(OLD_LINKS_KEY);
   }
 
+  /** The new tab that has had the focus already. */
+  let ntpTab = null;
+
   function renderNtp() {
     const tab = shownIds().map(tabById).find((t) => t && isNewTab(t.url));
     const show = !!tab;
@@ -46,8 +49,13 @@
       renderNtpSections();
       if (!booting) send('ntp_ready');
     }
-    if (show && tab.id === S.activeId && document.activeElement === document.body) {
-      const focus = () => $('ntp-input').focus({ preventScroll: true });
+    // The address bar is ready to type in as soon as a new tab is there.
+    const current = show && tab.id === S.activeId ? tab.id : null;
+    const isFresh = current !== null && current !== ntpTab;
+    if (ntpTab !== null && current === null && !typed) leaveAddress();
+    ntpTab = current;
+    if (isFresh) {
+      const focus = () => omni.focus({ preventScroll: true });
       // Taking the focus lays the page out, so at the start that waits until all is there.
       if (booting) requestAnimationFrame(focus); else focus();
     }

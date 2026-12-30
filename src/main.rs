@@ -6,6 +6,7 @@ use brave_rust::{app, setup};
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let exe = std::env::current_exe().unwrap_or_default();
+    setup::load_system_libraries_only();
     if let Some(mode) = setup::requested(&exe, &args) {
         std::process::exit(setup::run(&mode));
     }

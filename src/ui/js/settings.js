@@ -41,7 +41,7 @@
     root.dataset.bookmarks = s.show_bookmarks_bar;
     renderKeyHints();
     relabel($('btn-sidebar'), s.sidebar_collapsed ? 'Expand sidebar' : 'Collapse sidebar');
-    if (document.activeElement !== omni) showAddress();
+    if (document.activeElement !== omni || !(onPage() || typed)) showAddress(); else renderAddressIcon();
     renderExtensionButtons();
     renderWallpaper();
     if (ntpShown) renderNtpSections();

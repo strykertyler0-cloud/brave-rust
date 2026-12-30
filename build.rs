@@ -38,6 +38,12 @@ fn main() {
         return;
     }
 
+    // Libraries that the program needs from the start come from Windows, never from the
+    // folder it was downloaded to.
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    }
+
     // MSVC links the `.res` that rc.exe writes; GNU ld needs windres' COFF object.
     let is_gnu = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu");
     let rc_path = if is_gnu {

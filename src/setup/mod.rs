@@ -14,7 +14,10 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
-use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+use windows::Win32::System::LibraryLoader::{
+    GetModuleHandleW, GetProcAddress, LoadLibraryW, SetDefaultDllDirectories,
+    LOAD_LIBRARY_SEARCH_SYSTEM32,
+};
 use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER,
     REG_DWORD, REG_SZ, RRF_RT_REG_SZ,
@@ -360,6 +363,12 @@ fn remove_old_versions(folder: &Path) {
     for path in old_versions(folder) {
         let _ = std::fs::remove_file(path);
     }
+}
+
+/// Libraries come from Windows alone. The installer mostly runs in the downloads folder,
+/// where a website may have put a file with the name of one.
+pub fn load_system_libraries_only() {
+    let _ = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
 }
 
 /// The same for the folder of this copy of the browser.

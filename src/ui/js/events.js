@@ -20,6 +20,7 @@
     S.activeId = e.active_tab_id;
     S.bookmarked = e.is_current_bookmarked;
     if (switched) {
+      leaveAddress(); // What was typed belonged to the other tab.
       if (!drag) closeMenus();
       if (S.activeId !== findTab) closeFind(false);
     }
@@ -167,7 +168,10 @@
     toast(e) { toast(e.message); },
     browsing_data_cleared(e) { toast(e.message); },
     focus_omnibox: focusAddress,
-    page_focused: closeMenus,
+    page_focused() {
+      if (onPage()) leaveAddress();
+      closeMenus();
+    },
     popup_blocked({ url }) {
       const site = isWeb(url) && hostOf(url);
       if (site) toast(`A window for ${site} was blocked`, 'Open', () => send('new_tab', { url }));
