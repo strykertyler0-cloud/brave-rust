@@ -163,8 +163,10 @@ impl BrowserApp {
         let mut is_history_gone = true;
         if history && !self.is_private(window_id) {
             is_history_gone = self.stored(self.storage.clear_history(since));
+            self.unsaved = feed::Unsaved::default();
+            is_history_gone &= self.stored(self.storage.forget_reports(since));
             is_history_gone &= self.forget_sessions();
-            self.icons.forget(since);
+            self.forget_icons(since);
             safety::forget_damaged(&self.config.db_path());
             self.history_changed();
         }

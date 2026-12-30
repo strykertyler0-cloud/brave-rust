@@ -1,7 +1,7 @@
 //! Everything the user can change, with the defaults and the rules that keep stored
 //! values usable. The UI sees one flat object; the groups only exist on this side.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use crate::shields::rules::Level;
 use crate::shields::updater::MORE_LISTS;
@@ -94,6 +94,48 @@ impl DownloadSettings {
     }
 }
 
+const MAX_GAMES: usize = 100;
+const GAME_MODES: [&str; 4] = ["usual", "light", "strong", "off"];
+
+/// How far the browser steps aside while a game runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum StepAside {
+    #[default]
+    Off,
+    /// Slow cores and downloads held back; all tabs go on.
+    Light,
+    /// Tabs in the background sleep too.
+    Usual,
+    /// They are unloaded, even those used a moment ago.
+    Strong,
+}
+
+impl StepAside {
+    fn from_name(name: &str) -> Self {
+        match name {
+            "off" => Self::Off,
+            "light" => Self::Light,
+            "strong" => Self::Strong,
+            _ => Self::Usual,
+        }
+    }
+}
+
+/// What the user wants for one game, or for a program that is none.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GameRule {
+    /// Without `.exe`, in small letters.
+    pub program: String,
+    pub name: String,
+    /// One of `GAME_MODES`, or empty for the same as other games.
+    pub mode: String,
+    /// KB per second for downloads, 0 for no limit, `None` for the same as in other games.
+    pub limit_kb: Option<u32>,
+    /// A game because the user says so, whatever it looks like.
+    pub is_added: bool,
+}
+
 pub const PERMISSION_KINDS: [&str; 10] = [
     "camera",
     "microphone",
@@ -122,6 +164,12 @@ pub struct PrivacySettings {
     /// `system`, `cloudflare`, `quad9`, `adguard` or `custom`.
     pub dns_provider: String,
     pub dns_custom: String,
+    /// Keep a report of what was stopped on each website, on this computer only.
+    pub keep_reports: bool,
+    /// Suggestions the user does not want to see again, such as `strict:example.com`.
+    pub declined_advice: Vec<String>,
+    /// Ask the websites of bookmarks and shortcuts that have no icon yet for it.
+    pub find_icons: bool,
     /// What to delete when the browser closes: `history`, `cache`, `cookies`.
     pub clear_on_exit: Vec<String>,
     /// Permissions that no site may ask for. Any other is asked for each site.
@@ -139,6 +187,9 @@ impl Default for PrivacySettings {
             hide_local_addresses: true,
             dns_provider: "system".to_string(),
             dns_custom: String::new(),
+            keep_reports: true,
+            declined_advice: Vec::new(),
+            find_icons: true,
             clear_on_exit: Vec::new(),
             blocked_permissions: Vec::new(),
         }
@@ -152,6 +203,9 @@ impl PrivacySettings {
             &["system", "cloudflare", "quad9", "adguard", "custom"],
         );
         cut(&mut self.dns_custom, 300);
+        let many = self.declined_advice.len().saturating_sub(200);
+        self.declined_advice.drain(..many);
+        self.declined_advice.iter_mut().for_each(|key| cut(key, 300));
         self.clear_on_exit
             .retain(|k| matches!(k.as_str(), "history" | "cache" | "cookies"));
         self.blocked_permissions
@@ -430,6 +484,10 @@ pub struct AppSettings {
     pub memory_limit_mb: u32,
     /// Step aside by itself when a game fills the screen.
     pub gaming_auto: bool,
+    /// How far to step aside, unless a game has a rule of its own.
+    pub game_mode: String,
+    /// The games that ran so far, and other programs the user has named.
+    pub games: Vec<GameRule>,
     /// Work on slow, efficient cores while another program is in front.
     pub quiet_in_background: bool,
     /// Sites whose tabs never sleep.
@@ -534,6 +592,8 @@ impl Default for AppSettings {
             max_loaded_tabs: 6,
             memory_limit_mb: 0,
             gaming_auto: true,
+            game_mode: "usual".to_string(),
+            games: Vec::new(),
             quiet_in_background: true,
             awake_sites: Vec::new(),
             wallpaper_preset: default_wallpaper_preset(),
@@ -585,6 +645,22 @@ impl AppSettings {
             "round" => 14.0,
             _ => 8.0,
         }
+    }
+
+    pub fn game_rule(&self, program: &str) -> Option<&GameRule> {
+        self.games.iter().find(|g| g.program == program)
+    }
+
+    /// How far to step aside for `program`, or for no game in particular.
+    pub fn step_aside(&self, program: Option<&str>) -> StepAside {
+        let own = program.and_then(|p| self.game_rule(p)).map(|g| g.mode.as_str());
+        StepAside::from_name(own.filter(|m| !m.is_empty()).unwrap_or(&self.game_mode))
+    }
+
+    /// KB per second for all downloads while `program` is played, 0 for no limit.
+    pub fn game_limit(&self, program: Option<&str>) -> u32 {
+        let own = program.and_then(|p| self.game_rule(p)?.limit_kb);
+        own.unwrap_or(self.downloads.game_limit_kb)
     }
 
     /// `0xRRGGBB` of the accent colour in light or dark windows.
@@ -680,6 +756,19 @@ impl AppSettings {
         if !is_known {
             self.accent = default_accent();
         }
+        // Off for all games is the switch above it.
+        one_of(&mut self.game_mode, &GAME_MODES[..3]);
+        for game in &mut self.games {
+            cut(&mut game.program, 120);
+            cut(&mut game.name, 60);
+            if !game.mode.is_empty() {
+                one_of(&mut game.mode, &GAME_MODES);
+            }
+        }
+        let mut seen = HashSet::new();
+        self.games.retain(|g| !g.program.is_empty() && seen.insert(g.program.clone()));
+        // The ones played last come first.
+        self.games.truncate(MAX_GAMES);
         one_of(&mut self.corners, &["soft", "sharp", "round"]);
         one_of(&mut self.motion, &["system", "on", "off"]);
         if !matches!(self.tab_layout.as_str(), "vertical" | "top") {

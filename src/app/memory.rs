@@ -4,11 +4,15 @@
 use super::strip::TabState;
 use super::gaming::Pace;
 use super::*;
-use crate::memory_saver::{SleepAction, TabActivity};
+use crate::memory_saver::{Room, SleepAction, TabActivity};
 use crate::types::{MemoryInfo, ProcessResources, TabResources, TabSleepState};
 use crate::webview::EngineProcess;
 
 const TICK: Duration = Duration::from_secs(15);
+/// Below this the computer has memory to spare for tabs that were just used.
+const AMPLE_PERCENT: u32 = 60;
+/// Whoever comes back to a tab this soon finds it as it was, down to the last picture.
+const LEAN_AFTER: Duration = Duration::from_secs(20);
 /// From here on the computer itself is short of memory.
 const SCARCE_PERCENT: u32 = 85;
 
@@ -46,6 +50,7 @@ impl BrowserApp {
                 return; // Waiting out of sight, see `standby.rs`.
             }
             app.flush_stats();
+            app.save_stats();
             if app.session_dirty.get() {
                 app.save_session();
             }
@@ -100,17 +105,34 @@ impl BrowserApp {
     /// Put background tabs to sleep as the settings say.
     pub(super) fn save_memory(&mut self, is_tick: bool) {
         let tabs = self.tab_activities();
-        let is_short = self.gaming.is_on || webview::memory_in_use_percent() >= SCARCE_PERCENT;
-        let mut actions = self.memory_saver.evaluate(Instant::now(), &tabs, is_short);
+        let in_use = webview::memory_in_use_percent();
+        let is_short = self.gaming.needs_room() || in_use >= SCARCE_PERCENT;
+        let room = match in_use {
+            _ if is_short => Room::Scarce,
+            0..AMPLE_PERCENT => Room::Ample,
+            _ => Room::Enough,
+        };
+        let mut actions = self.memory_saver.evaluate(Instant::now(), &tabs, room);
         let limit = self.settings.memory_limit_mb;
         if actions.is_empty() && limit > 0 && webview::sample_process_tree_memory().2 > limit as f32 {
             // One at a time: the next tick sees what it brought.
             actions.extend(MemorySaver::longest_unused(&tabs));
         }
         self.put_to_sleep(&actions, false);
+        self.make_lean(is_short);
         let settings_shown = || self.windows.values().any(|w| w.shows_builtin("Settings"));
         if !actions.is_empty() || (is_tick && settings_shown()) {
             self.push_memory();
+        }
+    }
+
+    /// Have the engine hold less for tabs in the background.
+    fn make_lean(&mut self, is_short: bool) {
+        let tabs = self.windows.values_mut().flat_map(|w| w.tabs.iter_mut());
+        for tab in tabs.filter(|t| !t.is_audible && (is_short || t.last_active.elapsed() >= LEAN_AFTER)) {
+            if let Some(view) = tab.view.as_mut().filter(|v| !v.is_shown && !v.web.is_playing_audio()) {
+                view.save_memory(true);
+            }
         }
     }
 
@@ -232,7 +254,8 @@ impl BrowserApp {
                 }),
             }
         }
-        self.emit_to(window_id, &UiEvent::TabResources { tabs, other });
+        let pc_memory_percent = webview::memory_in_use_percent();
+        self.emit_to(window_id, &UiEvent::TabResources { tabs, other, pc_memory_percent });
     }
 
     /// A picture of a tab for its preview; only pages on screen have one.

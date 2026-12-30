@@ -23,7 +23,7 @@ A small, fast browser for Windows that blocks ads and steps aside while you play
 
 You need 64-bit Windows 10 or 11 with the Microsoft Edge WebView2 Runtime. Windows 11 includes it.
 
-Download `BraveRust-Setup-0.8.0.exe` from the [latest release](https://github.com/strykertyler0-cloud/brave-rust/releases/latest) and run it. It installs for your Windows account only and needs no administrator rights. The first start helps you pick a look and bring your bookmarks. From then on the browser tells you when there is a new version and installs it if you say so. You can remove it in Windows Settings; it asks whether your data should go too.
+Download `BraveRust-Setup-0.9.0.exe` from the [latest release](https://github.com/strykertyler0-cloud/brave-rust/releases/latest) and run it. It installs for your Windows account only and needs no administrator rights. The first start helps you pick a look and bring your bookmarks. From then on the browser tells you when there is a new version and installs it if you say so. You can remove it in Windows Settings; it asks whether your data should go too.
 
 To use it without installing, download the zip, extract it and run `brave-rust.exe`. Your data lives in `%LOCALAPPDATA%\brave-rust` either way. To keep it next to the program instead, run `brave-rust.exe --portable`.
 
@@ -36,11 +36,14 @@ The program is not code signed, so Windows SmartScreen may warn you the first ti
 - Two pages side by side in one window.
 - A panel to search open tabs, reopen closed ones, close duplicates, save sets of tabs, and see how much memory each one uses.
 - Pin, lock, mute, duplicate, preview, drag to reorder or into a window of its own.
-- Unused tabs sleep after five minutes and give all their memory back after half an hour, or sooner when more than six are loaded or the PC runs short of memory. Back, Forward and your place on the page are kept. You choose the times. Pinned tabs, tabs playing sound, tabs you typed something in and sites you name stay loaded.
+- Unused tabs sleep after five minutes and give all their memory back after half an hour, or sooner when more than six are loaded or the PC runs short of memory. While it has plenty, two more you just used stay ready. Back, Forward and your place on the page are kept. You choose the times. Pinned tabs, tabs playing sound, tabs you typed something in and sites you name stay loaded.
 
 **Gaming mode**
-- Starts by itself when a game fills the screen, or from the menu. The browser moves to slow, efficient cores, puts background tabs to sleep, gives memory back, holds downloads to a limit you choose and waits with updates. Tabs that play sound keep playing.
+- Starts by itself when a game fills the screen, or when you say so. The browser moves to slow, efficient cores, puts background tabs to sleep, gives memory back, holds downloads to a limit you choose and waits with updates. Tabs that play sound keep playing. When the game ends, everything goes back to normal.
+- You choose how far it steps aside, for all games or for one: a little, so that a guide or a stream beside the game goes on, normally, or all the way. Each game can have a download limit of its own.
+- Add a program it does not notice, or say that something is not a game.
 - Games are recognized from outside: by the list Windows keeps of them, or by a window that fills the screen. The browser never opens a game's process.
+- Performance at a glance (`Ctrl+Shift+M`): memory, processor, and the busiest tabs, each with a button to put it to sleep.
 - Limits for memory and download speed that also hold outside of games.
 
 **Getting around**
@@ -74,6 +77,9 @@ The program is not code signed, so Windows SmartScreen may warn you the first ti
 - Tracking numbers are taken out of links. A site can be forgotten as soon as you close it, or kept from running scripts.
 - Not covered: trackers that hide behind a site's own address (CNAME), and lists that need to change a page's scripts.
 - `https` where a site has it, or `https` only. Third-party cookies are blocked. DNS can be encrypted.
+- A privacy report shows what was stopped, day by day and on which websites, and which trackers turned up on several of them. It stays on this PC for 90 days and goes with the history.
+- Each website has a page of its own: what it tried, the cookies it stored, what it may use, and switches for ads, trackers, fingerprinting, `https` and the scripts of other sites.
+- Suggestions come from what websites really did here, such as Strict for one that tries hard to follow you.
 - Every permission a site gets is asked for once and listed in Settings.
 - Fingerprinting protection adds noise to what pages read back from canvas and audio, different for every site and every start. Strict also gives general answers about processor, memory and graphics card. It makes you harder to recognize, not anonymous: your address, screen, language and fonts stay visible, and background workers are not covered.
 - Private windows write nothing to the history database, and their cookies and cache are discarded on close.
@@ -84,27 +90,31 @@ The program is not code signed, so Windows SmartScreen may warn you the first ti
 - They run in Microsoft's WebView2 engine, which supports part of what Chrome offers. Extensions that work inside pages, block content or open a small window usually work. Ones that need Chrome's side panel, sync, sign-in or full control of tabs do not, and none run in private windows.
 
 <img src="docs/screenshots/split-view.png" width="49%" alt="Two pages side by side and a tab group" /> <img src="docs/screenshots/side-tabs-light.png" width="49%" alt="Light theme with tabs down the side and the Tabs panel" />
-<img src="docs/screenshots/shields.png" width="49%" alt="Shields for one site" /> <img src="docs/screenshots/performance.png" width="49%" alt="Gaming mode and performance settings" />
+<img src="docs/screenshots/shields.png" width="49%" alt="Shields for one site" /> <img src="docs/screenshots/privacy.png" width="49%" alt="The privacy report" />
+<img src="docs/screenshots/performance.png" width="49%" alt="Performance at a glance" /> <img src="docs/screenshots/gaming.png" width="49%" alt="Gaming mode with settings for each game" />
 <img src="docs/screenshots/downloads.png" width="49%" alt="The downloads page with two running downloads" /> <img src="docs/screenshots/extensions.png" width="49%" alt="Discovering extensions" />
 <img src="docs/screenshots/welcome.png" width="49%" alt="The first start" /> <img src="docs/screenshots/installer.png" width="49%" alt="The installer" />
 
 ## Speed
 
-Measured on one Windows 11 PC, 0.7.0 and 0.8.0 taking turns.
+Measured on one Windows 11 PC, 0.8.0 and 0.9.0 taking turns, with `./scripts/test-app.ps1 <program> -Measure`.
 
-| | 0.7.0 | 0.8.0 |
+| | 0.8.0 | 0.9.0 |
 |---|---:|---:|
-| Start until the new tab page is drawn, median | 477 ms | 474 ms |
-| Private memory with 6 pages open | 554 and 541 MB | 548 and 539 MB |
-| A small page, loaded | 46 ms | 46 ms |
+| Switching between 8 of 13 tabs, median | 53 ms | 7 ms |
+| Drawing 300 bookmarks | 7.3 ms | 0.3 ms |
+| A small page in a new tab, loaded | 65 ms | 61 ms |
+| Start until the new tab page is drawn, median | 456 ms | 462 ms |
+| Private memory with 13 tabs, just used | 452 MB | 530 MB |
+| The same two minutes later | 437 MB | 461 MB |
 
-The two are equally fast: the differences are chance. The work on safety costs nothing that can be measured.
+Both start equally fast: the difference is chance. Going back to a tab is instant because two more tabs than before stay loaded for two minutes, and that is what the memory goes to. It only happens while less than 60 % of the memory of the PC is in use.
 
 | Gaming mode | Before | During |
 |---|---:|---:|
-| Memory in use (working set), 5 pages open | 495 MB | 35 MB |
+| Memory in use (working set), 5 websites open | 780 MB | 36 MB |
 
-Nearly all of a full start is Microsoft's WebView2 engine and the graphics driver getting ready. Memory levels off because at most six pages stay loaded. Nearly all of it is the engine as well; the browser's own process takes about 10 MB.
+Nearly all of a full start is Microsoft's WebView2 engine and the graphics driver getting ready. Memory levels off because at most six pages stay loaded, or eight for a moment. Nearly all of it is the engine as well; the browser's own process takes about 10 MB.
 
 ## Keyboard shortcuts
 
@@ -112,7 +122,10 @@ Nearly all of a full start is Microsoft's WebView2 engine and the graphics drive
 |---|---|
 | `Ctrl+T` / `Ctrl+W` / `Ctrl+Shift+T` | New tab / close tab / reopen closed tab |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
+| `Alt+Q` | Back to the tab you came from |
 | `Ctrl+1` to `Ctrl+8`, `Ctrl+9` | Go to that tab, or the last one |
+| `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown` | Move the tab |
+| `Alt+P` / `Ctrl+Shift+K` | Pin / duplicate the tab |
 | `Ctrl+N` / `Ctrl+Shift+N` | New window / new private window |
 | `Ctrl+L` or `Alt+D` | Address bar |
 | `Ctrl+Shift+P` | Command palette |
@@ -122,13 +135,16 @@ Nearly all of a full start is Microsoft's WebView2 engine and the graphics drive
 | `Ctrl+Shift+B` | Collapse or expand the sidebar |
 | `Ctrl+D` / `Ctrl+Shift+O` | Bookmark this page / show bookmarks |
 | `Ctrl+H` / `Ctrl+J` | History / downloads |
-| `Ctrl+F` | Find in page |
+| `Ctrl+F` / `F3` / `Shift+F3` | Find in page / next / previous |
+| `Alt+S` / `Alt+Shift+S` | Shields for this site / privacy report |
+| `Ctrl+Shift+M` | Performance |
 | `Ctrl+M` | Mute or unmute the tab |
 | `Ctrl+R` or `F5` / `Ctrl+Shift+R` or `Ctrl+F5` | Reload / reload without the cache |
 | `Alt+Left` / `Alt+Right` | Back / forward |
 | `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset |
 | `Ctrl+P` / `F11` / `F12` | Print / full screen / developer tools |
 | `Ctrl+Shift+Del` | Delete browsing data |
+| `Ctrl+Shift+W` / `Ctrl+/` | Close the window / all shortcuts |
 
 You can change these in Settings.
 
@@ -158,6 +174,7 @@ One WebView draws the whole interface, including the new tab page. Each open pag
 | `src/ui/` | The interface: plain HTML, CSS and JavaScript embedded in the program |
 | `src/webview/` | Page WebViews and the Windows WebView2 calls |
 | `src/shields/` | Filter engine, levels, links, list updates and fingerprinting protection |
+| `src/advice.rs` | Suggestions for more privacy, from what websites did |
 | `src/guard.rs` | What happens to each page and request before it loads |
 | `src/engine_prefs.rs` | Settings that only the engine itself can apply |
 | `src/memory_saver.rs` | When tabs sleep and unload |
@@ -172,7 +189,8 @@ One WebView draws the whole interface, including the new tab page. Each open pag
 | `src/updates.rs` | Asking GitHub for new versions, checking and fetching them |
 | `src/fetch.rs` | Downloads in several parts |
 | `src/store.rs`, `src/extensions.rs` | The Chrome Web Store, and unpacking extensions |
-| `src/storage.rs` | SQLite: bookmarks, history, settings, sessions, downloads |
+| `src/icons.rs` | The icons of websites, kept for bookmarks and lists |
+| `src/storage.rs`, `src/storage/reports.rs` | SQLite: bookmarks, history, settings, sessions, downloads, reports |
 | `src/types.rs` | Shared types, layout sizes, messages between interface and host |
 | `tests/app/` | The tests that use the browser itself |
 

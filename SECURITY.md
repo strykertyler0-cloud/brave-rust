@@ -4,7 +4,7 @@
 
 | Version | Supported |
 | --- | :---: |
-| `0.8.x` | ✅ |
+| `0.9.x` | ✅ |
 
 ## Security Architecture & Hardening Controls
 
@@ -19,6 +19,7 @@
 - **Addresses**: A window that its opener writes into is shown as `about:blank`, and websites cannot open the browser's own pages. Long, right-to-left and look-alike addresses still show the site they belong to.
 - **Engine updates**: Holes in the engine are closed by Microsoft's updates of WebView2, not by this program. Settings, About says when the engine is more than 90 days old.
 - **Safety copy**: Bookmarks, settings and passwords (encrypted as in the database) are copied once a day beside the database. History is not.
+- **Privacy report**: What was stopped on which website is kept in the local database for 90 days, is deleted with the history, and never leaves the PC. The privacy page lists the names of cookies but never reads out their values to the interface.
 - **Private Mode Guarantees**: Private Windows (`Ctrl+Shift+N`) run with WebView2 `IsInPrivateModeEnabled` and strictly perform **zero SQLite writes**.
 
 ## Reporting a Vulnerability

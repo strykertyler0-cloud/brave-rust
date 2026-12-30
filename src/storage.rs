@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -12,13 +12,16 @@ use crate::types::{
     HistoryEntry, HistoryQuery, SavedLogin, SavedSession, SessionWindow, ShieldStats, SitePermission,
 };
 
+mod reports;
+pub use reports::SiteCount;
+
 const DEFAULT_BOOKMARK_FOLDER: &str = "Bookmarks Bar";
 const SETTINGS_KEY: &str = "app_settings";
 const SESSION_KEY: &str = "last_session";
 /// The former profiles whose data is in here already.
 const MERGED_KEY: &str = "merged_profiles";
 /// Raise this together with a step in `migrate` when a table's columns change.
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 8;
 /// The local day a time belongs to, such as 20261230.
 const DAY_OF: &str = "CAST(strftime('%Y%m%d', ?1, 'unixepoch', 'localtime') AS INTEGER)";
 const MAX_DOWNLOADS: i64 = 500;
@@ -97,7 +100,8 @@ impl Storage {
                 updated_at INTEGER NOT NULL,
                 level INTEGER,
                 block_scripts INTEGER NOT NULL DEFAULT 0,
-                forget INTEGER NOT NULL DEFAULT 0
+                forget INTEGER NOT NULL DEFAULT 0,
+                details INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS stats (
@@ -149,6 +153,29 @@ impl Storage {
                 allowed INTEGER NOT NULL,
                 PRIMARY KEY (origin, kind)
             );
+            -- Without an icon: the website was asked and had none.
+            CREATE TABLE IF NOT EXISTS site_icons (
+                host TEXT PRIMARY KEY,
+                icon TEXT,
+                seen_at INTEGER NOT NULL
+            ) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS site_days (
+                host TEXT NOT NULL,
+                day INTEGER NOT NULL,
+                ads INTEGER NOT NULL,
+                trackers INTEGER NOT NULL,
+                upgrades INTEGER NOT NULL,
+                PRIMARY KEY (host, day)
+            ) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS site_blocked (
+                host TEXT NOT NULL,
+                blocked TEXT NOT NULL,
+                is_ad INTEGER NOT NULL,
+                count INTEGER NOT NULL,
+                day INTEGER NOT NULL,
+                PRIMARY KEY (host, blocked)
+            ) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS idx_site_blocked ON site_blocked (blocked);
             CREATE TABLE IF NOT EXISTS saved_sessions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
@@ -194,6 +221,13 @@ impl Storage {
                 "UPDATE shields_exceptions SET level = 0 WHERE shields_enabled = 0;
                  DELETE FROM shields_exceptions WHERE shields_enabled = 1;
                  DROP INDEX IF EXISTS idx_shields_disabled;",
+            )?;
+        }
+        // 0.9 has finer switches for a site.
+        if self.conn.prepare("SELECT details FROM shields_exceptions").is_err() {
+            self.conn.execute(
+                "ALTER TABLE shields_exceptions ADD COLUMN details INTEGER NOT NULL DEFAULT 0",
+                [],
             )?;
         }
         self.conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -466,6 +500,73 @@ impl Storage {
             })
         })?;
         rows.collect()
+    }
+
+    // -------------------------------------------------------------------------
+    // Icons of websites
+    // -------------------------------------------------------------------------
+
+    /// Host and icon of every website that has one.
+    pub fn list_site_icons(&self) -> Result<Vec<(String, String)>> {
+        self.conn
+            .prepare("SELECT host, icon FROM site_icons WHERE icon IS NOT NULL")?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
+    }
+
+    /// `None` notes that the website was asked and has none.
+    pub fn set_site_icon(&self, host: &str, icon: Option<&str>) -> Result<()> {
+        self.conn
+            .prepare_cached(
+                "INSERT INTO site_icons (host, icon, seen_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (host) DO UPDATE SET
+                     icon = COALESCE(excluded.icon, icon), seen_at = excluded.seen_at",
+            )?
+            .execute(params![host, icon, unix_timestamp()])
+            .map(drop)
+    }
+
+    /// Whether the website was asked after `since` and had no icon.
+    pub fn has_no_icon(&self, host: &str, since: i64) -> Result<bool> {
+        self.conn
+            .prepare_cached("SELECT 1 FROM site_icons WHERE host = ?1 AND icon IS NULL AND seen_at >= ?2")?
+            .exists(params![host, since])
+    }
+
+    /// Delete what was seen after `since`, or everything. The hosts in `stay` only lose the
+    /// time they were seen.
+    pub fn forget_site_icons(&self, since: Option<i64>, stay: &HashSet<String>) -> Result<()> {
+        let change = self.conn.unchecked_transaction()?;
+        for (host, _) in self.site_icons_since(since.unwrap_or(0))? {
+            let sql = match stay.contains(&host) {
+                true => "UPDATE site_icons SET seen_at = 0 WHERE host = ?1",
+                false => "DELETE FROM site_icons WHERE host = ?1",
+            };
+            self.conn.prepare_cached(sql)?.execute([host])?;
+        }
+        change.commit()
+    }
+
+    /// Keep the `most` that were seen last, and those in `stay`.
+    pub fn tidy_site_icons(&self, most: usize, stay: &HashSet<String>) -> Result<()> {
+        let mut others = self.site_icons_since(0)?;
+        others.retain(|(host, _)| !stay.contains(host));
+        if others.len() <= most {
+            return Ok(());
+        }
+        others.sort_unstable_by_key(|(_, seen_at)| std::cmp::Reverse(*seen_at));
+        let change = self.conn.unchecked_transaction()?;
+        for (host, _) in &others[most..] {
+            self.conn.prepare_cached("DELETE FROM site_icons WHERE host = ?1")?.execute([host])?;
+        }
+        change.commit()
+    }
+
+    fn site_icons_since(&self, since: i64) -> Result<Vec<(String, i64)>> {
+        self.conn
+            .prepare_cached("SELECT host, seen_at FROM site_icons WHERE seen_at >= ?1")?
+            .query_map([since], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
     }
 
     // -------------------------------------------------------------------------
@@ -809,29 +910,39 @@ impl Storage {
         self.conn
             .execute(
                 "INSERT OR REPLACE INTO shields_exceptions
-                 (domain, shields_enabled, updated_at, level, block_scripts, forget)
-                 VALUES (?1, ?2, unixepoch(), ?3, ?4, ?5)",
+                 (domain, shields_enabled, updated_at, level, block_scripts, forget, details)
+                 VALUES (?1, ?2, unixepoch(), ?3, ?4, ?5, ?6)",
                 params![
                     domain.as_ref(),
                     rule.level != Some(Level::Off),
                     rule.level.map(|l| l as u8),
                     rule.block_scripts,
                     rule.forget,
+                    rule.details(),
                 ],
             )
             .map(drop)
     }
 
+    /// When a page of a website, given as `https://example.com`, was last open.
+    pub fn last_visit(&self, origin: &str) -> Result<Option<i64>> {
+        // Everything between `origin/` and what comes after it in the alphabet.
+        self.conn
+            .prepare_cached("SELECT MAX(last_visited_at) FROM history WHERE url >= ?1 AND url < ?2")?
+            .query_row([format!("{origin}/"), format!("{origin}0")], |row| row.get(0))
+    }
+
     pub fn list_site_rules(&self) -> Result<Vec<(String, SiteRule)>> {
         self.conn
-            .prepare("SELECT domain, level, block_scripts, forget FROM shields_exceptions")?
+            .prepare("SELECT domain, level, block_scripts, forget, details FROM shields_exceptions")?
             .query_map([], |row| {
                 let rule = SiteRule {
                     level: row.get::<_, Option<u8>>(1)?.map(Level::from_number),
                     block_scripts: row.get(2)?,
                     forget: row.get(3)?,
+                    ..SiteRule::default()
                 };
-                Ok((row.get(0)?, rule))
+                Ok((row.get(0)?, rule.with_details(row.get(4)?)))
             })?
             .collect()
     }
@@ -1208,6 +1319,30 @@ mod tests {
     }
 
     #[test]
+    fn icons_of_bookmarks_outlast_the_history() {
+        let db = Storage::open_in_memory().unwrap();
+        db.set_site_icon("a.example", Some("/icon/a")).unwrap();
+        db.set_site_icon("b.example", Some("/icon/b")).unwrap();
+        db.set_site_icon("none.example", None).unwrap();
+        assert!(db.has_no_icon("none.example", 0).unwrap());
+        assert!(!db.has_no_icon("none.example", i64::MAX).unwrap(), "it may be asked again");
+        assert!(!db.has_no_icon("a.example", 0).unwrap());
+        // A failed attempt does not take away what is there.
+        db.set_site_icon("a.example", None).unwrap();
+        let stay = HashSet::from(["a.example".to_string()]);
+        db.forget_site_icons(Some(i64::MAX), &stay).unwrap();
+        assert_eq!(db.list_site_icons().unwrap().len(), 2);
+        db.tidy_site_icons(2, &stay).unwrap();
+        assert_eq!(db.site_icons_since(0).unwrap().len(), 3);
+        db.forget_site_icons(None, &stay).unwrap();
+        assert_eq!(db.list_site_icons().unwrap(), [("a.example".to_string(), "/icon/a".to_string())]);
+        assert_eq!(db.site_icons_since(1).unwrap(), [], "nothing tells when it was open");
+        db.set_site_icon("c.example", Some("/icon/c")).unwrap();
+        db.tidy_site_icons(0, &stay).unwrap();
+        assert_eq!(db.list_site_icons().unwrap().len(), 1);
+    }
+
+    #[test]
     fn bookmarks_crud_works() {
         let db = Storage::open_in_memory().unwrap();
         assert!(!db.is_bookmarked("https://rust-lang.org").unwrap());
@@ -1378,7 +1513,7 @@ mod tests {
     #[test]
     fn site_rules_are_kept_and_old_switches_become_levels() {
         let db = Storage::open_in_memory().unwrap();
-        let rule = SiteRule { level: Some(Level::Strict), block_scripts: true, forget: false };
+        let rule = SiteRule { level: Some(Level::Strict), block_scripts: true, allow_http: true, ..SiteRule::default() };
         db.set_site_rule("Example.COM", rule).unwrap();
         assert_eq!(db.list_site_rules().unwrap(), [("example.com".to_string(), rule)]);
         db.set_site_rule("example.com", SiteRule::default()).unwrap();

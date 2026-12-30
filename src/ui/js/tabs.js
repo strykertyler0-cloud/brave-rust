@@ -13,7 +13,7 @@
     close.onclick = (e) => { e.stopPropagation(); send(tabById(id)?.is_locked ? 'toggle_lock_tab' : 'close_tab', { tab_id: id }); };
     el.onauxclick = (e) => { if (e.button === 1) send('close_tab', { tab_id: id }); };
     el.oncontextmenu = (e) => tabMenu(id, e.clientX, e.clientY);
-    el.onkeydown = (e) => { if (e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); send('select_tab', { tab_id: id }); } };
+    el.onkeydown = (e) => { if (e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); selectTab(id); } };
     el.onpointerdown = (e) => startTabDrag(e, id, el);
     el.onpointerenter = () => {
       const tab = tabById(id);
@@ -35,6 +35,16 @@
     return { el, name, count };
   }
 
+  /** The strip answers at once; the page follows as soon as the browser has it. */
+  function selectTab(id) {
+    send('select_tab', { tab_id: id });
+    const node = nodes.get(id);
+    if (!node || id === S.activeId) return;
+    nodes.get(S.activeId)?.el.setAttribute('aria-selected', 'false');
+    node.el.setAttribute('aria-selected', 'true');
+    node.el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
   const groupById = (id) => S.groups.find((g) => g.id === id);
   const membersOf = (id) => S.tabs.filter((t) => t.group === id);
   function toggleGroup(id) {
@@ -42,31 +52,8 @@
     if (group) send('update_group', { group: { ...group, collapsed: !group.collapsed } });
   }
 
-  /** Put `wanted` into `list` in order, moving as little as possible. */
-  function reconcile(list, wanted) {
-    wanted.forEach((el, at) => { if (list.children[at] !== el) list.insertBefore(el, list.children[at] || null); });
-    while (list.children.length > wanted.length) list.lastChild.remove();
-  }
-
-  /** With more tabs than this, measuring them costs more than the movement is worth. */
-  const MOST_GLIDING = 60;
-  const GLIDE = { duration: 200, easing: 'cubic-bezier(0, 0, 0, 1)' };
   let placed = [];
-  const glideable = () => [...nodes.values(), ...chips.values()].map((n) => n.el).filter((el) => el.isConnected && !el.hidden);
-  const whereTabsAre = () => new Map([...glideable(), $('btn-new-tab')].map((el) => [el, el.getBoundingClientRect()]));
-
-  /** Tabs slide from where they were; a new one comes out from under its neighbor. */
-  function glideTabs(before) {
-    const all = [...glideable(), $('btn-new-tab')];
-    for (const el of all) for (const a of el.getAnimations()) if (a.id === 'glide') a.cancel();
-    const moves = all.map((el) => [el, before.get(el), el.getBoundingClientRect()]);
-    const isSide = root.dataset.layout === 'vertical';
-    for (const [el, old, now] of moves) {
-      const [x, y] = old ? [old.left - now.left, old.top - now.top] : isSide ? [0, -12] : [-24, 0];
-      if (!x && !y) continue;
-      el.animate([{ transform: `translate(${x}px, ${y}px)`, ...(!old && { opacity: 0 }) }, { transform: 'none' }], GLIDE).id = 'glide';
-    }
-  }
+  const glideable = () => [...[...nodes.values(), ...chips.values()].map((n) => n.el).filter((el) => el.isConnected && !el.hidden), $('btn-new-tab')];
 
   function renderTabs() {
     const seen = new Set();
@@ -86,10 +73,10 @@
       paintTab(node, tab, shown);
       (tab.is_pinned ? pinned : rest).push(node.el);
     }
-    const glides = !drag && !booting && root.dataset.calm !== 'true' && S.tabs.length <= MOST_GLIDING
+    const glides = !drag && !booting && !isCalm() && S.tabs.length <= MOST_GLIDING
       && (S.tabs.length !== placed.length || S.tabs.some((t, i) => t.id !== placed[i]));
     placed = S.tabs.map((t) => t.id);
-    const before = glides && whereTabsAre();
+    const before = glides && placesOf(glideable());
     if (!drag) {
       reconcile($('tabs-pinned'), pinned);
       reconcile($('tabs'), rest);
@@ -102,7 +89,8 @@
       if (previewOf === id) hidePreview();
     }
     for (const [id, chip] of chips) if (!drawn.has(id)) { chip.el.remove(); chips.delete(id); }
-    if (before) glideTabs(before);
+    // A new one comes out from under its neighbor.
+    if (before) glide(glideable(), before, root.dataset.layout === 'vertical' ? [0, -12] : [-24, 0]);
   }
 
   function paintChip(group) {
@@ -145,8 +133,11 @@
     }
     const iconKey = tab.is_loading ? 'loading' : `${tab.favicon || ''}|${isBuiltin(tab.url) ? tab.url : hostOf(tab.url)}`;
     if (node.iconKey !== iconKey) {
+      const wasLoading = node.iconKey === 'loading';
       node.iconKey = iconKey;
-      node.el.firstChild.replaceWith(tab.is_loading ? h('span', { class: 'icon spin' }) : tabIcon(tab));
+      const icon = tab.is_loading ? h('span', { class: 'icon spin' }) : tabIcon(tab);
+      node.el.firstChild.replaceWith(icon);
+      if (wasLoading) arrive(icon);
     }
   }
 
@@ -202,7 +193,7 @@
   function startTabDrag(e, id, el) {
     if (e.button !== 0 || e.target.closest('button')) return;
     const before = S.activeId;
-    if (id !== before) send('select_tab', { tab_id: id });
+    if (id !== before) selectTab(id);
     const mates = S.splits.some((s) => s.left === id || s.right === id) ? null : tabById(before);
     const canSplit = !!mates && before !== id && !(isBuiltin(mates.url) && isBuiltin(tabById(id).url));
     let side = null;
@@ -227,7 +218,7 @@
         drag = null;
         if (side === 'window') send('move_tab_to_new_window', { tab_id: id });
         else if (side) {
-          send('select_tab', { tab_id: before });
+          selectTab(before);
           send('split_with', { tab_id: id });
           if (side === 'left') send('swap_split');
         } else {
@@ -489,7 +480,7 @@
   function watchPresses(el) {
     el.addEventListener('pointerdown', () => {
       const tab = builtinTab();
-      if (tab && tab.id !== S.activeId) send('select_tab', { tab_id: tab.id });
+      if (tab && tab.id !== S.activeId) selectTab(tab.id);
     }, true);
   }
   for (const el of all('.page')) watchPresses(el);
@@ -500,7 +491,7 @@
 
   /** Measure only while somebody looks. */
   function watchResources() {
-    const watching = S.panel === 'tabs' || (shownPages().has('settings') && made.settings?.showsCosts());
+    const watching = S.panel === 'tabs' || !pops.performance.hidden || (shownPages().has('settings') && made.settings?.showsCosts());
     if (watching === !!resourceTimer) return;
     clearInterval(resourceTimer);
     resourceTimer = 0;
@@ -537,7 +528,7 @@
       const group = groupById(t.group);
       const sub = [group && (group.name || 'Group'), t.sleep_state === 'active' ? costOf(t.id) : 'Asleep'].filter(Boolean).join(' · ') || (isBuiltin(t.url) ? 'Built in' : hostOf(t.url));
       return h('li', { 'data-color': group?.color, 'aria-current': t.id === S.activeId ? 'true' : null },
-        h('button', { class: 'entry', type: 'button', title: t.title, onclick: () => send('select_tab', { tab_id: t.id }), oncontextmenu: (e) => tabMenu(t.id, e.clientX, e.clientY) },
+        h('button', { class: 'entry', type: 'button', title: t.title, onclick: () => selectTab(t.id), oncontextmenu: (e) => tabMenu(t.id, e.clientX, e.clientY) },
           tabIcon(t), h('span', { class: 'text' }, h('span', null, t.title), h('small', null, sub))),
         t.is_locked ? h('span', { class: 'mark', title: 'Locked' }, svg('i-lock')) : removeButton('Close tab', () => send('close_tab', { tab_id: t.id })));
     }));

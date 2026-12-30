@@ -38,9 +38,9 @@ impl BrowserApp {
         if std::mem::replace(&mut self.updates.is_scheduled, true) {
             return;
         }
-        let (root, icons) = (self.config.data_dir.clone(), self.icons.clone());
+        let root = self.config.data_dir.clone();
+        self.tidy_icons();
         let load = move || {
-            icons.tidy();
             let state = State::load(&root);
             let is_untold = !state.refused.is_empty() && !state.refusal_told;
             if state.last_run != VERSION || is_untold {

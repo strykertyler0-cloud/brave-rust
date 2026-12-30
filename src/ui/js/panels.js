@@ -17,6 +17,7 @@
     placeSticky();
     watchResources();
     if (open) setText($('panel-title'), PANELS[S.panel]);
+    renderBookmarks();
   }
 
   function entry(url, title, sub, icon) {
@@ -24,29 +25,33 @@
       icon || siteIcon(url), h('span', { class: 'text' }, h('span', null, title), h('small', null, sub)));
   }
 
+  /** Only drawn while somebody looks: there can be thousands. */
   function renderBookmarks() {
+    if (S.panel !== 'bookmarks') return;
     const matches = wordsIn($('bookmarks-filter'));
     const list = S.bookmarks.filter((b) => matches(`${b.title} ${b.url}`));
     // Newest first, and the bar above the folders that came from elsewhere.
     const folders = new Map([['Bookmarks Bar', []]]);
     for (const b of list) folders.has(b.folder) ? folders.get(b.folder).push(b) : folders.set(b.folder, [b]);
-    $('bookmarks-list').replaceChildren(...[...folders].filter(([, items]) => items.length).flatMap(([name, items]) => [
-      folders.size > 1 && h('h3', null, name),
-      h('ul', { class: 'rows' }, ...items.map((b) => h('li', null,
-        entry(b.url, b.title, shortUrl(b.url)),
-        !S.isPrivate && removeButton('Remove bookmark', () => send('remove_bookmark', { id: b.id }))))),
-    ]).filter(Boolean));
+    const parts = [...folders].filter(([, items]) => items.length)
+      .flatMap(([name, items]) => [folders.size > 1 && { name }, { name, items }].filter(Boolean));
+    renderList($('bookmarks-list'), parts, (p) => `${p.items ? 'list' : 'name'} ${p.name}`, (p) => (p.items ? h('ul', { class: 'rows' }) : h('h3', null, p.name)), { moves: false });
+    parts.forEach((p, at) => p.items && renderList($('bookmarks-list').children[at], p.items, bookmarkKey, (b) => h('li', null,
+      entry(b.url, b.title, shortUrl(b.url), keptIcon(b.url)),
+      !S.isPrivate && removeButton('Remove bookmark', () => send('remove_bookmark', { id: b.id })))));
     $('bookmarks-empty').hidden = list.length > 0;
     emptyNote($('bookmarks-empty'), 'i-star', S.bookmarks.length ? 'No bookmark matches that.' : `Press ${keyOf('bookmark') || 'the star'} on a page to bookmark it.`);
   }
   $('btn-import-bookmarks').onclick = () => openBuiltin('welcome', 'bookmarks');
   $('bookmarks-filter').addEventListener('input', renderBookmarks);
 
+  const bookmarkKey = (b) => `${b.id} ${b.url} ${b.title}`;
   $('bookmarks-bar-all').onclick = () => togglePanel('bookmarks');
   function renderBookmarksBar() {
     // Oldest first, so a new bookmark does not move the ones you are used to.
     $('bookmarks-bar-empty').hidden = S.bookmarks.length > 0;
-    $('bookmarks-bar-list').replaceChildren(...S.bookmarks.slice().reverse().slice(0, 40).map((b) => h('button', { type: 'button', title: b.url, ...linkEvents(b.url) }, siteIcon(b.url), h('span', null, b.title))));
+    renderList($('bookmarks-bar-list'), S.bookmarks.slice().reverse().slice(0, 40), bookmarkKey,
+      (b) => h('button', { type: 'button', title: b.url, ...linkEvents(b.url) }, keptIcon(b.url), h('span', null, b.title)), { enter: [-16, 0] });
   }
 
   /** For the middle of a sentence: `5 minutes ago`, `today at 14:05`. */

@@ -19,11 +19,14 @@ impl BrowserApp {
         self.work(
             move || {
                 let (local, roaming) = bookmarks::data_roots();
-                bookmarks::read(&local, &roaming, &id)
+                let found = bookmarks::read(&local, &roaming, &id);
+                let icons = bookmarks::read_icons(&local, &roaming, &id, &found);
+                (found, icons)
             },
-            move |app, found| match app.storage.import_bookmarks(&found) {
+            move |app, (found, icons)| match app.storage.import_bookmarks(&found) {
                 Ok(added) => {
                     let known = found.len() - added;
+                    app.take_icons(icons);
                     app.emit_to(window_id, &UiEvent::BookmarksImported { source, added, known });
                     app.bookmarks_changed(window_id);
                 }

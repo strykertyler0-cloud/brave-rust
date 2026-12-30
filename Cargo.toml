@@ -1,6 +1,6 @@
 [package]
 name = "brave-rust"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2021"
 description = "A small, fast browser for Windows that blocks ads and steps aside while you play"
 

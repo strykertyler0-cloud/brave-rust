@@ -78,7 +78,7 @@ use wry::{MemoryUsageLevel, WebView, WebViewExtWindows};
 use super::{is_internal_or_chrome_url, Appearance, EngineHistory, PageEvent, PopupEvent, ZOrder};
 use crate::guard::Guard;
 use crate::config::decode_base64_image;
-use crate::icons::{is_picture, MAX_BYTES};
+use crate::icons::{icon_in, is_picture, is_sharp, MAX_BYTES};
 use crate::shields::extract_host_slice;
 use crate::shortcuts::{BrowserShortcut, Keymap};
 use crate::types::OverlayRect;
@@ -1130,6 +1130,14 @@ pub fn stop_loading(webview: &WebView) {
     }
 }
 
+pub fn wake(webview: &WebView) {
+    if let Ok(wv3) = webview.webview().cast::<ICoreWebView2_3>() {
+        unsafe {
+            let _ = wv3.Resume();
+        }
+    }
+}
+
 /// Soft-suspend a background tab using WebView2's `ICoreWebView2_3::TrySuspend`
 /// + `MemoryUsageLevel::Low` after hiding the child HWND.
 pub fn suspend(webview: &WebView) {
@@ -1147,11 +1155,7 @@ pub fn suspend(webview: &WebView) {
 /// Resume a suspended WebView2 tab via `ICoreWebView2_3::Resume` and restore
 /// normal memory usage + visibility.
 pub fn resume(webview: &WebView) {
-    if let Ok(wv3) = webview.webview().cast::<ICoreWebView2_3>() {
-        unsafe {
-            let _ = wv3.Resume();
-        }
-    }
+    wake(webview);
     set_memory_usage_low(webview, false);
     let _ = webview.set_visible(true);
 }
@@ -1296,12 +1300,54 @@ pub fn icon_address(page: &ICoreWebView2) -> Option<String> {
     (!address.is_empty()).then_some(address)
 }
 
-/// Have the engine load the page's icon, mostly from what it has kept already. This way
-/// it takes the same route as the page, whatever proxy or DNS that uses.
+/// Have the engine load the page's icon, mostly from what it has kept already.
 pub fn fetch_icon(page: &ICoreWebView2, done: impl FnOnce(Vec<u8>) + 'static) {
     let Some(address) = icon_address(page).filter(|a| a.starts_with("http")) else {
         return small_icon(page, done);
     };
+    let owner = page.clone();
+    load_file(page, address, MAX_BYTES, move |found| match found.filter(|b| is_picture(b)) {
+        Some(bytes) => done(bytes),
+        None => small_icon(&owner, done),
+    });
+}
+
+/// Look for the icon of a website that is not open: at the usual place first, then where
+/// its front page says.
+pub fn find_icon(
+    page: &ICoreWebView2,
+    origin: &str,
+    max_page: usize,
+    done: impl FnOnce(Option<Vec<u8>>) + 'static,
+) {
+    let front = format!("{origin}/");
+    let owner = page.clone();
+    load_file(page, format!("{front}favicon.ico"), MAX_BYTES, move |usual| {
+        let usual = usual.filter(|b| is_picture(b));
+        if usual.as_deref().is_some_and(is_sharp) {
+            return done(usual);
+        }
+        let again = owner.clone();
+        load_file(&owner, front.clone(), max_page, move |html| {
+            let html = html.map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+            let Some(address) = icon_in(&html, &front) else {
+                return done(usual);
+            };
+            load_file(&again, address, MAX_BYTES, move |named| {
+                done(named.filter(|b| is_picture(b)).or(usual));
+            });
+        });
+    });
+}
+
+/// Have the engine load a file for a page, without cookies. This way it takes the same route
+/// as pages do, whatever proxy or DNS they use. Only the beginning of files over `max` bytes.
+fn load_file(
+    page: &ICoreWebView2,
+    address: String,
+    max: usize,
+    done: impl FnOnce(Option<Vec<u8>>) + 'static,
+) {
     let owner = page.clone();
     devtools(page, "Page.getFrameTree", &json!({}), move |tree| {
         let frame = &tree["frameTree"]["frame"]["id"];
@@ -1312,23 +1358,18 @@ pub fn fetch_icon(page: &ICoreWebView2, done: impl FnOnce(Vec<u8>) + 'static) {
             let found = &found["resource"];
             let stream = found["stream"].as_str().filter(|_| found["httpStatusCode"] == 200);
             let Some(stream) = stream.map(String::from) else {
-                return small_icon(&page, done);
+                return done(None);
             };
+            let part = json!({ "handle": stream, "size": max + 1 });
             let owner = page.clone();
-            let part = json!({ "handle": stream, "size": MAX_BYTES + 1 });
             devtools(&page, "IO.read", &part, move |part| {
                 devtools(&owner, "IO.close", &json!({ "handle": stream }), |_| {});
                 let data = part["data"].as_str().unwrap_or_default();
-                let bytes = if part["base64Encoded"] == true {
-                    decode_base64_image(data, MAX_BYTES).unwrap_or_default()
+                done(if part["base64Encoded"] == true {
+                    decode_base64_image(data, max + 1).ok()
                 } else {
-                    data.as_bytes().to_vec()
-                };
-                if is_picture(&bytes) {
-                    done(bytes);
-                } else {
-                    small_icon(&owner, done);
-                }
+                    Some(data.as_bytes().to_vec())
+                });
             });
         });
     });

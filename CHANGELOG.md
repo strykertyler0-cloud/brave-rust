@@ -2,6 +2,30 @@
 
 All notable changes to **brave-rust** are documented in this file.
 
+## [0.9.0] - 2026-12-30
+
+### New
+- **Privacy report.** See which ads and trackers were stopped, day by day, on which websites, and which trackers turned up on several of them. It stays on your PC, goes when you delete the history, and can be turned off. Private windows are never in it.
+- **A page for each website.** What it tried, which cookies it stored and for how long, and what it may use. Delete one cookie, or everything it stored.
+- **Suggestions from what really happened**, such as Strict for a website that tries hard to follow you, or taking back the camera from one you have not opened for weeks.
+- **Finer Shields for each website.** Ads, trackers, fingerprinting, the upgrade to HTTPS and scripts from other sites each have a switch of their own.
+- **Gaming mode with settings for each game.** Choose how far the browser steps aside, for all games or for one, and a download limit per game. Add a program it does not notice, or say that something is not a game.
+- **Performance at a glance** (`Ctrl+Shift+M`): memory, processor and the busiest tabs, with a button to put each to sleep.
+- **More shortcuts**: go to the tab you came from, move, pin and duplicate tabs, find the next match, open Shields or the privacy report, and close the window. All of them can be changed in Settings.
+
+### Better
+- Bookmarks, shortcuts, history and suggestions show the icons of their websites at once and keep them. A website you never opened here is asked for its icon once, without cookies. You can turn that off.
+- The tab strip answers the moment you click, before the page behind it is ready.
+- Closing a tab you just opened from a page takes you back to that page.
+- Tabs that were only paused for a game work again as soon as it ends.
+- Tabs you just used stay awake for two minutes, so going back and forth is instant.
+- Menus, tabs, lists and pages move into place, the loading bar grows, and a change of colors fades. Windows decides whether things move, unless you choose for yourself.
+- What was blocked is written to the disk now and then instead of for each request.
+
+### Fixed
+- Opening the window menu with `Alt+Space` froze the browser.
+- Pressing the keys of a panel once more closes it instead of opening it again.
+
 ## [0.8.0] - 2026-12-30
 
 This version adds no collection of features. It makes what is there safer and harder to break.

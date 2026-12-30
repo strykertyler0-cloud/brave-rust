@@ -9,6 +9,10 @@
 <body>
   <svg class="sprite" aria-hidden="true">
     <symbol id="i-mark" viewBox="0 0 100 100"><g stroke="none"><!--mark--></g></symbol>
+    <symbol id="m-youtube" viewBox="0 0 20 20"><g stroke="none"><rect x="1.5" y="4.25" width="17" height="11.5" rx="3.25" fill="#f03"/><path fill="#fff" d="M8.25 7.4v5.2L12.6 10z"/></g></symbol>
+    <symbol id="m-github" viewBox="0 0 24 24"><path stroke="none" fill="currentColor" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></symbol>
+    <symbol id="m-wikipedia" viewBox="0 0 20 20"><path stroke-width="1.35" d="M1.75 4.75h4.5M8 4.75h4.25M14.5 4.75h3.75M4 4.75l4.1 10.5 3.15-7M10.1 4.75l4.05 10.5 2.6-10.5"/></symbol>
+    <symbol id="m-rust" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.3" stroke-width="1.5"/><circle cx="10" cy="10" r="7.9" stroke-width="1.7" stroke-linecap="butt" stroke-dasharray="1.35 1.752"/><path stroke-width="1.6" d="M7.6 13V7.2h3.3a1.65 1.65 0 0 1 0 3.3H7.6M10.7 10.5l1.9 2.5"/></symbol>
     <symbol id="i-key" viewBox="0 0 20 20"><circle cx="6.75" cy="10" r="3.5"/><path d="M10.25 10h6.5v3M13.5 10v2.5"/></symbol>
     <symbol id="i-brush" viewBox="0 0 20 20"><path d="M10 3.25a6.75 6.75 0 1 0 0 13.5c1.2 0 1.6-.8 1.3-1.7-.4-1.2.3-2.05 1.5-2.05h1.6c1.4 0 2.35-1 2.35-2.6C16.75 6.2 13.7 3.25 10 3.25zM6.75 9.5v.1M9 6.5v.1M12.75 7v.1"/></symbol>
     <symbol id="i-image" viewBox="0 0 20 20"><rect x="2.75" y="3.75" width="14.5" height="12.5" rx="2"/><circle cx="7" cy="8" r="1.4"/><path d="m3.25 14.5 4-3.5 2.75 2.25 3.25-3.5 3.75 3.75"/></symbol>
@@ -79,6 +83,7 @@
     <symbol id="i-mic" viewBox="0 0 20 20"><rect x="7.5" y="2.75" width="5" height="9" rx="2.5"/><path d="M4.75 9.5a5.25 5.25 0 0 0 10.5 0M10 14.75v2.5"/></symbol>
     <symbol id="i-location" viewBox="0 0 20 20"><path d="M10 17.25S4.75 12.5 4.75 8a5.25 5.25 0 0 1 10.5 0c0 4.5-5.25 9.25-5.25 9.25z"/><circle cx="10" cy="8" r="1.75"/></symbol>
     <symbol id="i-bell" viewBox="0 0 20 20"><path d="M5 13.75V9a5 5 0 0 1 10 0v4.75l1.25 1H3.75zM8.5 17h3"/></symbol>
+    <symbol id="i-cookie" viewBox="0 0 20 20"><path d="M10.6 3.02A7 7 0 1 0 16.98 9.4a2.6 2.6 0 0 1-3.2-2.6 2.9 2.9 0 0 1-3.18-3.78z"/><path d="M7.4 8.2v.01M8 12.6v.01M12.2 12.4v.01" stroke-width="2"/></symbol>
     <symbol id="i-clipboard" viewBox="0 0 20 20"><rect x="4.5" y="4" width="11" height="13" rx="1.75"/><path d="M7.5 5.5v-2.25h5V5.5zM7.5 9.5h5M7.5 12.75h3"/></symbol>
     <symbol id="i-text" viewBox="0 0 20 20"><path d="M4 6V4h12v2M10 4v12M7.75 16h4.5"/></symbol>
     <symbol id="i-keyboard" viewBox="0 0 20 20"><rect x="2.25" y="5" width="15.5" height="10" rx="2"/><path d="M5.25 8h.1M8.4 8h.1M11.5 8h.1M14.65 8h.1M6.75 12h6.5"/></symbol>
@@ -258,11 +263,11 @@
     <div id="shields-up">
       <button id="shields-more" class="shields-tally" type="button" aria-expanded="false" aria-controls="shields-hosts"><b id="shields-here">0</b><span>blocked on this page</span><svg aria-hidden="true"><use href="#i-down" /></svg></button>
       <ul id="shields-hosts" class="shields-hosts" hidden></ul>
-      <div class="setting"><span id="lbl-site-scripts">Block scripts<small>Many pages stop working without them</small></span><button id="shields-scripts" class="switch" type="button" role="switch" aria-labelledby="lbl-site-scripts"></button></div>
+      <details id="shields-fine" class="shields-fine"><summary>Fine-tune for this site<svg aria-hidden="true"><use href="#i-down" /></svg></summary><div id="shields-switches"></div></details>
     </div>
     <div class="setting"><span id="lbl-site-forget">Forget this site when I close it<small>Signs you out and deletes what it stored</small></span><button id="shields-forget" class="switch" type="button" role="switch" aria-labelledby="lbl-site-forget"></button></div>
     <ul id="site-permissions" class="rows selects"></ul>
-    <div class="shields-foot"><button id="btn-site-data" class="item-link" type="button">Delete its data now</button><button id="btn-shields-settings" class="item-link" type="button">All settings</button></div>
+    <div class="shields-foot"><button id="btn-site-data" class="item-link" type="button">Delete its data</button><button id="btn-shields-report" class="item-link" type="button">Privacy report</button><button id="btn-shields-settings" class="item-link" type="button">Settings</button></div>
   </div>
 
   <div id="pop-logins" class="pop logins-pop" role="dialog" aria-label="Saved logins" hidden>
@@ -278,6 +283,17 @@
   <div id="pop-downloads" class="pop recent-pop" role="dialog" aria-label="Recent downloads" hidden>
     <ul id="recent-downloads" class="rows"></ul>
     <button id="downloads-all" class="item-link" type="button">All downloads</button>
+  </div>
+
+  <div id="pop-performance" class="pop perf-pop" role="dialog" aria-labelledby="perf-title" hidden>
+    <div class="perf-head"><svg aria-hidden="true"><use href="#i-gauge" /></svg><span><b id="perf-title">Performance</b><small id="perf-state" role="status"></small></span></div>
+    <div class="perf-figures">
+      <div id="perf-memory-box" class="perf-box"><small>Memory</small><b id="perf-memory">–</b></div>
+      <div id="perf-cpu-box" class="perf-box"><small>Processor</small><b id="perf-cpu">–</b></div>
+    </div>
+    <div class="perf-pc"><div class="bar"><i id="perf-pc-bar"></i></div><small id="perf-pc"></small></div>
+    <div id="perf-tabs"><h3>Busiest tabs</h3><ul id="perf-list" class="rows"></ul></div>
+    <div class="row perf-foot"><button id="perf-game" class="btn" type="button"></button><button id="perf-sleep" class="btn" type="button">Sleep background tabs</button><button id="perf-more" class="tool" type="button" title="Performance settings" aria-label="Performance settings"><svg><use href="#i-settings" /></svg></button></div>
   </div>
 
   <div id="pop-save" class="pop ask" role="dialog" aria-labelledby="save-title" hidden>

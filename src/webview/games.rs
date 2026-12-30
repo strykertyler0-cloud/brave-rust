@@ -3,12 +3,14 @@
 //! of their processes is opened, so nothing here can upset a game's cheat protection.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{CloseHandle, HWND, RECT};
+use serde::{Deserialize, Serialize};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
@@ -26,11 +28,11 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindow, EVENT_SYSTEM_FOREGROUND, GWL_STYLE,
+    EnumWindows, FindWindowExW, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
+    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, EVENT_SYSTEM_FOREGROUND, GWL_STYLE,
     WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WS_CAPTION,
 };
-use windows_core::{w, PCWSTR, PWSTR};
+use windows_core::{w, BOOL, PCWSTR, PWSTR};
 
 /// Programs that fill the screen without being a game.
 const NOT_GAMES: [&str; 57] = [
@@ -54,6 +56,10 @@ const SHELL_WINDOWS: [&str; 6] = [
     "Progman", "WorkerW", "Shell_TrayWnd", "XamlExplorerHostIslandWindow", "ForegroundStaging",
     "MultitaskingViewFrame",
 ];
+/// Programs with a window that nobody means by a program.
+const PART_OF_WINDOWS: [&str; 6] = [
+    "explorer", "textinputhost", "shellexperiencehost", "startmenuexperiencehost", "searchhost", "applicationframehost",
+];
 /// Windows of programs that are made of web pages.
 const WEB_WINDOWS: [&str; 2] = ["Chrome_WidgetWin_", "MozillaWindowClass"];
 /// Holds the window of an app from the store.
@@ -68,7 +74,8 @@ const MAX_KNOWN: u32 = 2000;
 pub struct Game {
     window: isize,
     pid: u32,
-    program: String,
+    /// Without `.exe`, in small letters.
+    pub program: String,
     pub name: String,
 }
 
@@ -83,12 +90,12 @@ impl Game {
     }
 
     pub fn is_running(&self) -> bool {
-        name_of(self.pid).is_some_and(|name| name == self.program)
+        name_of(self.pid).is_some_and(|name| stem_of(&name) == self.program)
     }
 
     #[cfg(test)]
     pub fn made_up(pid: u32) -> Self {
-        Self { window: 0, pid, program: format!("game{pid}.exe"), name: format!("Game {pid}") }
+        Self { window: 0, pid, program: format!("game{pid}"), name: format!("Game {pid}") }
     }
 }
 
@@ -107,8 +114,12 @@ fn stem_of(program: &str) -> String {
     name.strip_suffix(".exe").map(String::from).unwrap_or(name)
 }
 
-/// `known` are the programs that Windows took for games, without `.exe`.
-fn is_game(front: &Front, known: &HashSet<String>) -> bool {
+/// `known` are the programs that Windows took for games, without `.exe`. `said` is what
+/// the user said about this one.
+fn is_game(front: &Front, known: &HashSet<String>, said: Option<bool>) -> bool {
+    if let Some(said) = said {
+        return said;
+    }
     let stem = stem_of(front.program);
     if SHELL_WINDOWS.contains(&front.class) || NOT_GAMES.contains(&stem.as_str()) || stem.ends_with(".scr") {
         return false;
@@ -203,25 +214,46 @@ pub fn is_in_front() -> bool {
     unsafe { process_of(GetForegroundWindow()) == GetCurrentProcessId() }
 }
 
-fn name_of(pid: u32) -> Option<String> {
+/// Go through the running programs until `look` has seen enough.
+fn each_program(mut look: impl FnMut(u32, &dyn Fn() -> String) -> bool) {
     let mut entry = PROCESSENTRY32W {
         dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
         ..Default::default()
     };
-    let mut name = None;
     unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return;
+        };
         let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
-        while more && name.is_none() {
-            if entry.th32ProcessID == pid {
+        while more {
+            let name = || {
                 let len = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(0);
-                name = Some(String::from_utf16_lossy(&entry.szExeFile[..len]));
-            }
-            more = Process32NextW(snapshot, &mut entry).is_ok();
+                String::from_utf16_lossy(&entry.szExeFile[..len])
+            };
+            more = !look(entry.th32ProcessID, &name) && Process32NextW(snapshot, &mut entry).is_ok();
         }
         let _ = CloseHandle(snapshot);
     }
-    name
+}
+
+fn name_of(pid: u32) -> Option<String> {
+    let mut found = None;
+    each_program(|id, name| {
+        if id == pid {
+            found = Some(name());
+        }
+        id == pid
+    });
+    found
+}
+
+fn program_names() -> HashMap<u32, String> {
+    let mut found = HashMap::new();
+    each_program(|id, name| {
+        found.insert(id, name());
+        false
+    });
+    found
 }
 
 fn covers(window: &RECT, screen: &RECT) -> bool {
@@ -240,20 +272,76 @@ fn inside_frame(window: HWND, class: &str) -> HWND {
     unsafe { FindWindowExW(Some(window), None, core, PCWSTR::null()) }.unwrap_or(window)
 }
 
-/// The program in front, if it is a game.
-pub fn game_in_front() -> Option<Game> {
+/// The program in front, if it is a game. `said` tells what the user thinks of a program.
+pub fn game_in_front(said: impl Fn(&str) -> Option<bool>) -> Option<Game> {
     let window = unsafe { GetForegroundWindow() };
     if process_of(window) == std::process::id() {
         return None;
     }
-    game_of(window)
+    game_of(window, said)
 }
 
-fn game_of(window: HWND) -> Option<Game> {
+fn text_of(window: HWND) -> String {
+    let mut text = [0u16; 256];
+    let len = unsafe { GetWindowTextW(window, &mut text) }.max(0) as usize;
+    String::from_utf16_lossy(&text[..len]).trim().to_string()
+}
+
+fn class_of(window: HWND) -> String {
+    let mut text = [0u16; 128];
+    let len = unsafe { GetClassNameW(window, &mut text) }.max(0) as usize;
+    String::from_utf16_lossy(&text[..len])
+}
+
+/// A program with a window that the user could call a game.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenProgram {
+    pub program: String,
+    pub name: String,
+}
+
+/// What runs with a window now, each program once.
+pub fn open_programs() -> Vec<OpenProgram> {
+    unsafe extern "system" fn collect(window: HWND, found: LPARAM) -> BOOL {
+        let found = &mut *(found.0 as *mut Vec<HWND>);
+        if IsWindowVisible(window).as_bool() {
+            found.push(window);
+        }
+        true.into()
+    }
+    let mut windows: Vec<HWND> = Vec::new();
+    let _ = unsafe { EnumWindows(Some(collect), LPARAM(&raw mut windows as isize)) };
+    let names = program_names();
+    let mut found: Vec<OpenProgram> = Vec::new();
+    for window in windows {
+        let class = class_of(window);
+        let pid = process_of(inside_frame(window, &class));
+        let title = text_of(window);
+        let Some(program) = names.get(&pid).map(|n| stem_of(n)) else {
+            continue;
+        };
+        let is_other = pid != std::process::id() && !SHELL_WINDOWS.contains(&class.as_str());
+        if is_other && !title.is_empty() && !is_hidden_app(window) && !PART_OF_WINDOWS.contains(&program.as_str())
+            && !found.iter().any(|p| p.program == program)
+        {
+            found.push(OpenProgram { program, name: title.chars().take(60).collect() });
+        }
+    }
+    found.sort_by_key(|p| p.name.to_lowercase());
+    found
+}
+
+/// Windows keeps some apps from the store ready without showing them.
+fn is_hidden_app(window: HWND) -> bool {
+    let mut cloaked = 0u32;
+    let size = std::mem::size_of_val(&cloaked) as u32;
+    let asked = unsafe { DwmGetWindowAttribute(window, DWMWA_CLOAKED, (&raw mut cloaked).cast(), size) };
+    asked.is_ok() && cloaked != 0
+}
+
+fn game_of(window: HWND, said: impl Fn(&str) -> Option<bool>) -> Option<Game> {
     unsafe {
-        let mut text = [0u16; 128];
-        let len = GetClassNameW(window, &mut text).max(0) as usize;
-        let class = String::from_utf16_lossy(&text[..len]);
+        let class = class_of(window);
         let pid = process_of(inside_frame(window, &class));
         if pid == 0 || IsIconic(window).as_bool() {
             return None;
@@ -271,16 +359,16 @@ fn game_of(window: HWND) -> Option<Game> {
         let has_title_bar = style & WS_CAPTION.0 == WS_CAPTION.0;
         let program = name_of(pid)?;
         let front = Front { class: &class, program: &program, fills_screen, has_title_bar };
-        if !is_game(&front, &known_games()) {
+        let stem = stem_of(&program);
+        if !is_game(&front, &known_games(), said(&stem)) {
             return None;
         }
-        let len = GetWindowTextW(window, &mut text).max(0) as usize;
-        let title = String::from_utf16_lossy(&text[..len]).trim().to_string();
+        let title = text_of(window);
         let name = match title.is_empty() {
             true => program.trim_end_matches(".exe").to_string(),
             false => title.chars().take(60).collect(),
         };
-        Some(Game { window: window.0 as isize, pid, program, name })
+        Some(Game { window: window.0 as isize, pid, program: stem, name })
     }
 }
 
@@ -319,7 +407,7 @@ mod tests {
 
     fn sees(class: &str, program: &str, fills_screen: bool, has_title_bar: bool) -> bool {
         let known = HashSet::from(["gta5".to_string(), "chrome".to_string()]);
-        is_game(&Front { class, program, fills_screen, has_title_bar }, &known)
+        is_game(&Front { class, program, fills_screen, has_title_bar }, &known, None)
     }
 
     #[test]
@@ -336,6 +424,22 @@ mod tests {
         assert!(sees(STORE_APP_FRAME, "Minecraft.Windows.exe", true, false));
     }
 
+    #[test]
+    fn the_user_knows_better() {
+        let front = |program| Front { class: "Chrome_WidgetWin_1", program, fills_screen: false, has_title_bar: true };
+        let known = HashSet::from(["gta5".to_string()]);
+        assert!(is_game(&front("Chess.exe"), &known, Some(true)), "a game in a window, made of web pages");
+        assert!(!is_game(&front("GTA5.exe"), &known, Some(false)));
+    }
+
+    #[test]
+    fn lists_programs_once() {
+        let found = open_programs();
+        let names: HashSet<&str> = found.iter().map(|p| p.program.as_str()).collect();
+        assert_eq!(names.len(), found.len());
+        assert!(found.iter().all(|p| !p.program.ends_with(".exe") && !p.name.is_empty()));
+    }
+
     /// With windows that are never shown.
     #[test]
     fn looks_at_real_windows() {
@@ -347,7 +451,7 @@ mod tests {
             let (class, title) = (w!("Static"), w!("A game"));
             let window = CreateWindowExW(Default::default(), class, title, style, 0, 0, width, height, None, None, None, None);
             let window = window.unwrap();
-            let game = game_of(window);
+            let game = game_of(window, |_| None);
             let had_window = game.as_ref().map(Game::has_window);
             DestroyWindow(window).unwrap();
             (game, had_window)

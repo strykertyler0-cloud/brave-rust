@@ -10,7 +10,7 @@ pub fn script(shields: &ShieldsEngine, enabled: bool, send_gpc: bool, salt: u64)
     if !enabled && !send_gpc {
         return String::new();
     }
-    let levels = serde_json::json!(shields.levels());
+    let levels = serde_json::json!(shields.disguises());
     let base = shields.default_level() as u8;
     format!("{}(\"{salt:016x}\", {base}, {levels}, {enabled}, {send_gpc});", SCRIPT.trim())
 }

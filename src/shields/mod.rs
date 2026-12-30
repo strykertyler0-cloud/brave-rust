@@ -16,6 +16,7 @@ use std::sync::{Arc, Condvar, Mutex, RwLock};
 
 use adblock::request::Request;
 use adblock::Engine;
+use serde::{Deserialize, Serialize};
 use url::Url;
 
 use rules::{Level, SiteRule};
@@ -24,10 +25,13 @@ use rules::{Level, SiteRule};
 const HIDE_SCRIPT: &str = include_str!("hide.js");
 
 /// Classification for a blocked network request (used for Shields counters).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum BlockKind {
     Ad,
     Tracker,
+    /// Harmless as far as anybody knows, but the user wants no scripts of other sites here.
+    Script,
 }
 
 /// One-shot latch that opens once the filter engine has been loaded.
@@ -187,10 +191,14 @@ impl ShieldsEngine {
         self.level(site) != Level::Off
     }
 
-    /// The sites that have a level of their own.
-    pub fn levels(&self) -> BTreeMap<String, u8> {
+    /// How strictly the sites with a rule of their own are kept from telling this PC from
+    /// others.
+    pub fn disguises(&self) -> BTreeMap<String, u8> {
         let rules = self.rules.read();
-        let level_of = |(host, rule): (&String, &SiteRule)| Some((host.clone(), rule.level? as u8));
+        let level_of = |(host, rule): (&String, &SiteRule)| {
+            let level = if rule.allow_fingerprinting { Level::Off } else { rule.level? };
+            Some((host.clone(), level as u8))
+        };
         rules.map(|r| r.iter().filter_map(level_of).collect()).unwrap_or_default()
     }
 
@@ -204,7 +212,7 @@ impl ShieldsEngine {
     /// The script that hides empty ad boxes on a page, and the names it must leave
     /// alone: `None` when rules for any site do not apply there.
     pub fn hide_script(&self, url: &str) -> Option<(String, Option<HashSet<String>>)> {
-        if !is_http_or_https(url) || !self.is_up(url) {
+        if !is_http_or_https(url) || !self.is_up(url) || self.rule(url).allow_ads {
             return None;
         }
         self.ready.wait();
@@ -287,7 +295,8 @@ impl ShieldsEngine {
         } else {
             url
         };
-        let level = self.level(site_ref);
+        let rule = self.rule(site_ref);
+        let level = rule.level.unwrap_or_else(|| self.default_level());
         if level == Level::Off {
             return None;
         }
@@ -307,7 +316,7 @@ impl ShieldsEngine {
 
         // Messages that a page sends without waiting for an answer.
         let is_report = matches!(request_type, "ping" | "csp");
-        if level == Level::Strict && is_report && request.is_third_party {
+        if level == Level::Strict && is_report && request.is_third_party && !rule.allow_trackers {
             return Some(BlockKind::Tracker);
         }
 
@@ -318,14 +327,29 @@ impl ShieldsEngine {
             engine.check_network_request(&request)
         };
 
-        result.should_block().then(|| {
-            if bundled_rules::is_likely_tracker_url(url) {
-                BlockKind::Tracker
+        let is_foreign = || rule.block_foreign_scripts && request_type == "script" && request.is_third_party;
+        if result.should_block() {
+            let (kind, is_allowed) = if bundled_rules::is_likely_tracker_url(url) {
+                (BlockKind::Tracker, rule.allow_trackers)
             } else {
-                BlockKind::Ad
+                (BlockKind::Ad, rule.allow_ads)
+            };
+            if !is_allowed {
+                return Some(kind);
             }
-        })
+        }
+        is_foreign().then_some(BlockKind::Script)
     }
+}
+
+/// The website that a host belongs to: `a.example.co.uk` is part of `example.co.uk`, while
+/// `a.github.io` stands for itself.
+pub fn site_of(host: &str) -> &str {
+    let host = host.trim_start_matches('.');
+    psl::domain(host.as_bytes())
+        .filter(|d| d.suffix().is_known())
+        .and_then(|d| std::str::from_utf8(d.as_bytes()).ok())
+        .unwrap_or(host)
 }
 
 /// Auto-upgrade an `http://` URL to `https://` when Shields is enabled for the site.

@@ -1,4 +1,6 @@
-use crate::shields::rules::Level;
+use crate::advice::Advice;
+use crate::shields::rules::{Level, RuleChange, SiteRule};
+use crate::shields::BlockKind;
 use serde::{Deserialize, Serialize};
 
 pub use crate::settings::*;
@@ -332,7 +334,7 @@ pub struct MemoryInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlockedHost {
     pub host: String,
-    pub is_ad: bool,
+    pub kind: BlockKind,
     pub count: u32,
 }
 
@@ -342,6 +344,73 @@ pub struct ShieldStats {
     pub ads_blocked: u64,
     pub trackers_blocked: u64,
     pub https_upgrades: u64,
+}
+
+/// What Shields did on one day, such as 20261230.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DayCount {
+    pub day: i64,
+    pub ads: u64,
+    pub trackers: u64,
+    pub upgrades: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiteTotal {
+    pub host: String,
+    pub ads: u64,
+    pub trackers: u64,
+    pub upgrades: u64,
+}
+
+/// A host that websites wanted something from and did not get.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockedTotal {
+    pub host: String,
+    pub is_ad: bool,
+    pub count: u64,
+    /// On so many different websites.
+    pub sites: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrivacyReport {
+    pub days: Vec<DayCount>,
+    pub sites: Vec<SiteTotal>,
+    pub blocked: Vec<BlockedTotal>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiteReport {
+    pub days: Vec<DayCount>,
+    pub blocked: Vec<BlockedTotal>,
+}
+
+/// Which cookie: there can be several of one name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CookieKey {
+    pub name: String,
+    pub domain: String,
+    pub path: String,
+}
+
+/// A cookie without its value, which is nobody's business: it can be the key to an account.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Cookie {
+    #[serde(flatten)]
+    pub key: CookieKey,
+    /// Seconds since 1970; `None` when it goes with the browser.
+    pub expires_at: Option<i64>,
+    pub is_secure: bool,
+    pub is_http_only: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CookieSite {
+    pub site: String,
+    pub count: usize,
+    /// So many of them stay when the browser closes.
+    pub kept: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -496,6 +565,8 @@ pub enum IpcCommand {
     SetGaming {
         on: bool,
     },
+    /// Which programs run, to choose a game from.
+    ListPrograms,
     CloseOtherTabs {
         tab_id: TabId,
     },
@@ -529,9 +600,27 @@ pub enum IpcCommand {
     // Brave Shields
     SetSiteShields {
         domain: String,
-        level: Option<String>,
-        block_scripts: Option<bool>,
-        forget: Option<bool>,
+        #[serde(flatten)]
+        change: RuleChange,
+    },
+    /// What Shields did in the last days, on all websites or on one.
+    PrivacyReport {
+        days: i64,
+    },
+    SiteReport {
+        host: String,
+    },
+    ForgetReport {
+        host: String,
+    },
+    /// The cookies of one website, or how many each one has.
+    ListCookies {
+        site: Option<String>,
+    },
+    /// One of them, or without `cookie` all that the website has stored.
+    DeleteCookies {
+        site: String,
+        cookie: Option<CookieKey>,
     },
     ListBlocked,
     UpdateFilterLists,
@@ -716,9 +805,13 @@ pub enum IpcCommand {
         id: i64,
     },
     ListPageLogins,
-    /// Addresses of icons that versions before 0.8 loaded from their websites, by host.
+    /// Icons by host that the UI itself kept before 0.9.
     AdoptIcons {
         icons: std::collections::HashMap<String, String>,
+    },
+    /// These bookmarks and shortcuts are on screen without an icon.
+    FindIcons {
+        urls: Vec<String>,
     },
     AnswerSavePassword {
         answer: SaveAnswer,
@@ -773,6 +866,10 @@ pub enum UiEvent {
         host: String,
         icon: String,
     },
+    /// All of them, by host.
+    SiteIcons {
+        icons: std::collections::HashMap<String, String>,
+    },
     InitState {
         window_id: WindowId,
         is_private: bool,
@@ -784,6 +881,7 @@ pub enum UiEvent {
         side_panel: SidePanelKind,
         stats: ShieldStats,
         settings: AppSettings,
+        site_icons: std::collections::HashMap<String, String>,
         restart_needed: bool,
         zoom_percent: u16,
         is_fullscreen: bool,
@@ -813,16 +911,39 @@ pub enum UiEvent {
         domain: String,
         level: Level,
         default_level: Level,
-        block_scripts: bool,
-        forget: bool,
+        rule: SiteRule,
         tab_blocked: u64,
         stats: ShieldStats,
+    },
+    PrivacyReported {
+        days: i64,
+        report: PrivacyReport,
+        advice: Vec<Advice>,
+    },
+    SiteReported {
+        host: String,
+        report: SiteReport,
+        level: Level,
+        default_level: Level,
+        rule: SiteRule,
+        last_visit: Option<i64>,
+    },
+    CookieSites {
+        sites: Vec<CookieSite>,
+    },
+    SiteCookies {
+        site: String,
+        cookies: Vec<Cookie>,
     },
     Gaming {
         is_on: bool,
         /// Switched on by the user rather than by a game.
         is_asked: bool,
         game: Option<String>,
+        /// Its program, which its rule goes by.
+        program: Option<String>,
+        /// Tabs in the background sleep meanwhile.
+        has_room: bool,
         /// Memory given back when it began.
         freed_mb: Option<f32>,
     },
@@ -886,7 +1007,15 @@ pub enum UiEvent {
     TabResources {
         tabs: Vec<TabResources>,
         other: Vec<ProcessResources>,
+        /// Of the whole computer, by all programs.
+        pc_memory_percent: u32,
     },
+    Programs {
+        programs: Vec<crate::webview::OpenProgram>,
+    },
+    OpenPerformance,
+    /// The shield in the address bar.
+    OpenShields,
     FormerProfiles {
         profiles: Vec<FormerProfile>,
     },
@@ -951,6 +1080,9 @@ pub enum UiEvent {
         dim: u8,
     },
     OpenFindBar,
+    FindAgain {
+        forward: bool,
+    },
     FindResult {
         /// 1-based index of the highlighted match, 0 when there is none.
         active: u32,

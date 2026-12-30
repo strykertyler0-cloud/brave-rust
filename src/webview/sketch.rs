@@ -14,7 +14,9 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::Shell::{
     DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
 };
-use windows::Win32::UI::WindowsAndMessaging::{WM_ERASEBKGND, WM_NCDESTROY};
+use windows::Win32::UI::WindowsAndMessaging::{
+    InSendMessage, PostMessageW, SC_KEYMENU, WM_ERASEBKGND, WM_NCDESTROY, WM_SYSCOMMAND,
+};
 
 use super::{Appearance, TINT_BAR, TINT_FRAME, TINT_SURFACE};
 
@@ -137,6 +139,44 @@ unsafe extern "system" fn on_message(
         }
         WM_NCDESTROY => forget(hwnd),
         _ => {}
+    }
+    DefSubclassProc(hwnd, message, wparam, lparam)
+}
+
+/// Two things about the window menu, which opens with Alt and the space bar.
+///
+/// Letting go of Alt would hand the keyboard to a menu bar, which this window does not have.
+/// A field that a shortcut with Alt has just opened would lose it at once.
+///
+/// A page tells of the keys with a message it waits for. The menu must not open before that
+/// is answered, or the engine and the menu wait for each other and the browser stands still.
+pub fn tame_window_menu(window: &Window) {
+    let hwnd = HWND(window.hwnd() as *mut c_void);
+    unsafe {
+        let _ = SetWindowSubclass(hwnd, Some(on_menu_key), 2, 0);
+    }
+}
+
+unsafe extern "system" fn on_menu_key(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    if message == WM_SYSCOMMAND && (wparam.0 as u32 & 0xfff0) == SC_KEYMENU {
+        // Alt alone comes without a letter.
+        if lparam.0 == 0 {
+            return LRESULT(0);
+        }
+        if InSendMessage().as_bool() {
+            let _ = PostMessageW(Some(hwnd), message, wparam, lparam);
+            return LRESULT(0);
+        }
+    }
+    if message == WM_NCDESTROY {
+        let _ = RemoveWindowSubclass(hwnd, Some(on_menu_key), 2);
     }
     DefSubclassProc(hwnd, message, wparam, lparam)
 }

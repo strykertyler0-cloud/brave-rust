@@ -26,6 +26,7 @@
   const pushNtp = (patch) => pushSettings({ ntp: { ...ntp(), ...patch } });
   const changeSection = (id, patch) => pushNtp({ sections: ntp().sections.map((s) => (s.id === id ? { ...s, ...patch } : s)) });
   const links = () => ntp().links || DEFAULT_LINKS;
+  const sectionShown = (kind) => ntp().sections.some((s) => s.kind === kind && s.visible);
 
   /** Before 0.5 the shortcuts lived in the page's own storage. */
   function takeOldLinks() {
@@ -45,6 +46,7 @@
     const show = !!tab;
     $('ntp').hidden = !show;
     if (show && !ntpShown) {
+      $('ntp').classList.toggle('enters', !booting);
       $('ntp-input').value = '';
       renderNtpSections();
       if (!booting) send('ntp_ready');
@@ -101,7 +103,7 @@
 
   function renderNtpData() {
     const list = (box, entries) => {
-      box.replaceChildren(...entries.map((e) => h('li', null, entry(e.url, e.title, shortUrl(e.url)))));
+      renderList(box, entries, (e) => `${e.url} ${e.title}`, (e) => h('li', null, entry(e.url, e.title, shortUrl(e.url))));
       box.closest('section').hidden = !entries.length;
     };
     list($('ntp-frequent-list'), S.frequent);
@@ -112,7 +114,7 @@
   $('ntp-restore').onclick = () => send('restore_session');
 
   function renderNtpBookmarks() {
-    $('ntp-bookmarks-list').replaceChildren(...S.bookmarks.slice(0, 12).map((b) => h('li', null, entry(b.url, b.title, shortUrl(b.url)))));
+    if (sectionShown('bookmarks')) renderList($('ntp-bookmarks-list'), S.bookmarks.slice(0, 12), bookmarkKey, (b) => h('li', null, entry(b.url, b.title, shortUrl(b.url), keptIcon(b.url))));
     $('ntp-bookmarks-empty').hidden = S.bookmarks.length > 0;
   }
 
@@ -180,7 +182,9 @@
     const list = links();
     const save = (next) => pushNtp({ links: next });
     const items = list.map((link, i) => {
-      const main = h('button', { type: 'button', title: link.url, ...linkEvents(link.url) }, siteIcon(link.url, null, 'tile', link.name), h('span', { class: 'name' }, link.name));
+      // The first set is not the user's choice, so those websites are not asked for anything.
+      const picture = ntp().links ? keptIcon(link.url, 'tile', link.name) : siteIcon(link.url, null, 'tile', link.name);
+      const main = h('button', { type: 'button', title: link.url, ...linkEvents(link.url) }, picture, h('span', { class: 'name' }, link.name));
       const tile = h('div', { class: 'shortcut' }, main);
       if (!S.isPrivate) {
         tile.append(iconButton('i-more', `Change ${link.name}`, (e) => menuAt([

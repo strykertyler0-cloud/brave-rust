@@ -16,6 +16,7 @@ use wry::{WebView, WebViewExtWindows};
 
 use super::windows::read_text;
 use super::PageEvent;
+use crate::types::{Cookie, CookieKey};
 
 /// A page wants to start a download; it waits for [`begin`] or [`refuse`].
 #[derive(Debug)]
@@ -251,6 +252,55 @@ pub(super) fn identity(webview: &WebView, url: &str, done: impl FnOnce(String, S
     let asked = manager.and_then(|m| unsafe { m.GetCookies(&HSTRING::from(url), &handler) });
     if asked.is_err() {
         answer(String::new(), agent);
+    }
+}
+
+fn cookie_manager(webview: &WebView) -> Option<ICoreWebView2CookieManager> {
+    unsafe { webview.webview().cast::<ICoreWebView2_2>().ok()?.CookieManager().ok() }
+}
+
+/// All cookies of the profile, without their values.
+pub(super) fn cookies(webview: &WebView, done: impl FnOnce(Vec<Cookie>) + 'static) {
+    let mut done = Some(done);
+    let handler = GetCookiesCompletedHandler::create(Box::new(move |_, list| {
+        if let Some(done) = done.take() {
+            done(list.map(|l| unsafe { describe_cookies(&l) }).unwrap_or_default());
+        }
+        Ok(())
+    }));
+    if let Some(manager) = cookie_manager(webview) {
+        let _ = unsafe { manager.GetCookies(&HSTRING::new(), &handler) };
+    }
+}
+
+unsafe fn describe_cookies(list: &ICoreWebView2CookieList) -> Vec<Cookie> {
+    let mut count = 0;
+    let _ = list.Count(&mut count);
+    let describe = |i| {
+        let cookie = list.GetValueAtIndex(i).ok()?;
+        let (mut expires, mut ends, mut secure, mut hidden) = (0.0, BOOL(0), BOOL(0), BOOL(0));
+        let _ = cookie.Expires(&mut expires);
+        let _ = cookie.IsSession(&mut ends);
+        let _ = cookie.IsSecure(&mut secure);
+        let _ = cookie.IsHttpOnly(&mut hidden);
+        Some(Cookie {
+            key: CookieKey {
+                name: read_text(|p| cookie.Name(p)),
+                domain: read_text(|p| cookie.Domain(p)),
+                path: read_text(|p| cookie.Path(p)),
+            },
+            expires_at: (!ends.as_bool()).then_some(expires as i64),
+            is_secure: secure.as_bool(),
+            is_http_only: hidden.as_bool(),
+        })
+    };
+    (0..count).filter_map(describe).collect()
+}
+
+pub(super) fn delete_cookie(webview: &WebView, key: &CookieKey) {
+    if let Some(manager) = cookie_manager(webview) {
+        let [name, domain, path] = [&key.name, &key.domain, &key.path].map(|text| HSTRING::from(text.as_str()));
+        let _ = unsafe { manager.DeleteCookiesWithDomainAndPath(&name, &domain, &path) };
     }
 }
 

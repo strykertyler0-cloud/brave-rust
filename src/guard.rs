@@ -88,7 +88,7 @@ impl Guard {
             return None;
         }
         let cleaned = shields::links::clean(url)?;
-        if !self.shields.is_up(&cleaned) {
+        if !self.shields.is_up(&cleaned) || self.shields.rule(&cleaned).allow_trackers {
             return None;
         }
         let came_back = r
@@ -104,7 +104,8 @@ impl Guard {
     }
 
     fn secure_form(&self, r: &Rules, url: &str) -> Option<String> {
-        let wanted = r.https_only || (r.upgrade && self.shields.is_up(url));
+        let may_stay = self.shields.rule(url).allow_http;
+        let wanted = !may_stay && (r.https_only || (r.upgrade && self.shields.is_up(url)));
         shields::maybe_upgrade_https(url, wanted)
     }
 

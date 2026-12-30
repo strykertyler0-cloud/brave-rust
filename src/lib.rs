@@ -3,6 +3,7 @@
 #[cfg(not(target_os = "windows"))]
 compile_error!("Brave Rust is built on WebView2 and only runs on Windows");
 
+mod advice;
 pub mod app;
 pub mod bookmarks;
 pub mod config;

@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 use super::strip::{page_key, TabState, Visit};
 use super::*;
 use crate::guard::Route;
-use crate::icons::MAX_BYTES;
 use crate::shields::BlockKind;
 use crate::passwords::origin_of;
 use crate::types::TabSleepState;
@@ -22,9 +21,6 @@ const SPARE_LASTS: Duration = Duration::from_secs(45);
 const CLICK_LASTS: Duration = Duration::from_secs(2);
 /// How long a site may take to answer over `https` before `http` is tried.
 const UPGRADE_PATIENCE: Duration = Duration::from_secs(4);
-/// As many as versions before 0.8 remembered.
-const MAX_ADOPTED: usize = 120;
-const ICON_PATIENCE: Duration = Duration::from_secs(6);
 const INSECURE_URL: &str = "brave://insecure/";
 
 /// A page and the tab it belongs to. A spare page gets its tab when it is used.
@@ -32,6 +28,16 @@ pub struct PageView {
     pub web: ChildWebView,
     pub tab: Rc<Cell<TabId>>,
     pub is_shown: bool,
+    /// The engine was asked to hold as little for it as it can.
+    pub is_lean: bool,
+}
+
+impl PageView {
+    pub fn save_memory(&mut self, save: bool) {
+        if std::mem::replace(&mut self.is_lean, save) != save {
+            self.web.set_memory_usage_low(save);
+        }
+    }
 }
 
 /// A page made before a tab needs it: creating a view and starting its process takes
@@ -173,7 +179,7 @@ impl BrowserApp {
         });
     }
 
-    fn create_page(&mut self, window_id: WindowId) -> Option<PageView> {
+    pub(super) fn create_page(&mut self, window_id: WindowId) -> Option<PageView> {
         let prefs = self.layout_prefs();
         let own_id = self.alloc_tab_id();
         let win = self.windows.get(&window_id)?;
@@ -207,6 +213,7 @@ impl BrowserApp {
                     web,
                     tab,
                     is_shown: false,
+                    is_lean: true,
                 })
             }
             Err(e) => {
@@ -291,7 +298,7 @@ impl BrowserApp {
             return;
         };
         if shields::extract_domain(&tab.url) != shields::extract_domain(&url) {
-            tab.favicon = None;
+            tab.expect_icon(self.site_icons.of(&url));
         }
         tab.url = url;
         tab.last_active = Instant::now();
@@ -359,8 +366,8 @@ impl BrowserApp {
             view.web.set_muted(tab.is_muted);
             tab.view = Some(view);
         }
-        if let Some(view) = &tab.view {
-            view.web.set_memory_usage_low(false);
+        if let Some(view) = &mut tab.view {
+            view.save_memory(false);
             let started = if is_early { Ok(()) } else { view.web.load_url(&url) };
             if let Err(e) = started {
                 log_error!("a page could not be loaded: {e}");
@@ -495,9 +502,10 @@ impl BrowserApp {
             }
             PageEvent::Source(url) => {
                 let zoom = self.settings.zoom_percent;
+                let icon = self.site_icons.of(&url);
                 if let Some(tab) = self.tab_mut(tab_id) {
                     if tab.url != url {
-                        leave_site(tab, &url);
+                        leave_site(tab, &url, icon);
                         tab.url = url;
                     }
                     keep_zoom(tab, zoom);
@@ -604,13 +612,14 @@ impl BrowserApp {
     fn load_started(&mut self, window_id: WindowId, tab_id: TabId, url: String) {
         self.withdraw_permissions(tab_id);
         let zoom = self.settings.zoom_percent;
+        let icon = self.site_icons.of(&url);
         if let Some(tab) = self.tab_mut(tab_id) {
             if let Some(view) = &tab.view {
                 view.web.stop_find();
             }
             tab.is_loading = true;
             tab.is_in_call = false;
-            leave_site(tab, &url);
+            leave_site(tab, &url, icon);
             tab.url.clone_from(&url);
             keep_zoom(tab, zoom);
         }
@@ -631,7 +640,7 @@ impl BrowserApp {
             if let Some(view) = &tab.view {
                 view.web.use_white_background();
                 let (back, forward) = (view.web.can_go_back(), view.web.can_go_forward());
-                if !tab.is_internal() && tab.favicon.is_none() {
+                if !tab.is_internal() && (tab.favicon.is_none() || tab.is_icon_old) {
                     icon = view.web.icon_address();
                 }
                 tab.set_history(back, forward);
@@ -727,62 +736,6 @@ impl BrowserApp {
         }
     }
 
-    /// Give a tab the icon that is at `address`.
-    fn show_icon(&mut self, window_id: WindowId, tab_id: TabId, address: String) {
-        let is_private = self.is_private(window_id);
-        if let Some(icon) = self.icons.known(&address, is_private) {
-            self.set_icon(window_id, tab_id, icon);
-            return;
-        }
-        let site = self.tab_mut(tab_id).and_then(|t| origin_of(&t.url));
-        // The tab may be somewhere else by the time it is there.
-        let done = self.then(move |app, picture: Vec<u8>| {
-            let Some(icon) = app.icons.keep(&address, &picture, is_private) else {
-                return;
-            };
-            if app.tab_mut(tab_id).is_some_and(|t| origin_of(&t.url) == site) {
-                app.set_icon(window_id, tab_id, icon);
-            }
-        });
-        if let Some(view) = self.tab_mut(tab_id).and_then(|t| t.view.as_ref()) {
-            view.web.fetch_icon(done);
-        }
-    }
-
-    fn set_icon(&mut self, window_id: WindowId, tab_id: TabId, icon: String) {
-        let Some(tab) = self.tab_mut(tab_id).filter(|t| !t.is_internal()) else {
-            return;
-        };
-        if tab.favicon.as_ref() != Some(&icon) {
-            tab.favicon = Some(icon);
-            self.push_tab(window_id, tab_id);
-        }
-    }
-
-    /// Fetch icons that so far were loaded from their websites again and again, once.
-    pub(super) fn adopt_icons(&self, window_id: WindowId, found: HashMap<String, String>) {
-        // These requests would not go through the proxy of an extension.
-        if self.is_private(window_id) || self.uses_proxy() {
-            return;
-        }
-        let icons = self.icons.clone();
-        let proxy = self.proxy.clone();
-        std::thread::spawn(move || {
-            for (host, url) in found.into_iter().take(MAX_ADOPTED) {
-                if !url.starts_with("https://") {
-                    continue;
-                }
-                let picture = crate::net::get(&url, MAX_BYTES as u64, ICON_PATIENCE);
-                if let Some(icon) = picture.ok().and_then(|p| icons.keep(&url, &p, false)) {
-                    let event = UiEvent::IconKept { host, icon };
-                    let _ = proxy.send_event(AppEvent::Run(Box::new(move |app: &mut Self| {
-                        app.emit_to(window_id, &event);
-                    })));
-                }
-            }
-        });
-    }
-
     // ---- Commands for the active page ----------------------------------------------
 
     pub(super) fn reload(&mut self, window_id: WindowId, without_cache: bool) {
@@ -834,10 +787,11 @@ impl BrowserApp {
     }
 }
 
-fn leave_site(tab: &mut TabState, next: &str) {
+/// `icon` is what the next site had for one before.
+fn leave_site(tab: &mut TabState, next: &str, icon: Option<String>) {
     if shields::extract_domain(&tab.url) != shields::extract_domain(next) {
         tab.shields.clear();
-        tab.favicon = None;
+        tab.expect_icon(icon);
     }
 }
 

@@ -94,6 +94,9 @@ impl BrowserApp {
         };
         if let Some(id) = self.open_page(window_id, url, activate, index) {
             self.join(window_id, id, index, group);
+            if let Some(tab) = self.tab_mut(id) {
+                tab.opener = Some(from);
+            }
         }
     }
 
@@ -126,6 +129,7 @@ impl BrowserApp {
         let mut tab = TabState::new(tab_id, webview::BLANK_URL.to_string(), title);
         tab.is_loading = true;
         tab.view = Some(view);
+        tab.opener = Some(from);
         let (index, group) = self
             .place_after(window_id, from)
             .unwrap_or((usize::MAX, None));
@@ -205,7 +209,7 @@ impl BrowserApp {
             self.leave_page_fullscreen(window_id);
         }
         if let Some(win) = self.windows.get_mut(&window_id) {
-            win.tabs.active = Some(tab_id);
+            win.tabs.activate(tab_id);
             win.overlays.clear();
             win.popup = None;
             if let Some(group) = win.tabs.groups.iter_mut().find(|g| Some(g.id) == group) {
@@ -238,9 +242,6 @@ impl BrowserApp {
             return;
         };
         let shown = win.tabs.shown();
-        for tab in win.tabs.iter_mut().filter(|t| !shown.contains(&t.id)) {
-            put_away(tab);
-        }
         let mut to_load = Vec::new();
         for tab in win.tabs.iter_mut().filter(|t| shown.contains(&t.id)) {
             tab.last_active = Instant::now();
@@ -258,6 +259,10 @@ impl BrowserApp {
             for tab in win.tabs.iter_mut().filter(|t| shown.contains(&t.id)) {
                 bring_up(tab, zoom);
             }
+            // Only now, so that there is a page to be seen all the time.
+            for tab in win.tabs.iter_mut().filter(|t| !shown.contains(&t.id)) {
+                put_away(tab);
+            }
         }
         if !to_load.is_empty() {
             self.save_memory(false);
@@ -274,6 +279,26 @@ impl BrowserApp {
             w.tabs.at(index).map(|t| t.id)
         });
         if let Some(id) = id {
+            self.select_tab(window_id, id);
+        }
+    }
+
+    pub(super) fn toggle_pin(&mut self, window_id: WindowId, tab_id: TabId) {
+        self.change_strip(window_id, |tabs| {
+            if let Some(pinned) = tabs.get(tab_id).map(|t| t.is_pinned) {
+                tabs.set_pinned(tab_id, !pinned);
+            }
+        });
+    }
+
+    /// Back to the tab that was on screen before, and with the same keys back again.
+    pub(super) fn select_last_used(&mut self, window_id: WindowId) {
+        let before = self.windows.get(&window_id).and_then(|win| {
+            let active = win.tabs.active?;
+            let hidden = win.tabs.iter().filter(|t| t.id != active && win.tabs.partner(active) != Some(t.id));
+            hidden.max_by_key(|t| t.last_active).map(|t| t.id)
+        });
+        if let Some(id) = before {
             self.select_tab(window_id, id);
         }
     }
@@ -757,22 +782,20 @@ fn next_after(tabs: &TabStrip, id: TabId) -> Option<TabId> {
         return tabs.active;
     }
     let index = tabs.position(id)?;
+    let opener = tabs.get(id)?.opener.filter(|o| tabs.get(*o).is_some());
     tabs.partner(id)
+        .or(opener)
         .or_else(|| tabs.at(index + 1).map(|t| t.id))
         .or_else(|| tabs.at(index.checked_sub(1)?).map(|t| t.id))
 }
 
 fn put_away(tab: &mut TabState) {
-    let is_audible = tab.is_audible;
     let Some(view) = tab.view.as_mut().filter(|v| v.is_shown) else {
         return;
     };
     view.is_shown = false;
     view.web.stop_find();
     let _ = view.web.set_visible(false);
-    if !is_audible && !view.web.is_playing_audio() {
-        view.web.set_memory_usage_low(true);
-    }
     tab.last_active = Instant::now();
 }
 
@@ -786,7 +809,7 @@ fn bring_up(tab: &mut TabState, zoom_percent: u16) {
             view.web.resume();
         }
         if !view.is_shown {
-            view.web.set_memory_usage_low(false);
+            view.save_memory(false);
             view.web.set_zoom(zoom_percent);
             let _ = view.web.set_visible(true);
             view.is_shown = true;

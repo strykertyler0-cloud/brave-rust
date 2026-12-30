@@ -34,6 +34,8 @@ pub struct TabState {
     pub title: String,
     pub url: String,
     pub favicon: Option<String>,
+    /// The icon is the one the website had last time, until the page is there.
+    pub is_icon_old: bool,
     pub is_loading: bool,
     pub is_audible: bool,
     /// It was let use the microphone or the camera, and may be silent in a call.
@@ -42,6 +44,8 @@ pub struct TabState {
     pub is_pinned: bool,
     pub is_locked: bool,
     pub group: Option<GroupId>,
+    /// The tab this one was opened from, until the user goes elsewhere.
+    pub opener: Option<TabId>,
     pub can_go_back: bool,
     pub can_go_forward: bool,
     pub sleep_state: TabSleepState,
@@ -77,6 +81,8 @@ impl TabState {
             title,
             url,
             favicon: None,
+            is_icon_old: false,
+            opener: None,
             is_loading: false,
             is_audible: false,
             is_in_call: false,
@@ -101,6 +107,12 @@ impl TabState {
             visit: None,
             is_settling: false,
         }
+    }
+
+    /// Show the icon a website had before while its page is on its way.
+    pub fn expect_icon(&mut self, icon: Option<String>) {
+        self.is_icon_old = icon.is_some();
+        self.favicon = icon;
     }
 
     pub fn is_builtin(&self) -> bool {
@@ -257,6 +269,36 @@ impl TabStrip {
         let mut tab = self.list.remove(from);
         tab.group = group;
         self.insert(tab, to_index);
+    }
+
+    /// Go to a tab. Closing a tab leads back to the one it was opened from, but only if
+    /// the user comes straight from there and goes nowhere else in between.
+    pub fn activate(&mut self, id: TabId) {
+        let before = self.active.replace(id).filter(|b| *b != id);
+        if let Some(before) = before {
+            for tab in &mut self.list {
+                if tab.id == before || (tab.id == id && tab.opener != Some(before)) {
+                    tab.opener = None;
+                }
+            }
+        }
+    }
+
+    /// One step along the strip. At the edge of a group a step leads into it or out of it.
+    pub fn shift(&mut self, id: TabId, forward: bool) {
+        let Some(from) = self.position(id) else {
+            return;
+        };
+        let tab = &self.list[from];
+        let (group, is_pinned) = (tab.group, tab.is_pinned);
+        let to = if forward { Some(from + 1) } else { from.checked_sub(1) };
+        let next = to.and_then(|at| self.list.get(at)).filter(|t| t.is_pinned == is_pinned).map(|t| t.group);
+        match (group, next) {
+            (_, Some(other)) if other == group => self.move_tab(id, to.unwrap_or(from), group),
+            (Some(_), _) => self.move_tab(id, from, None),
+            (None, Some(other)) => self.move_tab(id, from, other),
+            (None, None) => {}
+        }
     }
 
     /// Pinning appends to the pinned tabs; unpinning puts the tab first among the rest.
@@ -573,6 +615,40 @@ mod tests {
         s.get_mut(TabId(5)).unwrap().is_locked = true;
         assert_eq!(s.duplicates(), ids(&[2]));
         assert_eq!(s.find_page("https://same.example/a/", Some(TabId(2))), Some(TabId(3)));
+    }
+
+    #[test]
+    fn a_tab_knows_where_it_came_from_until_the_user_goes_elsewhere() {
+        let mut s = strip(4);
+        s.activate(TabId(1));
+        s.get_mut(TabId(2)).unwrap().opener = Some(TabId(1));
+        s.activate(TabId(2));
+        assert_eq!(s.get(TabId(2)).unwrap().opener, Some(TabId(1)));
+        s.activate(TabId(4));
+        s.activate(TabId(2));
+        assert_eq!(s.get(TabId(2)).unwrap().opener, None);
+    }
+
+    #[test]
+    fn a_tab_steps_through_the_strip_and_its_groups() {
+        let mut s = strip(4);
+        s.shift(TabId(1), false);
+        assert_eq!(order(&s), "1234", "there is nothing before the first");
+        s.shift(TabId(1), true);
+        assert_eq!(order(&s), "2134");
+        s.create_group(GroupId(1), &ids(&[3, 4]), "", "tide");
+        let group = s.get(TabId(3)).unwrap().group;
+        assert!(group.is_some());
+        s.shift(TabId(1), true);
+        assert_eq!((order(&s).as_str(), s.get(TabId(1)).unwrap().group), ("2134", group), "into the group");
+        s.shift(TabId(1), true);
+        s.shift(TabId(1), true);
+        assert_eq!(order(&s), "2341");
+        s.shift(TabId(1), true);
+        assert_eq!((order(&s).as_str(), s.get(TabId(1)).unwrap().group), ("2341", None), "and out again");
+        s.set_pinned(TabId(2), true);
+        s.shift(TabId(2), true);
+        assert_eq!(order(&s), "2341", "a pinned tab stays with the pinned ones");
     }
 
     #[test]

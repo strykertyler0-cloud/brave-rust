@@ -40,10 +40,12 @@ mod downloads;
 mod extensions;
 mod feed;
 mod homepage;
+mod icons;
 mod logins;
 mod memory;
 mod pages;
 mod privacy;
+mod privacy_page;
 mod shields_ui;
 mod former;
 mod gaming;
@@ -285,6 +287,7 @@ enum FirstTab {
 
 struct BrowserApp {
     icons: Icons,
+    site_icons: icons::SiteIcons,
     /// Names of the former profiles that this start brought over.
     is_first_start: bool,
     merged: Vec<String>,
@@ -305,6 +308,7 @@ struct BrowserApp {
     stats: ShieldStats,
     pending_ui: RefCell<feed::PendingUi>,
     pending_stats: feed::PendingStats,
+    unsaved: feed::Unsaved,
     /// Open tabs changed since the session was last written.
     session_dirty: Cell<bool>,
     /// Windows of the previous run, until restored or cleared.
@@ -398,6 +402,7 @@ impl BrowserApp {
                 .collect(),
             previous_session: storage.get_session().unwrap_or_default(),
             icons: Icons::new(&config.data_dir),
+            site_icons: icons::SiteIcons::new(storage.list_site_icons().unwrap_or_default()),
             fingerprint_salt: RandomState::new().build_hasher().finish(),
             engine_settings: settings.clone(),
             config,
@@ -407,6 +412,7 @@ impl BrowserApp {
             settings,
             pending_ui: RefCell::default(),
             pending_stats: feed::PendingStats::default(),
+            unsaved: feed::Unsaved::default(),
             session_dirty: Cell::new(false),
             pace: gaming::Pace::default(),
             gaming: gaming::Gaming::default(),
@@ -723,6 +729,7 @@ impl BrowserApp {
             return;
         }
         self.flush_stats();
+        self.save_stats();
 
         // The last normal window is the session to come back to; any other window
         // that closes simply leaves it.
@@ -740,7 +747,8 @@ impl BrowserApp {
             let (history, cache, cookies) = (has("history"), has("cache"), has("cookies"));
             if history {
                 self.stored(self.storage.clear_history(None));
-                self.icons.forget(None);
+                self.stored(self.storage.forget_reports(None));
+                self.forget_icons(None);
                 safety::forget_damaged(&self.config.db_path());
                 self.forget_sessions();
             }
@@ -955,6 +963,9 @@ impl BrowserApp {
         let theme_changed = new.theme != old.theme
             || new.tint != old.tint
             || (new.tint && (new.accent != old.accent || new.own_accent != old.own_accent));
+        let games_changed = new.games != old.games
+            || new.game_mode != old.game_mode
+            || new.gaming_auto != old.gaming_auto;
         let zoom_changed = new.zoom_percent != old.zoom_percent;
         let addons_changed = new.enabled_builtin_extensions != old.enabled_builtin_extensions;
         let updates_changed = new.auto_update && !old.auto_update;
@@ -1014,6 +1025,9 @@ impl BrowserApp {
             self.weather = None;
             self.refresh_weather(false);
         }
+        if games_changed {
+            self.check_for_game();
+        }
         self.apply_speed_limit();
         self.start_queued_downloads();
     }
@@ -1071,6 +1085,13 @@ impl BrowserApp {
             (B::SelectLastTab, _) => self.select_nth(window_id, usize::MAX),
             (B::NextTab, _) => self.cycle_tab(window_id, 1),
             (B::PrevTab, _) => self.cycle_tab(window_id, -1),
+            (B::LastUsedTab, _) => self.select_last_used(window_id),
+            (B::MoveTabBack, Some(id)) => self.change_strip(window_id, |tabs| tabs.shift(id, false)),
+            (B::MoveTabOn, Some(id)) => self.change_strip(window_id, |tabs| tabs.shift(id, true)),
+            (B::DuplicateTab, Some(id)) => self.duplicate_tab(window_id, id),
+            (B::PinTab, Some(id)) => self.toggle_pin(window_id, id),
+            (B::CloseWindow, _) => self.close_window(window_id),
+            (B::Home, _) => self.navigate(window_id, crate::types::NEWTAB_URL),
             (B::SearchTabs, _) => {
                 let open = self
                     .windows
@@ -1101,8 +1122,15 @@ impl BrowserApp {
                 self.update_settings(window_id, &patch);
             }
             (B::CommandPalette, _) => self.focus_ui(window_id, &UiEvent::OpenCommandPalette),
+            (B::Performance, _) => self.focus_ui(window_id, &UiEvent::OpenPerformance),
             (B::FocusOmnibox, _) => self.focus_ui(window_id, &UiEvent::FocusOmnibox),
             (B::FindInPage, _) => self.focus_ui(window_id, &UiEvent::OpenFindBar),
+            (B::FindNext | B::FindPrevious, _) => {
+                self.emit_to(window_id, &UiEvent::FindAgain { forward: shortcut == B::FindNext });
+            }
+            (B::SiteShields, _) => self.focus_ui(window_id, &UiEvent::OpenShields),
+            (B::OpenPrivacy, _) => self.open_builtin(window_id, "privacy", ""),
+            (B::OpenShortcuts, _) => self.open_settings(window_id, "shortcuts"),
             (B::ZoomIn, _) => self.change_zoom(window_id, 10),
             (B::ZoomOut, _) => self.change_zoom(window_id, -10),
             (B::ZoomReset, _) => self.change_zoom(window_id, 0),
@@ -1123,7 +1151,15 @@ impl BrowserApp {
                 }
             }
             (
-                B::CloseTab | B::GroupTab | B::SplitView | B::SwitchPane | B::ToggleMute,
+                B::CloseTab
+                | B::GroupTab
+                | B::SplitView
+                | B::SwitchPane
+                | B::ToggleMute
+                | B::MoveTabBack
+                | B::MoveTabOn
+                | B::DuplicateTab
+                | B::PinTab,
                 None,
             ) => {}
         }
@@ -1206,11 +1242,7 @@ impl BrowserApp {
             C::NewTab { url, background } => self.open_or_switch(window_id, url, !background),
             C::CloseTab { tab_id } => self.close_tab(window_id, tab_id),
             C::SelectTab { tab_id } => self.select_tab(window_id, tab_id),
-            C::TogglePinTab { tab_id } => self.change_strip(window_id, |tabs| {
-                if let Some(pinned) = tabs.get(tab_id).map(|t| t.is_pinned) {
-                    tabs.set_pinned(tab_id, !pinned);
-                }
-            }),
+            C::TogglePinTab { tab_id } => self.toggle_pin(window_id, tab_id),
             C::ToggleLockTab { tab_id } => self.change_strip(window_id, |tabs| {
                 if let Some(tab) = tabs.get_mut(tab_id) {
                     tab.is_locked = !tab.is_locked;
@@ -1276,6 +1308,7 @@ impl BrowserApp {
             C::ListTabResources => self.measure_tabs(window_id),
 
             C::SetGaming { on } => self.set_gaming(on),
+            C::ListPrograms => self.list_programs(window_id),
             C::ListBookmarkSources => self.list_bookmark_sources(window_id),
             C::ImportBookmarks { source } => self.import_bookmarks(window_id, source),
             C::DeleteFormerProfiles => self.delete_former_profiles(window_id),
@@ -1308,9 +1341,12 @@ impl BrowserApp {
             }
             C::ToggleSidePanel { panel } => self.toggle_side_panel(window_id, panel),
 
-            C::SetSiteShields { domain, level, block_scripts, forget } => {
-                self.set_site_shields(window_id, &domain, level, block_scripts, forget);
-            }
+            C::SetSiteShields { domain, change } => self.set_site_shields(window_id, &domain, &change),
+            C::PrivacyReport { days } => self.push_privacy_report(window_id, days),
+            C::SiteReport { host } => self.push_site_report(window_id, host),
+            C::ForgetReport { host } => self.forget_report(window_id, host),
+            C::ListCookies { site } => self.push_cookies(window_id, site),
+            C::DeleteCookies { site, cookie } => self.delete_cookies(window_id, site, cookie),
             C::ListBlocked => self.push_blocked_hosts(window_id),
             C::UpdateFilterLists => self.update_lists(true),
             C::AnswerPermission {
@@ -1471,6 +1507,7 @@ impl BrowserApp {
             }
             C::FillPassword { id } => self.fill_password(window_id, id),
             C::AdoptIcons { icons } => self.adopt_icons(window_id, icons),
+            C::FindIcons { urls } => self.find_icons(window_id, urls),
             C::ListPageLogins => self.push_page_logins(window_id),
             C::AnswerSavePassword { answer } => self.answer_save_offer(window_id, answer),
             C::AllowPasswordSite { origin } => {
@@ -1694,6 +1731,7 @@ pub fn run(config: AppConfig) -> Result<(), String> {
             Event::LoopDestroyed => {
                 app.stop_parts();
                 app.flush_stats();
+                app.save_stats();
                 app.instance_guard.take();
                 log_info!("closed");
             }

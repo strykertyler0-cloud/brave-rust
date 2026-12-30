@@ -36,6 +36,13 @@ Send-Command @{ cmd = 'sleep_tab'; tab_id = $form }
 Start-Sleep -Milliseconds 900
 Assert-Equal 'a page with typed text does not sleep' (In-Site 6 "document.getElementById('text').value") 'half a letter'
 Send-Command @{ cmd = 'close_tab'; tab_id = $form }
+Start-Sleep -Milliseconds 600
+
+$here = "document.querySelector('.tab[aria-selected=true]').dataset.id"
+Send-Command @{ cmd = 'duplicate_tab'; tab_id = $tab }
+Wait-Equal 'a copy opens beside its page' { [int](In-Interface $here) -ne $tab } True
+Send-Command @{ cmd = 'close_tab'; tab_id = [int](In-Interface $here) }
+Wait-Equal 'closing it leads back there' { [int](In-Interface $here) } $tab
 Start-Sleep -Milliseconds 2500
 Stop-Browser
 

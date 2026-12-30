@@ -17,7 +17,9 @@ pub use downloads::{
 };
 pub use engine::Crash;
 pub use extensions::{EngineExtension, ExtensionChange};
-pub use games::{game_in_front, is_in_front, set_memory_priority_low, watch_foreground, Game};
+pub use games::{
+    game_in_front, is_in_front, open_programs, set_memory_priority_low, watch_foreground, Game, OpenProgram,
+};
 pub use holder::{free_engine_folder, Holder};
 pub use resources::{process_cost, CpuMeter, EngineProcess};
 pub use security::{answer_permission, is_for_calls, random_token, sha256, verify_rsa};
@@ -44,6 +46,7 @@ use wry::{Theme, WebViewBuilderExtWindows, WebViewExtWindows};
 use crate::guard::{Guard, Route};
 use crate::shields::BlockKind;
 use crate::shortcuts::BrowserShortcut;
+use crate::types::{Cookie, CookieKey};
 use crate::types::{
     EngineInfo, ExtensionInfo, FieldRect, OverlayRect, CHROME_UI_ORIGIN, NEWTAB_URL,
 };
@@ -197,6 +200,7 @@ pub enum ZOrder {
 
 /// Style the frameless window: shadow, rounded corners, hairline border and icons.
 pub fn apply_window_polish(window: &Window, appearance: Appearance) {
+    sketch::tame_window_menu(window);
     windows::apply_window_polish(window);
     apply_window_appearance(window, appearance);
 }
@@ -468,6 +472,15 @@ pub struct ChildWebView {
 }
 
 impl ChildWebView {
+    /// All cookies of this window, without their values.
+    pub fn cookies(&self, done: impl FnOnce(Vec<Cookie>) + 'static) {
+        downloads::cookies(&self.inner, done);
+    }
+
+    pub fn delete_cookie(&self, key: &CookieKey) {
+        downloads::delete_cookie(&self.inner, key);
+    }
+
     /// Cookies for `url` and the name the engine gives itself, for a request of our own.
     pub fn identity(&self, url: &str, done: impl FnOnce(String, String) + 'static) {
         downloads::identity(&self.inner, url, done);
@@ -510,7 +523,15 @@ impl ChildWebView {
                     return build_asset_response("text/html; charset=utf-8", html);
                 }
                 match pictures(&uri) {
-                    Some((mime, bytes)) => build_asset_response(mime, Cow::Owned(bytes)),
+                    Some((mime, bytes)) => {
+                        let mut response = build_asset_response(mime, Cow::Owned(bytes));
+                        // An icon is named after its content, so the page can hold on to it.
+                        if request.uri().path().starts_with(crate::icons::ROUTE) {
+                            let forever = wry::http::HeaderValue::from_static("max-age=31536000, immutable");
+                            response.headers_mut().insert("Cache-Control", forever);
+                        }
+                        response
+                    }
                     None => build_not_found_response(),
                 }
             })
@@ -904,6 +925,11 @@ impl ChildWebView {
         windows::resume(&self.inner);
     }
 
+    /// Let a paused page work again without showing it.
+    pub fn wake(&self) {
+        windows::wake(&self.inner);
+    }
+
     /// Returns `true` if this WebView is actively playing audio.
     pub fn is_playing_audio(&self) -> bool {
         windows::is_playing_audio(&self.inner)
@@ -911,6 +937,11 @@ impl ChildWebView {
 
     pub fn icon_address(&self) -> Option<String> {
         windows::icon_address(&self.inner.webview())
+    }
+
+    /// The icon of a website that is not open, or nothing.
+    pub fn find_icon(&self, origin: &str, max_page: usize, done: impl FnOnce(Option<Vec<u8>>) + 'static) {
+        windows::find_icon(&self.inner.webview(), origin, max_page, done);
     }
 
     pub fn fetch_icon(&self, done: impl FnOnce(Vec<u8>) + 'static) {
@@ -1139,6 +1170,7 @@ pub fn builtin_page_title(url: &str) -> Option<&'static str> {
         "history" => "History",
         "downloads" => "Downloads",
         "extensions" => "Extensions",
+        "privacy" => "Privacy",
         _ => return None,
     })
 }

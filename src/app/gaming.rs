@@ -4,6 +4,7 @@
 use super::*;
 use crate::fetch;
 use crate::memory_saver::SleepAction;
+use crate::settings::{GameRule, StepAside};
 use crate::types::TabSleepState;
 use crate::webview::Game;
 
@@ -36,6 +37,10 @@ pub enum Pace {
 #[derive(Default)]
 pub struct Gaming {
     pub is_on: bool,
+    /// How far the browser steps aside now.
+    how: StepAside,
+    /// Tabs that only sleep because of the game.
+    paused: Vec<TabId>,
     /// The user switched it on, whatever is running.
     is_asked: bool,
     watch: Watch,
@@ -94,10 +99,26 @@ impl Watch {
         });
     }
 
+    /// The user said that this is no game.
+    fn forget(&mut self, is_none: impl Fn(&str) -> bool) {
+        self.game = self.game.take().filter(|g| !is_none(&g.program));
+    }
+
     fn decline(&mut self) {
         if let Some(game) = self.game.take() {
             self.declined = Some(game);
         }
+    }
+}
+
+impl Gaming {
+    /// Whether tabs in the background have to give way.
+    pub fn needs_room(&self) -> bool {
+        self.how >= StepAside::Usual
+    }
+
+    fn program(&self) -> Option<&str> {
+        self.watch.game.as_ref().map(|g| g.program.as_str())
     }
 }
 
@@ -144,12 +165,45 @@ impl BrowserApp {
     /// See whether a game runs, then settle on how hard to work.
     pub(super) fn check_for_game(&mut self) {
         if self.settings.gaming_auto {
-            self.gaming.watch.look(webview::game_in_front(), Instant::now(), what_is_left);
+            let settings = &self.settings;
+            let is_none = |program: &str| settings.step_aside(Some(program)) == StepAside::Off;
+            let found = webview::game_in_front(|program| {
+                let rule = settings.game_rule(program)?;
+                match rule.mode.as_str() {
+                    "off" => Some(false),
+                    _ => rule.is_added.then_some(true),
+                }
+            });
+            self.gaming.watch.look(found, Instant::now(), what_is_left);
+            self.gaming.watch.forget(is_none);
+            self.remember_game();
         } else {
             self.gaming.watch = Watch::default();
         }
         self.update_gaming();
         self.update_power_state();
+    }
+
+    /// Keep the games that ran, the last one first, so that each can have its own rule.
+    fn remember_game(&mut self) {
+        let Some(game) = &self.gaming.watch.game else {
+            return;
+        };
+        let games = &mut self.settings.games;
+        match games.iter().position(|g| g.program == game.program) {
+            Some(0) => return,
+            Some(at) => games[..=at].rotate_right(1),
+            None => games.insert(0, GameRule {
+                program: game.program.clone(),
+                name: game.name.clone(),
+                ..GameRule::default()
+            }),
+        }
+        self.settings.sanitize();
+        if let Err(e) = self.storage.save_settings(&self.settings) {
+            log_error!("the game could not be remembered: {e}");
+        }
+        self.emit_to_all(&self.settings_event());
     }
 
     pub(super) fn set_gaming(&mut self, on: bool) {
@@ -162,21 +216,24 @@ impl BrowserApp {
         self.update_power_state();
     }
 
-    fn update_gaming(&mut self) {
+    /// Step aside as far as the settings say for what runs now, or stop doing so.
+    pub(super) fn update_gaming(&mut self) {
         let on = self.gaming.is_asked || self.gaming.watch.game.is_some();
-        if on == self.gaming.is_on {
+        let how = if on { self.settings.step_aside(self.gaming.program()) } else { StepAside::Off };
+        let old = std::mem::replace(&mut self.gaming.how, how);
+        self.gaming.is_on = on;
+        self.apply_speed_limit();
+        if how == old {
             return;
         }
-        self.gaming.is_on = on;
         self.gaming.freed_mb = None;
-        self.apply_speed_limit();
-        if on {
+        if self.gaming.needs_room() && how > old {
             log_info!("gaming mode on");
             let before = webview::sample_process_tree_memory().1;
             self.pause_background_tabs();
             // Pages need a moment to put their things away.
             self.after(Duration::from_secs(3), move |app| {
-                if app.gaming.is_on {
+                if app.gaming.needs_room() {
                     webview::trim_process_tree_memory();
                     app.after(Duration::from_secs(2), move |app| {
                         let after = webview::sample_process_tree_memory().1;
@@ -186,21 +243,42 @@ impl BrowserApp {
                     });
                 }
             });
-        } else {
-            log_info!("gaming mode off");
+        } else if !self.gaming.needs_room() {
+            log_info!("gaming mode off or light");
+            self.wake_paused_tabs();
         }
         self.push_gaming();
     }
 
+    /// Tabs that were at work when the game began go on where they were.
+    fn wake_paused_tabs(&mut self) {
+        for id in std::mem::take(&mut self.gaming.paused) {
+            let Some(tab) = self.tab_mut(id).filter(|t| t.sleep_state == TabSleepState::Suspended) else {
+                continue;
+            };
+            let Some(view) = &tab.view else { continue };
+            view.web.wake();
+            tab.sleep_state = TabSleepState::Active;
+            tab.note = None;
+            // Otherwise it would sleep again at once.
+            tab.last_active = Instant::now();
+            let of_window = self.windows.iter().find(|(_, w)| w.tabs.get(id).is_some()).map(|(id, _)| *id);
+            if let Some(window_id) = of_window {
+                self.push_tab(window_id, id);
+            }
+        }
+    }
+
     fn pause_background_tabs(&mut self) {
         let now = Instant::now();
+        let is_strong = self.gaming.how == StepAside::Strong;
         let tabs = self.tab_activities();
         let actions: Vec<SleepAction> = MemorySaver::unload_all(&tabs)
             .into_iter()
             .filter_map(|action| {
                 let SleepAction::Unload(id) = action else { return None };
                 let tab = tabs.iter().find(|t| t.id == id)?;
-                let is_warm = tab.has_input || now - tab.last_active < KEPT_WARM;
+                let is_warm = tab.has_input || (!is_strong && now - tab.last_active < KEPT_WARM);
                 match is_warm {
                     true if tab.state == TabSleepState::Active => Some(SleepAction::Suspend(id)),
                     true => None,
@@ -208,15 +286,20 @@ impl BrowserApp {
                 }
             })
             .collect();
+        self.gaming.paused.extend(actions.iter().filter_map(|action| match action {
+            SleepAction::Suspend(id) => Some(*id),
+            SleepAction::Unload(_) => None,
+        }));
         self.put_to_sleep(&actions, false);
     }
 
     pub(super) fn apply_speed_limit(&self) {
         let set = &self.settings.downloads;
         let usual = set.download_limit_kb;
+        let playing = self.settings.game_limit(self.gaming.program());
         let limit = match self.gaming.is_on {
-            true if set.game_limit_kb > 0 && usual > 0 => usual.min(set.game_limit_kb),
-            true if set.game_limit_kb > 0 => set.game_limit_kb,
+            true if playing > 0 && usual > 0 => usual.min(playing),
+            true if playing > 0 => playing,
             _ => usual,
         };
         fetch::set_speed_limit(u64::from(limit) * 1024);
@@ -272,11 +355,19 @@ impl BrowserApp {
         webview::set_memory_priority_low(is_slow);
     }
 
+    pub(super) fn list_programs(&self, window_id: WindowId) {
+        let mut programs = webview::open_programs();
+        programs.retain(|p| self.settings.game_rule(&p.program).is_none());
+        self.emit_to(window_id, &UiEvent::Programs { programs });
+    }
+
     pub(super) fn push_gaming(&self) {
         self.emit_to_all(&UiEvent::Gaming {
             is_on: self.gaming.is_on,
             is_asked: self.gaming.is_asked,
             game: self.gaming.watch.game.as_ref().map(|g| g.name.clone()),
+            program: self.gaming.program().map(String::from),
+            has_room: self.gaming.needs_room(),
             freed_mb: self.gaming.freed_mb,
         });
     }
@@ -304,6 +395,16 @@ mod tests {
         watch.look(Some(Game::made_up(1)), start, |_| Left::Window);
         watch.look(None, start + SECOND, |_| Left::Nothing);
         assert!(watch.game.is_none(), "it was closed");
+    }
+
+    #[test]
+    fn what_is_no_game_ends_at_once() {
+        let mut watch = Watch::default();
+        watch.look(Some(Game::made_up(1)), Instant::now(), |_| Left::Window);
+        watch.forget(|program| program == "game2");
+        assert!(watch.game.is_some());
+        watch.forget(|program| program == "game1");
+        assert!(watch.game.is_none());
     }
 
     #[test]

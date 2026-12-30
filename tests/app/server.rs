@@ -113,6 +113,10 @@ fn answer(mut to: TcpStream, request: &Request, folder: &std::path::Path, log: &
             let body = "<main>The page</main><div id=\"cookie-banner\">Cookies?</div>";
             ("", page("Banner", body).replace("<html>", "<html class=\"cookie-banner-visible\">"))
         }
+        // The icon of site 41 is in the usual place, that of 42 where its front page says.
+        "/favicon.ico" if site == 41 => return send(&mut to, "200 OK", "image/svg+xml", "", ICON.as_bytes()),
+        "/named.svg" if site == 42 => return send(&mut to, "200 OK", "image/svg+xml", "", ICON.as_bytes()),
+        "/" if site == 42 => ("Set-Cookie: seen=1; Max-Age=999\r\n", "<head><link rel=\"icon\" href=\"named.svg\"></head>".to_string()),
         "/form" => ("", page("Form", "<textarea id=\"text\"></textarea>")),
         _ => return send(&mut to, "404 Not Found", "text/plain", "", b""),
     };
@@ -122,6 +126,8 @@ fn answer(mut to: TcpStream, request: &Request, folder: &std::path::Path, log: &
 fn page(title: &str, body: &str) -> String {
     format!("<!doctype html>\n<html><head><title>{title}</title></head><body>{body}</body></html>")
 }
+
+const ICON: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 32 32\"><circle cx=\"16\" cy=\"16\" r=\"14\" fill=\"#c2287f\"/></svg>";
 
 fn long_text() -> String {
     (0..200).map(|n| format!("<p>Line {n}, so that there is something to scroll.</p>")).collect()

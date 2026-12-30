@@ -29,7 +29,6 @@
     renderTabsPanel();
     nameNewGroup();
     if (switched) placeSticky();
-    if (rememberIcons()) renderBookmarksBar();
   }
 
   const handlers = {
@@ -44,7 +43,8 @@
       S.zoom = e.zoom_percent;
       S.commandKeys = e.shortcuts;
       S.panel = e.side_panel;
-      S.icons = load(ICONS_KEY, {});
+      S.icons = e.site_icons;
+      iconsBelow = null;
       Object.assign(S, { dataDir: e.data_dir, version: e.version, isPortable: e.is_portable, engine: e.engine });
       ntpShown = false; // what is there was drawn from an older state
       S.tabs = e.tabs.map(named);
@@ -59,13 +59,10 @@
       takeOldLinks();
       adoptIcons();
       setTimeout(noticeOldEngine, ENGINE_NOTICE_MS);
+      setTimeout(offerMotion, 2500);
     },
-    icon_kept({ host, icon }) {
-      S.icons[host] = icon;
-      store(ICONS_KEY, S.icons);
-      renderBookmarksBar();
-      if (ntpShown) renderNtpSections();
-    },
+    icon_kept({ host, icon }) { takeIcon(host, icon); },
+    site_icons(e) { takeIcons(e.icons); },
     tabs_updated: applyTabs,
     tab_updated({ tab, is_current_bookmarked: bookmarked }) {
       if (bookmarked != null) S.bookmarked = bookmarked;
@@ -76,7 +73,6 @@
       if (node) paintTab(node, S.tabs[at]);
       if (shownIds().includes(tab.id)) renderPages();
       renderTabsPanel();
-      if (rememberIcons()) renderBookmarksBar();
     },
     shields_updated(e) {
       S.stats = e.stats;
@@ -108,6 +104,10 @@
     },
     bookmarks_list(e) { S.bookmarks = e.bookmarks; S.bookmarked = e.is_current_bookmarked; renderBookmarks(); renderBookmarksBar(); renderNtpBookmarks(); renderToolbar(); },
     history_list(e) { made.history?.receive(e); },
+    privacy_reported(e) { made.privacy?.receive(e); },
+    site_reported(e) { made.privacy?.receiveSite(e); },
+    site_cookies(e) { made.privacy?.receiveCookies(e); },
+    cookie_sites(e) { made.privacy?.receiveCookieSites(e); },
     history_changed() { made.history?.changed(); },
     update_status(e) { showUpdate(e.status); },
     updated(e) { toast(`Brave Rust is now version ${e.version}`, 'See what is new', () => openSettings('about')); },
@@ -131,13 +131,14 @@
     tab_captured: keepShot,
     tab_resources(e) {
       S.resources = e;
+      takeCosts();
       renderTabsPanel();
       if (shownPages().has('settings')) made.settings.renderCosts();
     },
     former_profiles(e) { S.former = e.profiles; made.settings?.renderFormer(); },
     ask_permission: askPermission,
     permission_withdrawn: withdrawPermission,
-    site_permissions(e) { S.permissions = e.entries; made.settings?.renderPermissions(); renderShields(); },
+    site_permissions(e) { S.permissions = e.entries; made.settings?.renderPermissions(); made.privacy?.renderMay(); renderShields(); },
     places: showPlaces,
     weather_updated(e) { S.weather = e.weather; S.weatherError = e.error || ''; renderWeather(); },
     passwords_list(e) {
@@ -163,8 +164,12 @@
       renderControls();
     },
     open_find_bar: openFind,
+    find_again(e) { findAgain(e.forward); },
+    open_shields() { if (!$('btn-shields').hidden) { $('btn-shields').click(); if (!pops.shields.hidden) $('shields-level').querySelector('[aria-checked="true"]')?.focus(); } },
     find_result(e) { if (!pops.find.hidden) showFindCount(e.active, e.total); },
     open_command_palette: openPalette,
+    open_performance: openPerformance,
+    programs(e) { made.settings?.offerPrograms(e.programs); },
     ntp_data(e) { S.frequent = e.frequent; S.recent = e.recent; S.restorable = e.restorable_tabs; renderNtpData(); },
     toast(e) { toast(e.message); },
     browsing_data_cleared(e) { toast(e.message); },

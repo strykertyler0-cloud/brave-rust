@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::shields::BlockKind;
+use crate::storage::SiteCount;
 use crate::types::HistoryQuery;
 
 const FLUSH_AFTER: Duration = Duration::from_millis(150);
@@ -33,16 +34,49 @@ impl PendingUi {
 /// Counters collected over a slightly longer time.
 #[derive(Default)]
 pub struct PendingStats {
-    ads: u64,
-    trackers: u64,
-    upgrades: u64,
     tabs: HashSet<(WindowId, TabId)>,
     totals_changed: bool,
     downloads_changed: bool,
     is_scheduled: bool,
 }
 
+/// What the database does not know yet. It is told now and then: a page can have hundreds of
+/// requests stopped within a second, and each change of the database is a write to the disk.
+#[derive(Default)]
+pub struct Unsaved {
+    ads: u64,
+    trackers: u64,
+    upgrades: u64,
+    sites: HashMap<String, SiteCount>,
+}
+
 impl BrowserApp {
+    /// The website a tab is on, if there may be a report about it.
+    fn reported_site(&mut self, window_id: WindowId, tab_id: TabId) -> Option<&mut SiteCount> {
+        if self.is_private(window_id) || !self.settings.privacy.keep_reports {
+            return None;
+        }
+        let tab = self.windows.get(&window_id)?.tabs.get(tab_id)?;
+        if self.shields.rule(&tab.url).forget {
+            return None;
+        }
+        let host = shields::extract_domain(&tab.url).filter(|_| tab.url.starts_with("http"))?;
+        Some(self.unsaved.sites.entry(host).or_default())
+    }
+
+    /// Write down what was counted.
+    pub(super) fn save_stats(&mut self) {
+        let unsaved = std::mem::take(&mut self.unsaved);
+        let saved = self
+            .storage
+            .increment_stats(unsaved.ads, unsaved.trackers, unsaved.upgrades)
+            .and_then(|_| self.storage.add_to_reports(&unsaved.sites, unix_now()));
+        // Only counters, and this runs often: not worth a message.
+        if let Err(e) = saved {
+            log_error!("the counters could not be saved: {e}");
+        }
+    }
+
     fn schedule_flush(&mut self) {
         if !std::mem::replace(&mut self.pending_stats.is_scheduled, true) {
             self.after(FLUSH_AFTER, |app| {
@@ -54,7 +88,10 @@ impl BrowserApp {
 
     pub(super) fn count_upgrade(&mut self, window_id: WindowId, tab_id: TabId) {
         self.stats.https_upgrades += 1;
-        self.pending_stats.upgrades += u64::from(!self.is_private(window_id));
+        self.unsaved.upgrades += u64::from(!self.is_private(window_id));
+        if let Some(site) = self.reported_site(window_id, tab_id) {
+            site.upgrades += 1;
+        }
         self.stats_changed(window_id, tab_id);
     }
 
@@ -66,11 +103,21 @@ impl BrowserApp {
         match kind {
             BlockKind::Ad => {
                 self.stats.ads_blocked += 1;
-                self.pending_stats.ads += kept;
+                self.unsaved.ads += kept;
             }
             BlockKind::Tracker => {
                 self.stats.trackers_blocked += 1;
-                self.pending_stats.trackers += kept;
+                self.unsaved.trackers += kept;
+            }
+            BlockKind::Script => {}
+        }
+        let report = if kind == BlockKind::Script { None } else { self.reported_site(window_id, tab_id) };
+        if let Some(site) = report {
+            let is_ad = kind == BlockKind::Ad;
+            *(if is_ad { &mut site.ads } else { &mut site.trackers }) += 1;
+            match site.blocked.get_mut(host) {
+                Some((_, count)) => *count += 1,
+                None => drop(site.blocked.insert(host.to_string(), (is_ad, 1))),
             }
         }
         self.stats.total_blocked += 1;
@@ -92,12 +139,6 @@ impl BrowserApp {
         let is_scheduled = self.pending_stats.is_scheduled;
         let pending = std::mem::take(&mut self.pending_stats);
         self.pending_stats.is_scheduled = is_scheduled;
-        if pending.ads + pending.trackers + pending.upgrades > 0 {
-            // Only counters, and this runs often: not worth a message.
-            let _ = self
-                .storage
-                .increment_stats(pending.ads, pending.trackers, pending.upgrades);
-        }
         self.pending_ui.borrow_mut().shields.extend(pending.tabs);
         if pending.totals_changed {
             self.emit_to_all(&UiEvent::StatsUpdated { stats: self.stats });
@@ -194,8 +235,7 @@ impl BrowserApp {
             domain,
             level: rule.level.unwrap_or(default_level),
             default_level,
-            block_scripts: rule.block_scripts,
-            forget: rule.forget,
+            rule,
             tab_blocked: tab.shields.blocked,
             stats: self.stats,
         });
@@ -214,6 +254,7 @@ impl BrowserApp {
             side_panel: win.side_panel,
             stats: self.stats,
             settings: self.settings.clone(),
+            site_icons: self.site_icons.known().clone(),
             restart_needed: self.restart_needed(),
             zoom_percent: self.settings.zoom_percent,
             is_fullscreen: win.covers_screen(),

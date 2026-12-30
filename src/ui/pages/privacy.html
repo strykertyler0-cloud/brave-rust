@@ -1,0 +1,56 @@
+<template id="tpl-privacy">
+  <main id="privacy" class="page own" aria-labelledby="privacy-title" hidden>
+    <nav class="rail" aria-label="Privacy">
+      <h1 id="privacy-title">Privacy</h1>
+      <div id="privacy-rail" class="rail-list"></div>
+      <div class="rail-foot">
+        <button id="privacy-permissions" type="button"><svg aria-hidden="true"><use href="#i-camera" /></svg><span>Site permissions</span></button>
+        <button id="privacy-settings" type="button"><svg aria-hidden="true"><use href="#i-settings" /></svg><span>Shields settings</span></button>
+      </div>
+    </nav>
+    <div id="privacy-body" class="own-body">
+      <div id="privacy-note" class="note" hidden><p id="privacy-note-text"></p><button id="privacy-keep" class="btn" type="button">Keep reports</button></div>
+
+      <section id="privacy-overview" hidden>
+        <div class="report-head"><h2>What Shields stopped</h2>
+          <div id="privacy-days" class="seg" role="radiogroup" aria-label="Period"><button type="button" role="radio" data-value="7">7 days</button><button type="button" role="radio" data-value="30">30 days</button><button type="button" role="radio" data-value="90">90 days</button></div></div>
+        <div class="card report" id="report-all"></div>
+        <div id="advice" hidden><h3>Worth a look</h3><div class="card"><ul id="advice-list" class="rows advice"></ul></div></div>
+        <div class="report-lists">
+          <div><h3>Websites that tried the most</h3><div class="card"><ul id="report-sites" class="rows ranks"></ul><p id="report-sites-none" class="empty" hidden></p><button id="report-more" class="item-link" type="button">All websites</button></div></div>
+          <div><h3>Who tried to follow you</h3><div class="card"><ul id="report-hosts" class="rows ranks"></ul><p id="report-hosts-none" class="empty" hidden></p></div></div>
+        </div>
+      </section>
+
+      <section id="privacy-websites" hidden>
+        <div class="own-tools"><div class="find-box big"><svg aria-hidden="true"><use href="#i-search" /></svg><input id="websites-filter" type="search" spellcheck="false" placeholder="Search websites" aria-label="Search websites" /></div></div>
+        <div class="card"><ul id="websites-list" class="rows ranks"></ul><p id="websites-none" class="empty" hidden></p></div>
+        <p class="hint">Of the last 90 days. The reports stay on this PC and go when you delete the history.</p>
+      </section>
+
+      <section id="privacy-cookies" hidden>
+        <div class="own-tools"><div class="find-box big"><svg aria-hidden="true"><use href="#i-search" /></svg><input id="cookies-filter" type="search" spellcheck="false" placeholder="Search cookies by website" aria-label="Search cookies by website" /></div></div>
+        <div class="card"><ul id="cookies-list" class="rows ranks"></ul><p id="cookies-none" class="empty" hidden></p></div>
+        <p class="hint">A website keeps your sign-in in its cookies. Deleting them signs you out there.</p>
+      </section>
+
+      <section id="privacy-site" hidden>
+        <div class="site-head"><span id="site-icon"></span><span><h2 id="site-name"></h2><small id="site-visit"></small></span><button id="site-open" class="btn" type="button">Open</button></div>
+        <h3>Shields here</h3>
+        <div class="card">
+          <div class="setting stack"><div id="site-level" class="seg" role="radiogroup" aria-label="Shields for this site"><button type="button" role="radio" data-value="off">Off</button><button type="button" role="radio" data-value="standard">Standard</button><button type="button" role="radio" data-value="strict">Strict</button></div></div>
+          <div id="site-switches"></div>
+        </div>
+        <h3>What it tried</h3>
+        <div class="card report" id="report-site"></div>
+        <div class="card" id="site-hosts-card"><ul id="site-hosts" class="rows ranks"></ul><button id="site-hosts-more" class="item-link" type="button">Show all</button></div>
+        <h3>What it stored</h3>
+        <div class="card"><ul id="site-cookies" class="rows"></ul><p id="site-cookies-none" class="empty" hidden></p>
+          <div class="setting"><span><b>Everything it stored</b><small>Cookies, sign-ins and files of the whole website</small></span><button id="site-data-delete" class="btn danger" type="button">Delete</button></div></div>
+        <h3>What it may use</h3>
+        <div class="card"><ul id="site-may" class="rows selects"></ul></div>
+        <button id="site-report-forget" class="btn quiet" type="button">Forget the report of this website</button>
+      </section>
+    </div>
+  </main>
+</template>

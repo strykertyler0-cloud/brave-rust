@@ -13,6 +13,14 @@ pub enum BrowserShortcut {
     FocusOmnibox,
     NextTab,
     PrevTab,
+    /// The tab that was on screen before this one.
+    LastUsedTab,
+    MoveTabBack,
+    MoveTabOn,
+    DuplicateTab,
+    PinTab,
+    CloseWindow,
+    Home,
     /// Zero-based tab index.
     SelectTab(usize),
     SelectLastTab,
@@ -31,12 +39,18 @@ pub enum BrowserShortcut {
     ToggleFullscreen,
     Print,
     FindInPage,
+    FindNext,
+    FindPrevious,
+    SiteShields,
+    OpenPrivacy,
+    OpenShortcuts,
     ToggleBookmark,
     ToggleBookmarks,
     OpenHistory,
     OpenDownloads,
     ToggleSidebar,
     CommandPalette,
+    Performance,
     OpenSettings,
     OpenDevTools,
     OpenClearBrowsingData,
@@ -49,9 +63,14 @@ const COMMANDS: &[(&str, &str, BrowserShortcut, &[&str])] = &[
     ("new_tab", "New tab", B::NewTab, &["Ctrl+T"]),
     ("close_tab", "Close tab", B::CloseTab, &["Ctrl+W", "Ctrl+F4"]),
     ("reopen_tab", "Reopen closed tab", B::ReopenClosedTab, &["Ctrl+Shift+T"]),
-    ("next_tab", "Next tab", B::NextTab, &["Ctrl+Tab"]),
-    ("previous_tab", "Previous tab", B::PrevTab, &["Ctrl+Shift+Tab"]),
+    ("next_tab", "Next tab", B::NextTab, &["Ctrl+Tab", "Ctrl+PageDown"]),
+    ("previous_tab", "Previous tab", B::PrevTab, &["Ctrl+Shift+Tab", "Ctrl+PageUp"]),
+    ("last_used_tab", "The tab before", B::LastUsedTab, &["Alt+Q"]),
     ("last_tab", "Last tab", B::SelectLastTab, &["Ctrl+9"]),
+    ("move_tab_back", "Move tab back", B::MoveTabBack, &["Ctrl+Shift+PageUp"]),
+    ("move_tab_on", "Move tab on", B::MoveTabOn, &["Ctrl+Shift+PageDown"]),
+    ("duplicate_tab", "Duplicate tab", B::DuplicateTab, &["Ctrl+Shift+K"]),
+    ("pin_tab", "Pin or unpin tab", B::PinTab, &["Alt+P"]),
     ("search_tabs", "Search tabs", B::SearchTabs, &["Ctrl+Shift+A"]),
     ("group_tab", "Group this tab", B::GroupTab, &["Ctrl+Shift+G"]),
     ("split_view", "Split view on or off", B::SplitView, &["Ctrl+Shift+E"]),
@@ -59,13 +78,20 @@ const COMMANDS: &[(&str, &str, BrowserShortcut, &[&str])] = &[
     ("mute_tab", "Mute tab", B::ToggleMute, &["Ctrl+M"]),
     ("new_window", "New window", B::NewWindow, &["Ctrl+N"]),
     ("private_window", "New private window", B::NewPrivateWindow, &["Ctrl+Shift+N"]),
+    ("close_window", "Close window", B::CloseWindow, &["Ctrl+Shift+W"]),
     ("address_bar", "Address bar", B::FocusOmnibox, &["Ctrl+L", "Alt+D"]),
     ("commands", "Search commands", B::CommandPalette, &["Ctrl+Shift+P"]),
+    ("performance", "Performance", B::Performance, &["Ctrl+Shift+M"]),
+    ("shields", "Shields for this site", B::SiteShields, &["Alt+S"]),
+    ("privacy", "Privacy report", B::OpenPrivacy, &["Alt+Shift+S"]),
+    ("home", "New tab page", B::Home, &["Alt+Home"]),
     ("back", "Back", B::GoBack, &["Alt+Left"]),
     ("forward", "Forward", B::GoForward, &["Alt+Right"]),
     ("reload", "Reload", B::Reload, &["Ctrl+R", "F5"]),
     ("hard_reload", "Reload without the cache", B::HardReload, &["Ctrl+Shift+R", "Ctrl+F5"]),
     ("find", "Find in page", B::FindInPage, &["Ctrl+F"]),
+    ("find_next", "Find the next one", B::FindNext, &["F3", "Ctrl+G"]),
+    ("find_previous", "Find the one before", B::FindPrevious, &["Shift+F3"]),
     ("print", "Print", B::Print, &["Ctrl+P"]),
     ("zoom_in", "Zoom in", B::ZoomIn, &["Ctrl+Plus", "Ctrl+Shift+Plus"]),
     ("zoom_out", "Zoom out", B::ZoomOut, &["Ctrl+Minus", "Ctrl+Shift+Minus"]),
@@ -77,6 +103,7 @@ const COMMANDS: &[(&str, &str, BrowserShortcut, &[&str])] = &[
     ("downloads", "Downloads", B::OpenDownloads, &["Ctrl+J"]),
     ("sidebar", "Show or hide tab names", B::ToggleSidebar, &["Ctrl+Shift+B"]),
     ("settings", "Settings", B::OpenSettings, &["Ctrl+Comma"]),
+    ("shortcuts", "Keyboard shortcuts", B::OpenShortcuts, &["Ctrl+Slash"]),
     ("clear_data", "Delete browsing data", B::OpenClearBrowsingData, &["Ctrl+Shift+Delete"]),
     ("dev_tools", "Developer tools", B::OpenDevTools, &["F12", "Ctrl+Shift+I"]),
 ];
@@ -228,6 +255,8 @@ mod tests {
         assert_eq!(map.find(0x74, false, false, false), Some(B::Reload));
         assert_eq!(map.find(0x74, true, false, false), Some(B::HardReload));
         assert_eq!(map.find(0x25, false, false, true), Some(B::GoBack));
+        assert_eq!(map.find(0x72, false, true, false), Some(B::FindPrevious));
+        assert_eq!(map.find(0x22, true, true, false), Some(B::MoveTabOn));
 
         for c in ['A', 'C', 'V', 'X', 'Z', 'B'] {
             assert_eq!(ctrl(c), None, "Ctrl+{c}");

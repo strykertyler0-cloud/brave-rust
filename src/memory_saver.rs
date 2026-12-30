@@ -12,6 +12,18 @@ use crate::types::{AppSettings, TabId, TabSleepState};
 /// How long a tab may stay loaded while the computer is short of memory.
 const SCARCE_UNLOAD_AFTER: Duration = Duration::from_secs(120);
 
+/// Going back and forth between tabs must not load them again each time. So those in use
+/// stay beyond the user's limit for a moment, while the computer has memory to spare.
+const IN_USE: Duration = Duration::from_secs(120);
+
+/// How much memory the computer has left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Room {
+    Ample,
+    Enough,
+    Scarce,
+}
+
 /// What is known about a tab when deciding.
 #[derive(Debug, Clone)]
 pub struct TabActivity {
@@ -62,6 +74,11 @@ impl MemorySaver {
         }
     }
 
+    /// So many stay loaded for as long as they are in use: a third more.
+    fn most_in_use(&self) -> usize {
+        self.max_loaded + self.max_loaded.div_ceil(3)
+    }
+
     /// Every background tab, whatever the settings say: the user asked for it.
     pub fn unload_all(tabs: &[TabActivity]) -> Vec<SleepAction> {
         tabs.iter()
@@ -81,13 +98,13 @@ impl MemorySaver {
     /// Unload what has been idle for long, then the least recently used tabs for as long
     /// as too many are loaded. Pause what has been idle for a while. While the computer
     /// is short of memory, tabs go much earlier.
-    pub fn evaluate(&self, now: Instant, tabs: &[TabActivity], is_short: bool) -> Vec<SleepAction> {
+    pub fn evaluate(&self, now: Instant, tabs: &[TabActivity], room: Room) -> Vec<SleepAction> {
         if !self.is_enabled {
             return Vec::new();
         }
-        let unload_after = match is_short {
-            true => self.unload_after.min(SCARCE_UNLOAD_AFTER),
-            false => self.unload_after,
+        let unload_after = match room {
+            Room::Scarce => self.unload_after.min(SCARCE_UNLOAD_AFTER),
+            _ => self.unload_after,
         };
         let idle = |t: &TabActivity| now.saturating_duration_since(t.last_active);
         let loaded = tabs.iter().filter(|t| t.is_loaded()).count();
@@ -99,7 +116,9 @@ impl MemorySaver {
 
         let mut unload: HashSet<TabId> = HashSet::new();
         for tab in &background {
-            let is_over = loaded - unload.len() > self.max_loaded;
+            let left = loaded - unload.len();
+            let is_in_use = room == Room::Ample && idle(tab) <= IN_USE && left <= self.most_in_use();
+            let is_over = left > self.max_loaded && !is_in_use;
             if is_over || idle(tab) > unload_after {
                 unload.insert(tab.id);
             }
@@ -178,7 +197,7 @@ mod tests {
         let now = start + Duration::from_secs(60 * 60);
         let mut tab = make_tab(1, "https://chat.example.com", TabSleepState::Active, start, false, false, false);
         tab.is_in_call = true;
-        assert!(strict_saver().evaluate(now, &[tab.clone()], true).is_empty());
+        assert!(strict_saver().evaluate(now, &[tab.clone()], Room::Scarce).is_empty());
         assert!(MemorySaver::unload_all(&[tab]).is_empty());
     }
 
@@ -197,7 +216,7 @@ mod tests {
             make_tab(6, "brave-ntp://newtab/index.html", TabSleepState::Active, t0, false, false, false),
         ];
 
-        let actions = saver.evaluate(now, &tabs, false);
+        let actions = saver.evaluate(now, &tabs, Room::Ample);
         assert!(actions.is_empty(), "protected tabs must never sleep: {actions:?}");
     }
 
@@ -212,10 +231,10 @@ mod tests {
         ];
 
         // Exactly 60 seconds: not yet > 60s.
-        assert!(saver.evaluate(t0 + Duration::from_secs(60), &tabs, false).is_empty());
+        assert!(saver.evaluate(t0 + Duration::from_secs(60), &tabs, Room::Ample).is_empty());
 
         // 60s + 1s: transitions Active -> Suspended.
-        let actions = saver.evaluate(t0 + Duration::from_secs(61), &tabs, false);
+        let actions = saver.evaluate(t0 + Duration::from_secs(61), &tabs, Room::Ample);
         assert_eq!(actions, vec![SleepAction::Suspend(TabId(2))]);
 
         // Once already Suspended, do not emit duplicate Suspend while <= 300s.
@@ -223,7 +242,7 @@ mod tests {
             make_tab(1, "https://active.example", TabSleepState::Active, t0, true, false, false),
             make_tab(2, "https://bg.example", TabSleepState::Suspended, t0, false, false, false),
         ];
-        assert!(saver.evaluate(t0 + Duration::from_secs(180), &suspended_tabs, false).is_empty());
+        assert!(saver.evaluate(t0 + Duration::from_secs(180), &suspended_tabs, Room::Ample).is_empty());
     }
 
     #[test]
@@ -239,11 +258,11 @@ mod tests {
         ];
 
         // At exactly 5m (300s), suspended stays suspended, active background suspends.
-        let actions_5m = saver.evaluate(t0 + Duration::from_secs(300), &tabs, false);
+        let actions_5m = saver.evaluate(t0 + Duration::from_secs(300), &tabs, Room::Ample);
         assert_eq!(actions_5m, vec![SleepAction::Suspend(TabId(3))]);
 
         // Past 5m (301s): both Suspended and Active background tabs unload; Unloaded is untouched.
-        let actions_over = saver.evaluate(t0 + Duration::from_secs(301), &tabs, false);
+        let actions_over = saver.evaluate(t0 + Duration::from_secs(301), &tabs, Room::Ample);
         assert_eq!(
             actions_over,
             vec![SleepAction::Unload(TabId(2)), SleepAction::Unload(TabId(3))]
@@ -254,7 +273,7 @@ mod tests {
     fn evicts_lru_background_tabs_when_live_content_tabs_exceed_four() {
         let saver = strict_saver();
         let base = Instant::now();
-        let now = base + Duration::from_secs(30); // All < 60s idle
+        let now = base + Duration::from_secs(30); // All < 60s idle, so all are in use
 
         // 6 live content tabs:
         // - Tab 1: active (oldest timestamp, protected)
@@ -280,20 +299,29 @@ mod tests {
         tabs.push(make_tab(8, "brave://newtab", TabSleepState::Active, base, false, false, false));
         tabs.push(make_tab(9, "brave://newtab", TabSleepState::Active, base, false, false, false));
 
-        // 6 live content tabs -> excess is 2 (6 - 4) -> evict 2 oldest unprotected: Tab 3 and Tab 4.
-        let actions = saver.evaluate(now, &tabs, false);
-        assert_eq!(
-            actions,
-            vec![SleepAction::Unload(TabId(3)), SleepAction::Unload(TabId(4))]
-        );
+        // 6 live content tabs -> excess is 2 (6 - 4) -> evict 2 oldest unprotected: Tab 3 and Tab 4,
+        // at once when memory is scarce and otherwise when they are not in use any more.
+        let two_oldest = vec![SleepAction::Unload(TabId(3)), SleepAction::Unload(TabId(4))];
+        assert_eq!(saver.evaluate(now, &tabs, Room::Scarce), two_oldest);
+        assert!(saver.evaluate(now, &tabs, Room::Ample).is_empty());
+        assert_eq!(saver.evaluate(now, &tabs, Room::Enough), two_oldest);
+        let mut later = saver.evaluate(base + Duration::from_secs(130), &tabs, Room::Ample);
+        later.retain(|a| matches!(a, SleepAction::Unload(_)));
+        assert_eq!(later, two_oldest);
+
+        // Many more than the limit are too many even in use.
+        for i in 10..=20u64 {
+            tabs.push(make_tab(i, "https://more.example", TabSleepState::Active, now, false, false, false));
+        }
+        assert_eq!(saver.evaluate(now, &tabs, Room::Ample).len(), 17 - saver.most_in_use());
     }
 
     #[test]
     fn lru_eviction_upgrades_pending_suspend_to_unload_without_duplicates() {
         let saver = strict_saver();
         let base = Instant::now();
-        // Tab 2 is idle 90s (would suspend), others idle 10s; total 5 live content tabs -> excess 1.
-        let now = base + Duration::from_secs(90);
+        // Tab 2 is idle 150s (would suspend), others idle 10s; total 5 live content tabs -> excess 1.
+        let now = base + Duration::from_secs(150);
 
         let mut tabs = vec![
             make_tab(1, "https://active.example", TabSleepState::Active, now, true, false, false),
@@ -311,7 +339,7 @@ mod tests {
             ));
         }
 
-        let actions = saver.evaluate(now, &tabs, false);
+        let actions = saver.evaluate(now, &tabs, Room::Ample);
         assert_eq!(actions, vec![SleepAction::Unload(TabId(2))]);
     }
 
@@ -326,8 +354,8 @@ mod tests {
             make_tab(3, "https://c.example", TabSleepState::Suspended, t0, false, false, false),
         ];
         tabs[2].has_input = true;
-        assert!(saver.evaluate(now, &tabs, false).is_empty());
-        assert_eq!(saver.evaluate(now, &tabs, true), vec![SleepAction::Unload(TabId(2))]);
+        assert!(saver.evaluate(now, &tabs, Room::Ample).is_empty());
+        assert_eq!(saver.evaluate(now, &tabs, Room::Scarce), vec![SleepAction::Unload(TabId(2))]);
     }
 
     #[test]
@@ -366,7 +394,7 @@ mod tests {
             false,
             false,
         )];
-        assert!(saver.evaluate(t0 + Duration::from_secs(7200), &tabs, false).is_empty());
+        assert!(saver.evaluate(t0 + Duration::from_secs(7200), &tabs, Room::Ample).is_empty());
     }
 
     #[test]
@@ -386,17 +414,17 @@ mod tests {
         ];
 
         assert_eq!(
-            saver.evaluate(t0 + Duration::from_secs(61), &tabs, false),
+            saver.evaluate(t0 + Duration::from_secs(61), &tabs, Room::Ample),
             vec![SleepAction::Suspend(TabId(2))]
         );
         assert_eq!(
-            saver.evaluate(t0 + Duration::from_secs(121), &tabs, false),
+            saver.evaluate(t0 + Duration::from_secs(121), &tabs, Room::Ample),
             vec![SleepAction::Unload(TabId(2))]
         );
 
         settings.memory_saver_enabled = false;
         let saver = MemorySaver::from_settings(&settings);
-        assert!(saver.evaluate(t0 + Duration::from_secs(121), &tabs, false).is_empty());
+        assert!(saver.evaluate(t0 + Duration::from_secs(121), &tabs, Room::Ample).is_empty());
     }
 
     #[test]
@@ -416,7 +444,7 @@ mod tests {
                 )
             })
             .collect();
-        let actions = saver.evaluate(now + Duration::from_secs(30), &tabs, false);
+        let actions = saver.evaluate(now + Duration::from_secs(30), &tabs, Room::Ample);
         assert!(actions.is_empty());
     }
 }

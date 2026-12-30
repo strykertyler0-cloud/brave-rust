@@ -40,6 +40,7 @@
       ['i-bookmarks', 'Bookmarks', () => togglePanel('bookmarks'), keyOf('bookmarks')],
       ['i-history', 'History', () => openBuiltin('history'), keyOf('history')],
       ['i-download', 'Downloads', () => openBuiltin('downloads'), keyOf('downloads')],
+      ['i-shield', 'Privacy', () => openBuiltin('privacy'), keyOf('privacy')],
       ['i-key', 'Passwords', () => openSettings('passwords')],
       ['i-puzzle', 'Extensions', () => openBuiltin('extensions')],
       '-',
@@ -51,7 +52,7 @@
       ['i-search', 'Find in page', openFind, keyOf('find'), !page],
       ['i-print', 'Print', () => send('print_page'), keyOf('print'), !page],
       ['i-code', 'Developer tools', () => send('open_dev_tools'), keyOf('dev_tools'), !page],
-      ['i-game', S.gaming.is_on ? 'End gaming mode' : 'Gaming mode', () => send('set_gaming', { on: !S.gaming.is_on })],
+      ['i-gauge', 'Performance', openPerformance, keyOf('performance')],
       ['i-sleep', 'Put background tabs to sleep', () => send('sleep_inactive_tabs')],
       '-',
       ['i-search', 'Commands', openPalette, keyOf('commands')],
@@ -60,19 +61,19 @@
     ];
   }
 
-  function renderGaming() {
-    $('btn-gaming').hidden = !S.gaming.is_on;
-    made.settings?.showGaming();
-  }
-  $('btn-gaming').onclick = () => openSettings('performance');
-
+  /** The star nods when it is pressed, not when another page comes up. */
+  let starredTab = null;
   function renderToolbar() {
     const tab = activeTab();
     const page = onPage();
     $('btn-back').disabled = !tab?.can_go_back;
     $('btn-forward').disabled = !tab?.can_go_forward;
     const loading = !!tab?.is_loading;
-    $('reload-icon').setAttribute('href', loading ? '#i-close' : '#i-reload');
+    const reloadIcon = loading ? '#i-close' : '#i-reload';
+    if ($('reload-icon').getAttribute('href') !== reloadIcon) {
+      $('reload-icon').setAttribute('href', reloadIcon);
+      arrive($('btn-reload').firstElementChild, { opacity: 0.3, transform: 'rotate(-90deg) scale(0.7)' });
+    }
     relabel($('btn-reload'), loading ? 'Stop loading' : 'Reload');
     $('btn-reload').disabled = !page;
     $('btn-home').hidden = !S.settings.show_home;
@@ -82,6 +83,8 @@
     $('omnibox-wrap').title = insecure ? 'Not secure: others on the network can read this page' : '';
 
     $('btn-star').hidden = !page || S.isPrivate;
+    if (S.bookmarked && $('btn-star').getAttribute('aria-pressed') === 'false' && starredTab === tab?.id) nod($('btn-star').firstElementChild);
+    starredTab = tab?.id;
     $('btn-star').setAttribute('aria-pressed', S.bookmarked);
     relabel($('btn-star'), S.bookmarked ? 'Remove bookmark' : 'Bookmark this page');
 
@@ -99,10 +102,11 @@
     $('btn-shields').hidden = !web;
     $('btn-shields').classList.toggle('off', !on);
     $('btn-shields').title = on ? `Shields: ${number(here)} blocked on this page` : 'Shields are off for this site';
+    if ($('shields-count').hidden && on && here) requestAnimationFrame(() => arrive($('shields-count')));
     $('shields-count').hidden = !on || !here;
     setText($('shields-count'), here > 999 ? '999+' : String(here));
     if (!web) { closePop('shields'); return; }
-    const { level, default_level: usual, block_scripts: noScripts, forget } = S.shields;
+    const { level, default_level: usual, rule } = S.shields;
     setText($('shields-site'), S.shields.domain || hostOf(tab.url));
     setText($('shields-state'), !on ? 'Nothing is blocked on this site' : level === 'strict' ? 'Shields are up, and strict' : 'Shields are up');
     pops.shields.dataset.level = level;
@@ -113,8 +117,8 @@
     $('shields-up').hidden = !on;
     setText($('shields-here'), number(here));
     $('shields-more').disabled = !here;
-    $('shields-scripts').setAttribute('aria-checked', noScripts);
-    $('shields-forget').setAttribute('aria-checked', forget);
+    drawSiteSwitches(rule, on);
+    $('shields-forget').setAttribute('aria-checked', !!rule.forget);
     if (!pops.shields.hidden && !$('shields-hosts').hidden) send('list_blocked');
     renderSitePermissions(tab);
   }
@@ -126,7 +130,7 @@
   /** Who was kept out, the busiest first. */
   function renderBlocked(hosts) {
     $('shields-hosts').replaceChildren(...hosts.map((b) => h('li', null,
-      h('span', { class: 'host' }, b.host || 'Tracker in a link'), h('small', null, b.is_ad ? 'Ad' : 'Tracker'), h('b', null, number(b.count)))));
+      h('span', { class: 'host' }, b.host || 'Tracker in a link'), h('small', null, { ad: 'Ad', tracker: 'Tracker', script: 'Script' }[b.kind]), h('b', null, number(b.count)))));
     place('shields');
     syncOverlays();
   }
@@ -207,13 +211,15 @@
     if (!tab) return;
     const url = tab.url.slice(INSECURE.length);
     setText($('insecure-site'), hostOf(url));
-    $('insecure-go').onclick = () => { send('select_tab', { tab_id: tab.id }); send('open_insecure', { url }); };
-    $('insecure-back').onclick = () => { send('select_tab', { tab_id: tab.id }); send('navigate', { input: NEWTAB }); };
+    $('insecure-go').onclick = () => { selectTab(tab.id); send('open_insecure', { url }); };
+    $('insecure-back').onclick = () => { selectTab(tab.id); send('navigate', { input: NEWTAB }); };
   }
   $('shields-level').onclick = (e) => { const level = e.target.closest('button')?.dataset.value; if (level) siteRule({ level }); };
   $('shields-more').onclick = () => openBlocked($('shields-hosts').hidden);
-  $('shields-scripts').onclick = () => siteRule({ block_scripts: !S.shields.block_scripts });
-  $('shields-forget').onclick = () => siteRule({ forget: !S.shields.forget });
+  const drawSiteSwitches = siteSwitches($('shields-switches'), siteRule);
+  $('shields-fine').addEventListener('toggle', () => place('shields'));
+  $('shields-forget').onclick = () => siteRule({ forget: !S.shields.rule.forget });
+  $('btn-shields-report').onclick = () => { const site = S.shields.domain; closePop('shields'); openBuiltin('privacy', site); };
   $('btn-shields-settings').onclick = () => { closePop('shields'); openSettings('privacy'); };
 
   function renderZoom() {
@@ -353,7 +359,7 @@
       if (!`${tab.title} ${tab.url}`.toLowerCase().includes(needle)) continue;
       items.push({
         url: tab.url, icon: siteIcon(tab.url, tab.favicon), main: tab.title, sub: 'Switch to this tab',
-        run: () => { closePop('suggest'); send('select_tab', { tab_id: tab.id }); },
+        run: () => { closePop('suggest'); selectTab(tab.id); },
       });
     }
     for (const s of found) {
@@ -481,6 +487,7 @@
       ['i-copy', 'Close duplicate tabs', () => send('close_duplicate_tabs')],
       ['i-plus', 'Duplicate this tab', () => send('duplicate_tab', id)],
       ['i-close', 'Close other tabs', () => send('close_other_tabs', id)],
+      ['i-gauge', 'Performance', openPerformance, keyOf('performance')],
       ['i-game', S.gaming.is_on ? 'End gaming mode' : 'Start gaming mode', () => send('set_gaming', { on: !S.gaming.is_on })],
       ['i-sleep', 'Put background tabs to sleep', () => send('sleep_inactive_tabs')],
       ['i-tabs-side', 'Tabs and sessions', () => togglePanel('tabs'), keyOf('search_tabs')],
@@ -488,6 +495,8 @@
       ['i-history', 'History', () => openBuiltin('history'), keyOf('history')],
       ['i-download', 'Downloads', () => openBuiltin('downloads'), keyOf('downloads')],
       ['i-puzzle', 'Extensions', () => openBuiltin('extensions')],
+      ['i-shield', 'Privacy report', () => openBuiltin('privacy'), keyOf('privacy')],
+      ['i-cookie', 'Cookies', () => openBuiltin('privacy', 'cookies')],
       ['i-up', 'Look for updates', () => { openSettings('about'); send('check_for_updates'); }],
       ...SECTIONS.map(([section, icon, label]) => [icon, `Settings: ${label}`, () => openSettings(section)]),
       ['i-tabs-side', vertical ? 'Move tabs to the top' : 'Move tabs to the side', () => pushSettings({ tab_layout: vertical ? 'top' : 'vertical' })],
@@ -502,6 +511,7 @@
   }
 
   function openPalette() {
+    if (!pops.palette.hidden) { closePop('palette'); return; }
     paletteInput.value = '';
     showPalette([]);
     openPop('palette');
@@ -519,7 +529,7 @@
       if (items.length >= 5) break;
       items.push({
         icon: tabIcon(tab), main: tab.title, sub: 'Open tab',
-        run: pick(() => send('select_tab', { tab_id: tab.id })),
+        run: pick(() => selectTab(tab.id)),
       });
     }
     for (const [icon, main, run, key] of commands()) {
@@ -563,6 +573,10 @@
     findInput.focus();
     findInput.select();
     if (findInput.value) find(true);
+  }
+  function findAgain(forward) {
+    if (!findInput.value || pops.find.hidden) openFind();
+    else find(forward);
   }
   function find(forward) {
     if (findInput.value) send('find_in_page', { query: findInput.value, forward });

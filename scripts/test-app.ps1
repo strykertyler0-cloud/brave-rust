@@ -19,6 +19,8 @@ param(
     [string[]]$Only = @(),
     # Show the browsers, to watch them.
     [switch]$Visible,
+    # Measure how fast it is instead, see tests/app/measure.ps1.
+    [switch]$Measure,
     [int]$SecondsEach = 180
 )
 Set-StrictMode -Version 2
@@ -112,6 +114,7 @@ $root = Split-Path $PSScriptRoot
 $Only = @($Only -split "[, ]+" | Where-Object { $_ })
 $Program = (Resolve-Path $Program).Path
 $cases = @(Get-ChildItem "$root\tests\app\cases\*.ps1" | Where-Object { -not $Only -or $_.BaseName -in $Only })
+if ($Measure) { $cases = @(Get-Item "$root\tests\app\measure.ps1"); $SecondsEach = 600 }
 if (-not $cases) { throw 'There is no such test.' }
 
 Push-Location $root
@@ -145,6 +148,7 @@ try {
             $lines = @(Get-Content $test.Log -ErrorAction SilentlyContinue)
             $isDone = [bool]($lines -match '^result: 0 failed')
             Write-Host ("{0}  {1}  ({2} checks, {3:n0} s)" -f $(if ($code -eq 0 -and $isDone) { 'passed' } else { 'FAILED' }), $test.Name, @($lines -match '^  (ok|FAIL) ').Count, $test.Clock.Elapsed.TotalSeconds)
+            if ($Measure) { $lines -match "^  = " | ForEach-Object { Write-Host $_ } }
             if ($code -ne 0 -or -not $isDone) {
                 $failed += $test.Name
                 $lines | ForEach-Object { Write-Host "    $_" }

@@ -22,10 +22,30 @@
   const windowsIsCalm = matchMedia('(prefers-reduced-motion: reduce)');
   const renderMotion = () => { root.dataset.calm = S.settings.motion === 'system' ? windowsIsCalm.matches : S.settings.motion === 'off'; };
   windowsIsCalm.onchange = renderMotion;
+  /** Many turn the effects of Windows off for speed, and then wonder why nothing moves here. */
+  const MOTION_KEY = 'brave_rust_motion_offered';
+  let offersMotion = false;
+  function offerMotion() {
+    if (S.isPrivate || S.settings.motion !== 'system' || !windowsIsCalm.matches || load(MOTION_KEY, false)) return;
+    store(MOTION_KEY, true);
+    toast('Animations are off in Windows, so they are here', 'Turn on here', () => pushSettings({ motion: 'on' }), 20000);
+    offersMotion = true;
+  }
 
+  let look = '';
   /** What a setting changes outside the settings page, which draws itself once it is open. */
   function renderSettings() {
     const s = S.settings;
+    const now = [s.theme, s.accent, s.own_accent, s.tint, s.corners].join();
+    const isNew = look && look !== now;
+    look = now;
+    // One look fades into the other, instead of everything changing color at once.
+    if (isNew && !booting && !isCalm() && !document.hidden) document.startViewTransition(paintSettings).finished.catch(() => {});
+    else paintSettings();
+  }
+  function paintSettings() {
+    const s = S.settings;
+    if (offersMotion && s.motion !== 'system') { offersMotion = false; closePop('toast'); }
     root.dataset.theme = S.isPrivate ? 'dark' : s.theme;
     root.dataset.accent = s.accent;
     root.dataset.tint = s.tint;
@@ -173,6 +193,7 @@
       renderOverview();
       renderZoom();
     }
+    $('btn-privacy-report').onclick = () => openBuiltin('privacy');
     $('btn-restart').onclick = () => send('restart_browser');
     $('set-default-zoom-reset').onclick = () => send('set_zoom', { delta: 0 });
     $('set-zoom-out').onclick = () => send('set_zoom', { delta: -10 });
@@ -261,7 +282,6 @@
       const picked = { clear_history: $('clear-history').checked, clear_cache: $('clear-cache').checked, clear_cookies: $('clear-cookies').checked };
       if (!Object.values(picked).some(Boolean)) { toast('Choose what to delete first'); return; }
       const hours = Number($('clear-range').value) || null;
-      if (picked.clear_history && !hours) forgetIcons();
       send('delete_browsing_data', { ...picked, hours });
     };
 
@@ -321,20 +341,23 @@
       return '';
     }
 
+    /** The command that starts each part of the list, and the name of the part. */
+    const SHORTCUT_PARTS = { new_tab: 'Tabs', new_window: 'Windows', address_bar: 'Find your way', back: 'Pages', bookmark: 'Your things' };
     function renderShortcutList() {
       const own = S.settings.shortcuts || {};
-      $('shortcut-list').replaceChildren(...S.commandKeys.map(([id, label]) => {
+      $('shortcut-list').replaceChildren(...S.commandKeys.flatMap(([id, label]) => {
         const keys = keysOf(id);
         const field = h('button', { class: 'keys', type: 'button', title: 'Click, then press the new keys', 'aria-label': `Keys for ${label}` },
           ...(recording === id ? ['Press keys…'] : keys.length ? keys.map((k) => h('kbd', null, showKeys(k))) : ['None']));
         field.onclick = () => (recording === id ? stopRecording() : startRecording(id));
         if (recording === id) field.classList.add('recording');
-        return h('li', null, h('span', { class: 'entry' }, h('span', { class: 'text' }, h('span', null, label))),
+        const row = h('li', null, h('span', { class: 'entry' }, h('span', { class: 'text' }, h('span', null, label))),
           id in own && iconButton('i-undo', 'Use the default', () => {
             const { [id]: _, ...rest } = own;
             pushSettings({ shortcuts: rest });
           }),
           keys.length > 0 && iconButton('i-close', 'Remove these keys', () => pushSettings({ shortcuts: { ...own, [id]: '' } })), field);
+        return id in SHORTCUT_PARTS ? [h('li', { class: 'part' }, h('h3', null, SHORTCUT_PARTS[id])), row] : [row];
       }));
       $('btn-shortcuts-reset').hidden = !Object.keys(own).length;
     }
@@ -388,13 +411,44 @@
       renderOverview();
     }
     function showGaming() {
-      const { is_on: on, is_asked: asked, game, freed_mb: freed } = S.gaming;
-      const gave = freed >= 1 ? `, gave back ${megabytes(freed)} of memory` : '';
-      setText($('gaming-title'), !on ? 'Ready to step aside' : game ? `Stepping aside for ${game}` : 'Stepping aside');
-      setText($('gaming-text'), on ? `Background tabs sleep, downloads are held back${gave}`
-        : S.settings.gaming_auto ? 'Starts by itself when you play' : 'Starts when you say so');
+      const { is_on: on, is_asked: asked } = S.gaming;
+      setText($('gaming-title'), on ? 'Gaming mode is on' : 'Gaming mode');
+      setText($('gaming-text'), gamingState());
+      setText($('game-mode-hint'), GAME_HINTS[S.settings.game_mode]);
+      renderGames();
       $('gaming-now').dataset.on = on;
       setText($('btn-gaming-now'), on ? (asked ? 'End' : 'End for this game') : 'Start now');
+    }
+    const GAME_HINTS = {
+      light: 'The browser works on slow, efficient cores and holds downloads back. All tabs go on, for a guide or a stream beside the game',
+      usual: 'Tabs in the background sleep too, except those with sound, calls or something you typed. Those you just used are only paused',
+      strong: 'The same, and tabs you just used give all their memory back. Coming back to them takes a moment',
+    };
+    const ruleFor = (program, change) => pushSettings({ games: S.settings.games.map((g) => (g.program === program ? { ...g, ...change } : g)) });
+    /** Every game that ran, with what is different for it. */
+    function renderGames() {
+      const games = S.settings.games || [];
+      $('game-none').hidden = games.length > 0;
+      const choice = (label, options, value, pick) => {
+        const select = h('select', { class: 'field', 'aria-label': label }, ...options.map(([id, text]) => h('option', { value: id }, text)));
+        select.value = value;
+        select.onchange = () => pick(select.value);
+        return select;
+      };
+      renderList($('game-list'), games, (g) => JSON.stringify([g, S.gaming.program === g.program]), (g) => h('li', { class: 'game', 'aria-current': S.gaming.program === g.program ? 'true' : null },
+        h('span', { class: 'entry' }, siteIcon('', null, 'icon', g.name), h('span', { class: 'text' }, h('span', null, g.name),
+          h('small', null, `${g.program}.exe${S.gaming.program === g.program ? ', running now' : ''}`))),
+        choice(`Step aside for ${g.name}`, [['', 'As for all games'], ['light', 'A little'], ['usual', 'Normally'], ['strong', 'All the way'], ['off', 'Not a game']], g.mode, (mode) => ruleFor(g.program, { mode })),
+        choice(`Downloads during ${g.name}`, [['', 'Usual downloads'], ['0', 'Full speed'], ...GAME_LIMITS], g.limit_kb ?? '', (kb) => ruleFor(g.program, { limit_kb: kb === '' ? null : Number(kb) })),
+        removeButton(`Forget ${g.name}`, () => pushSettings({ games: games.filter((x) => x.program !== g.program) }))));
+    }
+    $('btn-game-add').onclick = () => send('list_programs');
+    /** The programs that run now, to choose a game from. */
+    function offerPrograms(programs) {
+      if (!programs.length) { toast('Start the game first, then add it here'); return; }
+      menuAt(['Which one is the game?', ...programs.slice(0, 14).map((p) => ['i-window', p.name, () => pushSettings({
+        games: [{ program: p.program, name: p.name, mode: '', limit_kb: null, is_added: true }, ...(S.settings.games || [])],
+      }), `${p.program}.exe`])], $('btn-game-add'));
     }
     $('btn-gaming-now').onclick = () => send('set_gaming', { on: !S.gaming.is_on });
     function renderCosts() {
@@ -402,7 +456,7 @@
         .filter((r, i, list) => list.findIndex((x) => x.tab_id === r.tab_id) === i)
         .map((r) => ({ name: tabById(r.tab_id)?.title, ...r })).filter((r) => r.name);
       const rows = [...tabs, ...S.resources.other.map((p) => ({ name: p.kind, ...p }))].sort((a, b) => b.memory_mb - a.memory_mb);
-      $('cost-list').replaceChildren(...rows.map((r) => h('tr', null, h('td', null, r.name), h('td', null, megabytes(r.memory_mb)), h('td', null, `${r.cpu_percent < 10 ? r.cpu_percent.toFixed(1) : Math.round(r.cpu_percent)}%`))));
+      $('cost-list').replaceChildren(...rows.map((r) => h('tr', null, h('td', null, r.name), h('td', null, megabytes(r.memory_mb)), h('td', null, percent(r.cpu_percent)))));
       $('cost-shared').hidden = !tabs.some((r) => r.shared_with);
     }
 
@@ -610,7 +664,7 @@
         watchResources();
       },
       render, renderControls: renderOwnControls, renderOverview, renderPasswords, renderPermissions, renderFormer, renderLists, renderUpdate, renderDefault,
-      renderCosts, showMemory, showGaming, showImport, showsCosts,
+      renderCosts, offerPrograms, showMemory, showGaming, showImport, showsCosts,
     };
   };
 

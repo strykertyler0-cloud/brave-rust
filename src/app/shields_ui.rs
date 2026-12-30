@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use super::*;
 use crate::passwords::origin_of;
-use crate::shields::rules::Level;
+use crate::shields::rules::RuleChange;
 use crate::shields::{updater, BlockKind};
 use crate::types::BlockedHost;
 
@@ -39,7 +39,7 @@ impl PageShields {
         } else if self.hosts.len() < MAX_BLOCKED_HOSTS {
             self.hosts.push(BlockedHost {
                 host: host.to_string(),
-                is_ad: kind == BlockKind::Ad,
+                kind,
                 count: 1,
             });
         }
@@ -57,23 +57,19 @@ impl BrowserApp {
         &mut self,
         window_id: WindowId,
         domain: &str,
-        level: Option<String>,
-        block_scripts: Option<bool>,
-        forget: Option<bool>,
+        change: &RuleChange,
     ) {
         self.flush_stats();
         let old = self.shields.rule(domain);
-        let mut rule = old;
-        if let Some(level) = level.as_deref().and_then(Level::from_name) {
-            // A site that is treated like all others needs no rule.
-            rule.level = Some(level).filter(|l| *l != self.shields.default_level());
-        }
-        rule.block_scripts = block_scripts.unwrap_or(rule.block_scripts);
-        rule.forget = forget.unwrap_or(rule.forget);
+        let rule = old.changed(change, self.shields.default_level());
         self.shields.set_rule(domain, rule);
         self.apply_start_scripts();
         if !self.is_private(window_id) {
             self.stored(self.storage.set_site_rule(domain, rule));
+            if rule.forget && !old.forget {
+                self.save_stats();
+                self.stored(self.storage.forget_report_of(domain));
+            }
         }
         let affected = self
             .windows
@@ -81,7 +77,7 @@ impl BrowserApp {
             .and_then(|w| w.tabs.active_tab())
             .and_then(|t| shields::extract_domain(&t.url))
             .is_some_and(|d| d.eq_ignore_ascii_case(domain));
-        if affected && (rule.level, rule.block_scripts) != (old.level, old.block_scripts) {
+        if affected && !rule.loads_like(&old) {
             self.allow_scripts(window_id);
             self.reload(window_id, false);
         }

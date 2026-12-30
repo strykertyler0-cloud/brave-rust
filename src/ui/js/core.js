@@ -2,7 +2,6 @@
   // into one script, in the order `ui/mod.rs` lists them.
 
   const ICONS_KEY = 'brave_rust_site_icons';
-  const MAX_ICONS = 240;
   /** Longest name of a site that the address bar shows in full. */
   const MAX_HOST = 50;
   const NEWTAB = 'brave://newtab';
@@ -27,8 +26,8 @@
     restartNeeded: false,
     commandKeys: [],
     stats: {},
-    shields: { tab_id: null, domain: '', level: 'standard', default_level: 'standard', block_scripts: false, forget: false, tab_blocked: 0 },
-    gaming: { is_on: false, is_asked: false, game: null, freed_mb: null },
+    shields: { tab_id: null, domain: '', level: 'standard', default_level: 'standard', rule: {}, tab_blocked: 0 },
+    gaming: { is_on: false, is_asked: false, game: null, program: null, has_room: false, freed_mb: null },
     lists: { updated_at: null, is_busy: false, has_failed: false },
     zoom: 100,
     bookmarks: [],
@@ -42,7 +41,7 @@
     restorable: 0,
     closed: [],
     sessions: [],
-    resources: { tabs: [], other: [] },
+    resources: { tabs: [], other: [], pc_memory_percent: 0 },
     former: [],
     permissions: [],
     weather: null,
@@ -102,8 +101,8 @@
   const isWeb = (url) => /^https?:\/\//i.test(url || '');
   const isNewTab = (url) => !url || url === NEWTAB;
   /** Which of the browser's own pages an address names: `history` for `brave://history/x`. */
-  const pageOf = (url) => /^brave:\/\/(settings|history|downloads|extensions|welcome)(?=\/|$)/i.exec(url || '')?.[1].toLowerCase();
-  const PAGE_ICONS = { settings: 'i-settings', history: 'i-history', downloads: 'i-download', extensions: 'i-puzzle', welcome: 'i-star' };
+  const pageOf = (url) => /^brave:\/\/(settings|history|downloads|extensions|privacy|welcome)(?=\/|$)/i.exec(url || '')?.[1].toLowerCase();
+  const PAGE_ICONS = { settings: 'i-settings', history: 'i-history', downloads: 'i-download', extensions: 'i-puzzle', privacy: 'i-shield', welcome: 'i-star' };
   const isInsecure = (url) => (url || '').startsWith(INSECURE);
   const isBuiltin = (url) => isNewTab(url) || isInsecure(url) || !!pageOf(url);
   const shortUrl = (url) => url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '');
@@ -135,22 +134,83 @@
     return Object.keys(COLORS)[sum % 8];
   }
 
-  /** Site icon, falling back to the first letter of the site's name. */
-  function siteIcon(url, src, cls = 'icon', name = hostOf(url)) {
-    const box = h('span', { class: cls, 'aria-hidden': 'true' });
-    const host = hostOf(url);
+  /** For websites that have no icon themselves: the one of `mail.` and the like below them. */
+  let iconsBelow = null;
+  function iconOf(host) {
+    if (!host || S.icons[host]) return S.icons[host];
+    if (!iconsBelow) {
+      iconsBelow = new Map();
+      for (const [known, icon] of Object.entries(S.icons)) {
+        for (let at = known.indexOf('.'); at > 0; at = known.indexOf('.', at + 1)) {
+          if (!iconsBelow.has(known.slice(at + 1))) iconsBelow.set(known.slice(at + 1), icon);
+        }
+      }
+    }
+    return iconsBelow.get(host);
+  }
+
+  /** Drawn here, so that these websites do not have to be asked. */
+  const MARKS = {
+    'youtube.com': 'm-youtube', 'github.com': 'm-github', 'wikipedia.org': 'm-wikipedia', 'rust-lang.org': 'm-rust',
+    'search.brave.com': 'e-brave', 'google.com': 'e-google', 'duckduckgo.com': 'e-duck_duck_go',
+  };
+  /** Not for `docs.google.com` and the like, which have icons of their own. */
+  const markOf = (host) => MARKS[host] || MARKS[host.replace(/^(www|m|doc|docs|[a-z]{2})\.(?!google)/, '')];
+
+  /** Show the picture in `box`, or the first letter of its name while there is none. */
+  function fillIcon(box, icon, onMissing) {
     const letter = () => {
+      const mark = box.dataset.site && markOf(box.dataset.site);
+      if (mark) { box.replaceChildren(svg(mark)); return; }
       box.classList.add('letter');
-      box.dataset.color = colorOf(host || name);
-      box.replaceChildren([...(name || '?')][0]);
+      box.dataset.color = colorOf(box.dataset.site || box.dataset.name);
+      box.replaceChildren([...(box.dataset.name || '?')][0]);
+      onMissing?.();
     };
-    const icon = src || S.icons[host] || S.icons[Object.keys(S.icons).find((known) => host && known.endsWith(`.${host}`))];
-    if (!icon) { letter(); return box; }
+    if (!icon) { letter(); return; }
     const img = h('img', { alt: '', draggable: 'false' });
+    const isLater = !!box.firstChild;
     img.addEventListener('error', letter, { once: true });
+    const show = () => { box.classList.remove('letter'); box.replaceChildren(img); };
+    // What is there stays until the new picture can be drawn.
+    if (isLater) img.addEventListener('load', () => { show(); arrive(img); }, { once: true });
     img.src = icon;
-    box.append(img);
+    if (!isLater) show();
+  }
+
+  /** Site icon, falling back to the first letter of the site's name. */
+  function siteIcon(url, src, cls = 'icon', name = hostOf(url), onMissing) {
+    const host = hostOf(url);
+    const box = h('span', { class: cls, 'aria-hidden': 'true', 'data-name': name, 'data-site': src ? null : host });
+    fillIcon(box, src || iconOf(host), onMissing);
     return box;
+  }
+
+  /** The icon of something the user keeps, such as a bookmark: its website is asked for the
+      icon if it never was open here. */
+  const missing = new Set();
+  let missingTimer = 0;
+  const keptIcon = (url, cls, name) => siteIcon(url, null, cls, name, () => {
+    if (S.isPrivate || !S.settings.find_icons || !isWeb(url)) return;
+    missing.add(url);
+    clearTimeout(missingTimer);
+    missingTimer = setTimeout(() => { send('find_icons', { urls: [...missing] }); missing.clear(); }, 900);
+  });
+
+  function takeIcons(icons) {
+    S.icons = icons;
+    iconsBelow = null;
+    for (const box of all('[data-site]')) fillIcon(box, iconOf(box.dataset.site));
+  }
+  /** An icon that was missing or has changed takes its place wherever its website is shown. */
+  function takeIcon(host, icon) {
+    S.icons[host] = icon;
+    iconsBelow = null;
+    for (const box of all('[data-site]')) {
+      const site = box.dataset.site;
+      if (site !== host && !(box.classList.contains('letter') && host.endsWith(`.${site}`))) continue;
+      fillIcon(box, icon);
+    }
   }
 
   function tabIcon(tab) {
@@ -168,37 +228,71 @@
     try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage full or blocked */ }
   }
 
-  function rememberIcons() {
-    if (S.isPrivate) return false;
-    let changed = false;
-    for (const tab of S.tabs) {
-      const host = hostOf(tab.url);
-      if (!host || !tab.favicon || S.icons[host] === tab.favicon) continue;
-      delete S.icons[host];
-      S.icons[host] = tab.favicon;
-      changed = true;
-    }
-    if (!changed) return false;
-    const hosts = Object.keys(S.icons);
-    for (const host of hosts.slice(0, Math.max(0, hosts.length - MAX_ICONS))) delete S.icons[host];
-    store(ICONS_KEY, S.icons);
-    return true;
-  }
-
-  /** Icons that were loaded from their websites before 0.8 move into the browser. */
+  /** What this page kept itself before 0.9 moves into the browser. */
   function adoptIcons() {
-    if (S.isPrivate) return;
-    const old = Object.entries(S.icons).filter(([, icon]) => isWeb(icon));
-    if (!old.length) return;
-    for (const [host] of old) delete S.icons[host];
-    store(ICONS_KEY, S.icons);
-    send('adopt_icons', { icons: Object.fromEntries(old) });
+    const old = S.isPrivate ? null : load(ICONS_KEY, null);
+    if (!old) return;
+    localStorage.removeItem(ICONS_KEY);
+    const kept = Object.entries(old).filter(([host, icon]) => !isWeb(icon) && !S.icons[host]);
+    if (kept.length) takeIcons({ ...Object.fromEntries(kept), ...S.icons });
+    send('adopt_icons', { icons: old });
   }
 
-  /** Remembered icons name the sites they came from, so they go with history. */
-  function forgetIcons() {
-    S.icons = {};
-    store(ICONS_KEY, S.icons);
+  // ---------------------------------------------------------------- movement
+
+  const isCalm = () => root.dataset.calm === 'true';
+  const SETTLE = 'cubic-bezier(0, 0, 0, 1)';
+  const GLIDE = { duration: 200, easing: SETTLE };
+
+  /** Something new comes into view where it is. */
+  function arrive(el, from = { opacity: 0, transform: 'scale(0.7)' }) {
+    if (!isCalm() && !booting) el.animate([from, { opacity: 1, transform: 'none' }], GLIDE);
+  }
+
+  /** A nod to a press that did something. */
+  const nod = (el) => { if (!isCalm() && !booting) el.animate({ scale: [1, 1.28, 1] }, { duration: 260, easing: 'ease-out' }); };
+
+  /** With more than this, measuring them costs more than the movement is worth. */
+  const MOST_GLIDING = 60;
+  const placesOf = (els) => new Map(els.map((el) => [el, el.getBoundingClientRect()]));
+  /** Elements slide from where they were; `enter` says how far away a new one starts. */
+  function glide(els, before, enter = [0, 0]) {
+    for (const el of els) for (const a of el.getAnimations()) if (a.id === 'glide') a.cancel();
+    const moves = els.map((el) => [el, before.get(el), el.getBoundingClientRect()]);
+    for (const [el, old, now] of moves) {
+      const [x, y] = old ? [old.left - now.left, old.top - now.top] : enter;
+      if (old && !x && !y) continue;
+      el.animate([{ transform: `translate(${x}px, ${y}px)`, ...(!old && { opacity: 0 }) }, { transform: 'none' }], GLIDE).id = 'glide';
+    }
+  }
+
+  /** Put `wanted` into `list` in order, moving as little as possible. */
+  function reconcile(list, wanted) {
+    wanted.forEach((el, at) => { if (list.children[at] !== el) list.insertBefore(el, list.children[at] || null); });
+    while (list.children.length > wanted.length) list.lastChild.remove();
+  }
+
+  /** Show `items` in `box`. `keyOf` names everything that is drawn of an item, so that the
+      element of one that is still the same stays, with its pictures and the focus. */
+  const drawn = new WeakMap();
+  function renderList(box, items, keyOf, make, { moves = true, enter = [0, -6] } = {}) {
+    const old = drawn.get(box);
+    const now = new Map();
+    let changed = !old || old.size !== items.length;
+    for (const item of items) {
+      let key = keyOf(item);
+      while (now.has(key)) key += '+';
+      const el = old?.get(key);
+      if (!el) changed = true;
+      now.set(key, el || make(item));
+    }
+    const wanted = [...now.values()];
+    drawn.set(box, now);
+    if (!changed && wanted.every((el, at) => box.children[at] === el)) return;
+    const slides = moves && old?.size && !booting && !isCalm() && box.offsetParent && wanted.length <= MOST_GLIDING;
+    const before = slides && placesOf([...box.children]);
+    reconcile(box, wanted);
+    if (before) glide(wanted, before, enter);
   }
 
   const tabById = (id) => S.tabs.find((t) => t.id === id);
@@ -373,6 +467,7 @@
     install: $('pop-install'),
     extensions: $('pop-extensions'),
     downloads: $('pop-downloads'),
+    performance: $('pop-performance'),
     toast: $('pop-toast'),
   };
   // These stay when focus moves to the page; the rest close like menus do.
@@ -381,6 +476,7 @@
     shields: $('btn-shields'), menu: $('btn-menu'), zoom: $('btn-zoom'), logins: $('btn-passwords'),
     extensions: $('btn-extensions'),
     downloads: $('btn-downloads'),
+    performance: $('btn-gaming'),
   };
   /** The login field of the page the logins popover hangs from, if any. */
   let loginField = null;
@@ -486,6 +582,7 @@
     pops[name].hidden = true;
     anchors[name]?.setAttribute('aria-expanded', 'false');
     if (name === 'suggest') field.setAttribute('aria-expanded', 'false');
+    if (name === 'performance') watchResources();
     syncOverlays();
   }
 
@@ -498,7 +595,11 @@
 
   const togglePop = (name) => (pops[name].hidden ? openPop(name) : closePop(name));
 
-  addEventListener('blur', closeMenus);
+  // A panel can grow while it is open, step by step when things move.
+  const growing = new ResizeObserver(syncOverlays);
+  for (const el of Object.values(pops)) growing.observe(el);
+  // A shortcut pressed here gives the keyboard to this page once more, which looks like leaving.
+  addEventListener('blur', () => setTimeout(() => { if (!document.hasFocus()) closeMenus(); }, 50));
   addEventListener('resize', () => {
     closeMenus();
     renderPanes();
@@ -524,12 +625,12 @@
   }
 
   /** A short message, optionally with something to press. */
-  function toast(message, label, action) {
+  function toast(message, label, action, duration = label ? 6000 : 2800) {
     clearTimeout(toastTimer);
     pops.toast.replaceChildren(h('span', null, message));
     if (label) pops.toast.append(h('button', { type: 'button', onclick: () => { closePop('toast'); action(); } }, label));
     showPop('toast');
-    toastTimer = setTimeout(() => closePop('toast'), label ? 6000 : 2800);
+    toastTimer = setTimeout(() => closePop('toast'), duration);
   }
 
   // Menus: arrow keys move, Enter activates.

@@ -10,6 +10,7 @@ const PAGES_HTML: &str = concat!(
     include_str!("pages/history.html"),
     include_str!("pages/downloads.html"),
     include_str!("pages/extensions.html"),
+    include_str!("pages/privacy.html"),
     include_str!("pages/welcome.html"),
 );
 const PAGES_SLOT: &str = "<!--pages-->";
@@ -21,9 +22,11 @@ const CHROME_CSS: &str = concat!(include_str!("chrome.css"), include_str!("pages
 const CHROME_JS: &str = concat!(
     include_str!("js/head.js"),
     include_str!("js/core.js"),
+    include_str!("js/privacy.js"),
     include_str!("js/tabs.js"),
     include_str!("js/toolbar.js"),
     include_str!("js/panels.js"),
+    include_str!("js/performance.js"),
     include_str!("js/downloads.js"),
     include_str!("js/history.js"),
     include_str!("js/extensions.js"),
@@ -354,7 +357,7 @@ mod tests {
     #[test]
     fn every_function_the_script_calls_exists() {
         // The browser's own ones, and what CSS in templates looks like.
-        const KNOWN: &str = "DOMRect Date F FileReader Highlight Image IntersectionObserver Map \
+        const KNOWN: &str = "DOMRect Date F FileReader Highlight Image IntersectionObserver ResizeObserver Map WeakMap \
             Number Range Set String URL addEventListener clearInterval clearTimeout decodeURI \
             encodeURIComponent getComputedStyle gradient parseFloat parseInt \
             matchMedia requestAnimationFrame scaleX setInterval translate setTimeout if for while switch catch return \
