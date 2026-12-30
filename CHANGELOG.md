@@ -2,6 +2,41 @@
 
 All notable changes to **brave-rust** are documented in this file.
 
+## [0.6.0] - 2026-12-30
+
+### A new installer
+- Installing, updating and removing happen in a window that looks and works like the browser itself. Choose colors, tab position and accent on the way in; the window shows at once how it will look.
+- When a version is installed already, it shows what is new and keeps all your data.
+
+### Updates from inside the browser
+- The browser asks GitHub for new versions twice a day and shows when there is one, with its notes. One click fetches it, and a restart brings your tabs back.
+- Every download is compared with the checksum GitHub publishes. One that does not match is not used.
+- It can update by itself, or not look at all. Both are in Settings, About and updates.
+
+### Downloads
+- Larger files are loaded in up to 8 parts at once when the website allows it. From a server that limits each connection, a test file arrived in 4.0 seconds instead of 10.5.
+- A page of its own, with search, kinds of files, speed curves, time left, pause and resume for one or all, and downloads from an address you paste.
+- A download continues after a lost connection and after the browser was closed. If the file has changed on the website meanwhile, it says so instead of mixing the two.
+- Let a file open when it is done, delete it from the list, or be told on the taskbar.
+
+### History
+- A page of its own, by day or by site, with quick ranges and search by words or `site:example.com`.
+- Select several entries to open or delete them together.
+- Every day you visited a page is kept, not just the last one.
+
+### Extensions
+- Browse and search the Chrome Web Store inside the browser, with categories and a list to begin with. Add one after you have seen what it may do.
+- Ones that need something this browser cannot do say so before you add them, as far as that can be told.
+
+### Settings
+- A new page with an overview, fewer and clearer groups, and a search that marks what it found.
+
+### Fixed
+- Back and Forward also go through settings, history, downloads and the new tab page.
+- Changing what sites may do by default no longer loses your place in Settings.
+- "Show in folder" works for folders with spaces and commas in their name.
+- The picture shown when pointing at a tab goes away when the tab does.
+
 ## [0.5.2] - 2026-12-30
 
 ### Faster

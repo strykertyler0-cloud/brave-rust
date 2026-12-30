@@ -23,7 +23,7 @@ A small, fast desktop browser for Windows with ad blocking built in, written in 
 
 You need 64-bit Windows 10 or 11 with the Microsoft Edge WebView2 Runtime. Windows 11 includes it.
 
-Download `BraveRust-Setup-0.5.2.exe` from the [latest release](https://github.com/strykertyler0-cloud/brave-rust/releases/latest) and run it. It installs for your Windows account only, without administrator rights, and offers to make Brave Rust your default browser. Running a newer one updates it. You can remove it in Windows Settings, and it asks whether your data should go too.
+Download `BraveRust-Setup-0.6.0.exe` from the [latest release](https://github.com/strykertyler0-cloud/brave-rust/releases/latest) and run it. It installs for your Windows account only, without administrator rights, and lets you choose the look on the way in. From then on the browser tells you when there is a new version and installs it if you say so. You can remove it in Windows Settings; it asks whether your data should go too.
 
 To use it without installing, download the zip, extract it and run `brave-rust.exe`. Your data lives in `%LOCALAPPDATA%\brave-rust` either way. To keep it next to the program instead, run `brave-rust.exe --portable`.
 
@@ -51,8 +51,12 @@ The program is not code signed, so Windows SmartScreen may warn you the first ti
 - Light or dark, eight accent colors or one you mix yourself, a tinted window, sharp, soft or round corners, tabs on top or at the side.
 
 **Downloads**
-- A queue with pause, resume, speed and time left. Downloads continue after a lost connection, and can be tried again after a restart.
+- Larger files are loaded in up to 8 parts at once when the website allows it.
+- A page of their own with search, kinds, speed and time left. Pause and resume one or all, also after a lost connection or a restart of the browser.
 - Asks before saving the same file twice, and can sort files into folders by kind.
+
+**History**
+- A page of its own, by day or by site, with quick ranges, search by words or `site:example.com`, and deleting several entries at once.
 
 **Passwords**
 - Import the passwords you have in Brave, Chrome, Edge or Firefox from the file they export.
@@ -67,27 +71,30 @@ The program is not code signed, so Windows SmartScreen may warn you the first ti
 - Private windows write nothing to the history database, and their cookies and cache are discarded on close.
 
 **Extensions**
-- From a Chrome Web Store address, a `.crx` or `.zip` file, or a folder, with toolbar buttons and options pages.
+- Browse, search and add them from the Chrome Web Store inside the browser, or add a `.crx` or `.zip` file or a folder. You see what an extension may do first.
+- They have toolbar buttons and options pages, and can be updated.
 - They run in Microsoft's WebView2 engine, which supports part of what Chrome offers. Extensions that work inside pages, block content or open a small window usually work. Ones that need Chrome's side panel, sync, sign-in or full control of tabs do not, and none run in private windows.
 
 <img src="docs/screenshots/split-view.png" width="49%" alt="Two pages side by side and a tab group" /> <img src="docs/screenshots/side-tabs-light.png" width="49%" alt="Light theme with tabs down the side and the Tabs panel" />
-<img src="docs/screenshots/settings.png" width="49%" alt="Appearance settings" />
+<img src="docs/screenshots/downloads.png" width="49%" alt="The downloads page with two running downloads" /> <img src="docs/screenshots/extensions.png" width="49%" alt="Discovering extensions" />
+<img src="docs/screenshots/settings.png" width="49%" alt="Appearance settings" /> <img src="docs/screenshots/installer.png" width="49%" alt="The installer" />
 
 ## Speed
 
-Measured on one Windows 11 PC, 0.5.1 and 0.5.2 taking turns.
+Measured on one Windows 11 PC, 0.5.2 and 0.6.0 taking turns.
 
-| | 0.5.1 | 0.5.2 |
+| | 0.5.2 | 0.6.0 |
 |---|---:|---:|
-| Start until the window has its shape | 512 ms | 52 ms |
-| Start until the new tab page is complete, median of nine | 512 ms | 517 ms |
-| The same with "Keep ready in the background" on | not available | about 40 ms |
-| New tab page to a local page drawn | 79 ms | 70 ms |
-| Private memory with 1 / 10 tabs | 218 / 660 MB | 188 / 505 MB |
-| Processor time for two pages that change their title all the time, 6 s | 1,484 ms | 656 ms |
-| The same for pages that change their address | 2,688 ms | 1,984 ms |
+| Start until the window has its shape | 53 ms | 52 ms |
+| Start until the new tab page is complete, median of nine | 502 ms | 501 ms |
+| The same with "Keep ready in the background" on | about 40 ms | about 40 ms |
+| New tab page to a local page drawn | 67 ms | 68 ms |
+| Private memory with 1 / 10 tabs, lowest of two | 188 / 508 MB | 190 / 515 MB |
+| Processor time for four kinds of busy pages, 6 s each | 4.3 s | 4.0 s |
+| 60 MB from a server that gives each connection 2 MB/s | 10.5 s | 4.0 s |
+| 600 MB from a server without a limit, on the same PC | 1.1 s | 0.6 s |
 
-A full start is not faster: nearly all of that time is Microsoft's WebView2 engine starting. Memory levels off because at most six pages stay loaded. Nearly all of it is the engine as well; the browser's own process takes about 10 MB.
+Nearly all of a full start is Microsoft's WebView2 engine and the graphics driver getting ready. Memory levels off because at most six pages stay loaded. Nearly all of it is the engine as well; the browser's own process takes about 10 MB.
 
 ## Keyboard shortcuts
 
@@ -134,7 +141,7 @@ One WebView draws the whole interface, including the new tab page. Each open pag
 | Path | Contents |
 |---|---|
 | `src/app.rs` | Windows, layout and the event loop |
-| `src/app/` | One file per area: tabs, tab strip, pages, profiles, extensions, downloads, privacy, logins |
+| `src/app/` | One file per area: tabs, tab strip, pages, profiles, extensions, downloads, updates, privacy, logins |
 | `src/ui/` | The interface: plain HTML, CSS and JavaScript embedded in the program |
 | `src/webview/` | Page WebViews and the Windows WebView2 calls |
 | `src/shields/` | Filter engine, list updates and fingerprinting protection |
@@ -142,7 +149,10 @@ One WebView draws the whole interface, including the new tab page. Each open pag
 | `src/engine_prefs.rs` | Settings that only the engine itself can apply |
 | `src/memory_saver.rs` | When tabs sleep and unload |
 | `src/profiles.rs`, `src/instance.rs` | Profile folders, and one process for each |
-| `src/setup.rs` | Installing, updating and removing |
+| `src/setup/` | The installer: its window, installing, updating and removing |
+| `src/updates.rs` | Asking GitHub for new versions, checking and fetching them |
+| `src/fetch.rs` | Downloads in several parts |
+| `src/store.rs`, `src/extensions.rs` | The Chrome Web Store, and unpacking extensions |
 | `src/storage.rs` | SQLite: bookmarks, history, settings, sessions, downloads |
 | `src/types.rs` | Shared types, layout sizes, messages between interface and host |
 

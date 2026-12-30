@@ -4,7 +4,7 @@
 
 | Version | Supported |
 | --- | :---: |
-| `0.5.x` | ✅ |
+| `0.6.x` | ✅ |
 
 ## Security Architecture & Hardening Controls
 
@@ -14,6 +14,7 @@
 - **Content WebView Isolation**: External web pages run in separate Content WebViews with IPC restricted exclusively to exact internal `brave-ntp` origins; default DevTools, autofill, password autosave, and built-in error pages are disabled on the Chrome UI WebView.
 - **Anti-Phishing & Network Protection**: Microsoft SmartScreen protection remains enabled in WebView2, paired with native `adblock-rust` network blocking (`WebResourceRequested`), automatic HTTP → HTTPS upgrades, and Windows SChannel OS certificate validation (`RootCerts::PlatformVerifier`) for filter-list updates.
 - **XSS & URL Safety in Chrome UI**: All dynamic page/bookmark/history/autocomplete data renders via `textContent` / safe DOM nodes (never raw `innerHTML`); tab favicons are restricted to validated `http(s)://` or raster `data:image/*` URIs (blocking `javascript:`, `data:text/html`, and `data:image/svg+xml`); NTP shortcuts persisted in `localStorage` are sanitized to `http(s)://` only.
+- **Updates**: The updater asks only GitHub, over `https`, accepts files only from this repository's releases, and installs one only when its SHA-256 matches the one GitHub publishes. The program is not code signed.
 - **Private Mode Guarantees**: Private Windows (`Ctrl+Shift+N`) run with WebView2 `IsInPrivateModeEnabled` and strictly perform **zero SQLite writes**.
 
 ## Reporting a Vulnerability
