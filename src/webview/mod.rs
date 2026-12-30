@@ -9,8 +9,7 @@ mod windows;
 
 pub use downloads::{
     begin_download, control_download, refuse_download, release_download, saved_at,
-    set_last_download_id,
-    DownloadControl, DownloadOffer, DownloadProgress, EngineState,
+    set_last_download_id, DownloadControl, DownloadOffer, DownloadProgress, EngineState,
 };
 pub use extensions::{EngineExtension, ExtensionChange};
 pub use resources::{process_cost, CpuMeter, EngineProcess};
@@ -250,26 +249,19 @@ impl WebViewProfilePool {
         let theme = self.theme.for_window(is_private);
         let mut builder = WebViewBuilder::new_with_web_context(&mut self.normal_context)
             .with_incognito(is_private)
-            .with_background_color(background);
-
-        {
-            builder = builder
-                .with_theme(theme.into())
-                .with_browser_extensions_enabled(true)
-                .with_additional_browser_args(BROWSER_ARGS);
-            if let Some(env) = &self.shared_env {
-                builder = builder.with_environment(env.clone());
-            }
+            .with_background_color(background)
+            .with_theme(theme.into())
+            .with_browser_extensions_enabled(true)
+            .with_additional_browser_args(BROWSER_ARGS);
+        if let Some(env) = &self.shared_env {
+            builder = builder.with_environment(env.clone());
         }
-
         builder
     }
 
     fn capture_shared_env(&mut self, webview: &WebView) {
-        {
-            if self.shared_env.is_none() {
-                self.shared_env = Some(webview.environment());
-            }
+        if self.shared_env.is_none() {
+            self.shared_env = Some(webview.environment());
         }
     }
 }
@@ -429,18 +421,14 @@ impl ChildWebView {
                 }
             });
 
-        {
-            builder = builder.with_default_context_menus(false);
-        }
+        builder = builder.with_default_context_menus(false);
 
         let webview = builder.build_as_child(window)?;
         pool.capture_shared_env(&webview);
 
-        {
-            windows::configure_chrome_settings(&webview);
-            windows::configure_z_order(&webview, ZOrder::Bottom);
-            windows::attach_accelerator_hook(&webview, on_shortcut);
-        }
+        windows::configure_chrome_settings(&webview);
+        windows::configure_z_order(&webview, ZOrder::Bottom);
+        windows::attach_accelerator_hook(&webview, on_shortcut);
 
         Ok(Self {
             inner: webview,

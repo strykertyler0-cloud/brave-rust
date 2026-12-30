@@ -52,8 +52,18 @@ jobs:
           $hash = (Get-FileHash -Path $zipName -Algorithm SHA256).Hash.ToLower()
           "$hash  $zipName" | Out-File -FilePath $shaName -Encoding ascii -NoNewline
 
+          # The installer is the same program; its name tells it to install itself.
+          $setupName = "BraveRust-Setup-$($tag.TrimStart('v')).exe"
+          Copy-Item target/release/brave-rust.exe $setupName
+          $setupHash = (Get-FileHash -Path $setupName -Algorithm SHA256).Hash.ToLower()
+          "$setupHash  $setupName" | Out-File -FilePath "$setupName.sha256" -Encoding ascii -NoNewline
+
           $exeSize = [math]::Round((Get-Item target/release/brave-rust.exe).Length / 1MB, 2)
           Write-Host "Packaged $zipName (exe: $exeSize MB, sha256: $hash)"
+
+      - name: Install, start and remove it on this machine
+        shell: pwsh
+        run: ./scripts/test-installer.ps1 (Get-Item BraveRust-Setup-*.exe).FullName
 
       - name: Take the release notes from the changelog
         shell: pwsh
@@ -71,3 +81,5 @@ jobs:
           files: |
             brave-rust-${{ github.ref_name }}-windows-x86_64.zip
             brave-rust-${{ github.ref_name }}-windows-x86_64.zip.sha256
+            BraveRust-Setup-*.exe
+            BraveRust-Setup-*.exe.sha256

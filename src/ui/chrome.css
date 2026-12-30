@@ -381,7 +381,7 @@ kbd { font: inherit; font-size: 12px; color: var(--muted); }
 .dialog h2 { font-size: 16px; }
 .dialog label { display: grid; gap: 4px; }
 
-/* One name for each colour people can choose: accent, group, profile. */
+/* One name for each color people can choose: accent, group, profile. */
 [data-color] { --c: var(--accent); --on-c: light-dark(#ffffff, #17171f); }
 [data-color="iris"] { --c: light-dark(#4550d6, #a3a8ff); }
 [data-color="oxide"] { --c: light-dark(#b0401a, #f0794c); }
@@ -470,7 +470,7 @@ kbd { font: inherit; font-size: 12px; color: var(--muted); }
 .ask-head > svg { color: var(--accent); }
 .ask-head > b, .ask-head > span:not(#install-icon) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .ask-head b { font-size: 14px; }
-.ask-head span > * { display: block; }
+.ask-head > span:not(#install-icon) > * { display: block; }
 .save-user { padding: 7px 10px; border-radius: 6px; background: var(--hover); overflow-wrap: anywhere; }
 .check, .checks label { display: flex; align-items: center; gap: 8px; }
 .can { max-height: 200px; overflow-y: auto; list-style: disc; padding-left: 20px; }
@@ -542,7 +542,7 @@ input[type="color"] { width: 48px; height: 28px; padding: 2px; border: 1px solid
 .ntp.wallpaper :is(.ntp-card, .widget) { background: rgb(18 18 30 / 0.66); box-shadow: none; }
 .ntp.wallpaper { text-shadow: 0 1px 2px rgb(0 0 0 / 0.35); }
 .ntp.wallpaper :is(.ntp-card, .widget, .ntp-search, .ntp-drawer, .tile) { text-shadow: none; }
-.ntp.coloured { color: var(--text); --muted: light-dark(#3d3f4e, #d4d4e2); }
+.ntp.colored { color: var(--text); --muted: light-dark(#3d3f4e, #d4d4e2); }
 .quiet { color: var(--muted); }
 .shortcut .more { position: absolute; top: 4px; right: 4px; opacity: 0; }
 .shortcut:hover .more, .shortcut .more:is(:focus-visible, [aria-expanded="true"]) { opacity: 1; }

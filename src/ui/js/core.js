@@ -219,7 +219,7 @@
     return btn;
   }
 
-  /** A row of coloured dots to choose from. */
+  /** A row of colored dots to choose from. */
   function colorPicker(box, chosen, pick) {
     box.replaceChildren(...Object.entries(COLORS).map(([id, name]) => h('button', {
       type: 'button', role: 'radio', 'data-color': id, 'aria-checked': id === chosen, title: name, 'aria-label': name,

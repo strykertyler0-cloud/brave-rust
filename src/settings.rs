@@ -557,7 +557,6 @@ impl AppSettings {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

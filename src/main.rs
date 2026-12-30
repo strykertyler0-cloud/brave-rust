@@ -1,12 +1,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use brave_rust::app;
 use brave_rust::config::AppConfig;
+use brave_rust::{app, setup};
 
 fn main() {
-    let config = AppConfig::from_args();
-    if let Err(err) = app::run(config) {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let exe = std::env::current_exe().unwrap_or_default();
+    if let Some(mode) = setup::requested(&exe, &args) {
+        std::process::exit(setup::run(mode));
+    }
+    setup::tidy();
+    if let Err(err) = app::run(AppConfig::from_args()) {
         brave_rust::log_error!("brave-rust failed to start: {err}");
+        setup::report_failed_start(&err);
         std::process::exit(1);
     }
 }

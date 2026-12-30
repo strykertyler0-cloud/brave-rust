@@ -17,6 +17,7 @@ pub mod net;
 pub mod passwords;
 pub mod profiles;
 pub mod settings;
+pub mod setup;
 pub mod shields;
 pub mod shortcuts;
 pub mod storage;

@@ -439,7 +439,7 @@
     const el = $('ntp-wallpaper');
     $('ntp').classList.toggle('wallpaper', picture);
     $('ntp').style.colorScheme = plain ? (isDark(n.color) ? 'dark' : 'light') : '';
-    $('ntp').classList.toggle('coloured', plain);
+    $('ntp').classList.toggle('colored', plain);
     el.className = `ntp-wallpaper${picture && scene ? ` wp-${preset}` : ''}`;
     el.style.backgroundColor = plain ? n.color : '';
     const dim = (S.settings.wallpaper_dim || 0) / 100;
