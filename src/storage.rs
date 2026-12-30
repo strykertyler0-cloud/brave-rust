@@ -164,6 +164,11 @@ impl Storage {
         let found: i64 = self
             .conn
             .pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if found >= SCHEMA_VERSION {
+            return Ok(());
+        }
+        // All of it or nothing, even if the power goes.
+        let change = self.conn.unchecked_transaction()?;
         if found < 6 {
             // Before 0.6 only the last visit to a page was kept.
             self.conn.execute(
@@ -191,11 +196,8 @@ impl Storage {
                  DROP INDEX IF EXISTS idx_shields_disabled;",
             )?;
         }
-        if found < SCHEMA_VERSION {
-            self.conn
-                .pragma_update(None, "user_version", SCHEMA_VERSION)?;
-        }
-        Ok(())
+        self.conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        change.commit()
     }
 
     // -------------------------------------------------------------------------

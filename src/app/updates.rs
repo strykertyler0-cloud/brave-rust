@@ -7,6 +7,7 @@ use crate::updates::{self, Release, State};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Starting the browser is busy enough without this.
 const FIRST_LOOK: Duration = Duration::from_secs(15);
+const FIRST_COPY: Duration = Duration::from_secs(60);
 const LOOK_AGAIN: Duration = Duration::from_secs(60 * 60);
 /// GitHub is asked at most this often, however often the browser starts.
 const CHECK_EVERY: i64 = 12 * 60 * 60;
@@ -19,6 +20,8 @@ pub struct Updates {
     checked_at: i64,
     received: u64,
     message: String,
+    /// A version that did not start on this PC.
+    refused: String,
     is_scheduled: bool,
 }
 
@@ -39,9 +42,12 @@ impl BrowserApp {
         let load = move || {
             icons.tidy();
             let state = State::load(&root);
-            if state.last_run != VERSION {
-                State { last_run: VERSION.to_string(), ..state.clone() }.save(&root);
+            let is_untold = !state.refused.is_empty() && !state.refusal_told;
+            if state.last_run != VERSION || is_untold {
+                State { last_run: VERSION.to_string(), refusal_told: true, ..state.clone() }.save(&root);
             }
+            // This one is on screen, so it works.
+            crate::setup::trial::passed();
             updates::tidy(&root);
             // The version before this one may still have been closing at first.
             crate::setup::tidy();
@@ -50,11 +56,23 @@ impl BrowserApp {
         self.work(load, |app, state| {
             app.updates.checked_at = state.checked_at;
             app.push_update_status();
+            if !state.refused.is_empty() && !state.refusal_told {
+                let message = format!("Version {} did not start, so you have {VERSION} again", state.refused);
+                app.emit_to_all(&UiEvent::Toast { message });
+            }
+            app.updates.refused.clone_from(&state.refused);
             if updates::is_newer(VERSION, &state.last_run) {
                 app.emit_to_all(&UiEvent::Updated { version: VERSION.to_string() });
             }
         });
         self.after(FIRST_LOOK, Self::look_for_updates);
+        self.after(FIRST_COPY, Self::keep_data_safe);
+    }
+
+    fn keep_data_safe(&mut self) {
+        self.after(LOOK_AGAIN, Self::keep_data_safe);
+        let db = self.config.db_path();
+        self.work(move || safety::keep_copy(&db), |_, ()| {});
     }
 
     /// Quietly, and only as often as is polite.
@@ -117,7 +135,8 @@ impl BrowserApp {
         let is_new = newer.is_some();
         self.updates.release = newer;
         self.set_update_stage(if is_new { UpdateStage::Available } else { UpdateStage::Current });
-        if is_new && !asked && self.settings.auto_update {
+        let was_refused = is_new && self.updates.release.as_ref().is_some_and(|r| r.version == self.updates.refused);
+        if is_new && !asked && !was_refused && self.settings.auto_update {
             self.install_update();
         }
     }

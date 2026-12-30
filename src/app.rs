@@ -33,7 +33,8 @@ use crate::types::{
 use crate::webview::{
     self, Appearance, ChildWebView, Crash, PageEvent, PageTheme, WebViewProfilePool, ZOrder,
 };
-use crate::{engine_prefs, log_error, log_info, setup, shortcuts, ui};
+use crate::safety::{self, Repair};
+use crate::{engine_prefs, log_error, log_info, setup, shortcuts, ui, updates as releases};
 
 mod downloads;
 mod extensions;
@@ -287,6 +288,8 @@ struct BrowserApp {
     /// Names of the former profiles that this start brought over.
     is_first_start: bool,
     merged: Vec<String>,
+    /// The user has to hear about it.
+    repair: Option<Repair>,
     config: AppConfig,
     storage: Storage,
     shields: ShieldsEngine,
@@ -354,6 +357,7 @@ impl BrowserApp {
         Prepared {
             storage,
             is_first_start,
+            repair,
             merged,
             settings,
             mut pool,
@@ -383,6 +387,7 @@ impl BrowserApp {
             stats: storage.get_stats().unwrap_or_default(),
             is_first_start,
             merged,
+            repair,
             lists: shields_ui::Lists::default(),
             keeps_lists: false,
             // Those of a browser that was closed with the site still open.
@@ -736,6 +741,7 @@ impl BrowserApp {
             if history {
                 self.stored(self.storage.clear_history(None));
                 self.icons.forget(None);
+                safety::forget_damaged(&self.config.db_path());
                 self.forget_sessions();
             }
             if let Some(win) = self.windows.get_mut(&window_id) {
@@ -1449,10 +1455,12 @@ impl BrowserApp {
             } => self.add_password(window_id, &url, username, &password),
             C::DeletePassword { id } => {
                 self.stored(self.storage.delete_login(id));
+                safety::forget_copy(&self.config.db_path());
                 self.push_passwords();
             }
             C::DeleteAllPasswords => {
                 self.stored(self.storage.delete_all_logins());
+                safety::forget_copy(&self.config.db_path());
                 self.push_passwords();
             }
             C::RevealPassword { id } => {
@@ -1477,6 +1485,7 @@ impl BrowserApp {
                     app.end_sketch(window_id);
                     // After the word about the new version.
                     app.after(Duration::from_secs(4), move |app| app.announce_merge(window_id));
+                    app.after(Duration::from_secs(1), move |app| app.announce_repair(window_id));
                     if !std::mem::replace(&mut app.keeps_lists, true) {
                         app.keep_lists_fresh();
                         app.watch_foreground();
@@ -1592,6 +1601,7 @@ impl BrowserApp {
 /// What the browser needs before it can show a window.
 struct Prepared {
     storage: Storage,
+    repair: Option<Repair>,
     is_first_start: bool,
     merged: Vec<String>,
     settings: AppSettings,
@@ -1603,7 +1613,7 @@ struct Prepared {
 /// longer than all else, so they run while the window is being made.
 fn prepare(config: &AppConfig) -> Result<Prepared, String> {
     let is_first_start = !config.db_path().exists();
-    let storage = Storage::open(&config.db_path())
+    let (storage, repair) = safety::open(&config.db_path())
         .map_err(|e| format!("failed to open SQLite database: {e}"))?;
     let merged = crate::former::merge(&config.data_dir, &storage);
     let mut settings = storage.get_settings().unwrap_or_else(|e| {
@@ -1616,7 +1626,8 @@ fn prepare(config: &AppConfig) -> Result<Prepared, String> {
     }
     Ok(Prepared {
         storage,
-        is_first_start,
+        is_first_start: is_first_start || repair == Some(Repair::Empty),
+        repair,
         merged,
         settings,
         pool: WebViewProfilePool::start(config.webview_data_dir()),
@@ -1644,6 +1655,12 @@ pub fn run(config: AppConfig) -> Result<(), String> {
         .map_err(|e| format!("failed to initialize data directory: {e}"))?;
     crate::logging::init(&config.data_dir);
     log_info!("version {} starting", env!("CARGO_PKG_VERSION"));
+    // Without an engine no version starts, whichever it is.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if !webview::engine_version().is_empty() && setup::trial::begin(&args) {
+        releases::refuse(&config.data_dir, env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
 
     let prepared = prepare(&config)?;
     let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();

@@ -20,6 +20,7 @@ mod net;
 mod notes;
 mod passwords;
 mod settings;
+mod safety;
 pub mod setup;
 mod shields;
 mod shortcuts;

@@ -42,6 +42,7 @@ use crate::config::AppConfig;
 use crate::former;
 use crate::{instance, webview};
 
+pub mod trial;
 mod window;
 
 const NAME: &str = "Brave Rust";
@@ -296,33 +297,12 @@ fn copy_program(places: &Places) -> io::Result<()> {
     std::fs::create_dir_all(&places.folder)?;
     remove_old_versions(&places.folder);
     if source != places.exe {
-        replace_program(&source, &places.exe)?;
+        trial::replace_program(&source, &places.exe)?;
         let loader = source.with_file_name(LOADER);
         if loader.exists() {
             // In use by a running copy, which then has the right one already.
             let _ = std::fs::copy(loader, places.folder.join(LOADER));
         }
-    }
-    Ok(())
-}
-
-/// Copy the program `source` to `target`. A running copy cannot be overwritten, but it
-/// can be moved aside, so nobody's windows have to be closed.
-fn replace_program(source: &Path, target: &Path) -> io::Result<()> {
-    let fresh = target.with_file_name("brave-rust.new.exe");
-    std::fs::copy(source, &fresh).inspect_err(|_| drop(std::fs::remove_file(&fresh)))?;
-    if target.exists() {
-        let aside = target.with_file_name(format!("brave-rust.{}.old.exe", std::process::id()));
-        // Left by an earlier update in the same run.
-        let _ = std::fs::remove_file(&aside);
-        std::fs::rename(target, &aside)?;
-        if let Err(e) = std::fs::rename(&fresh, target) {
-            let _ = std::fs::rename(&aside, target);
-            return Err(e);
-        }
-        let _ = std::fs::remove_file(aside);
-    } else {
-        std::fs::rename(&fresh, target)?;
     }
     Ok(())
 }
@@ -339,7 +319,7 @@ pub fn update_from(package: &Path) -> Result<(), String> {
             Err(e) => Err(format!("The installer could not be started: {e}")),
         };
     }
-    replace_program(package, &own).map_err(|e| match e.kind() {
+    trial::replace_program(package, &own).map_err(|e| match e.kind() {
         io::ErrorKind::PermissionDenied => {
             "Windows does not allow changing files in the folder of this copy".to_string()
         }
@@ -375,6 +355,7 @@ pub fn load_system_libraries_only() {
 pub fn tidy() {
     if let Some(folder) = std::env::current_exe().ok().as_deref().and_then(Path::parent) {
         remove_old_versions(folder);
+        trial::clear(folder);
     }
 }
 
@@ -414,7 +395,9 @@ fn uninstall(with_data: bool, on_step: &dyn Fn(Step)) -> Result<(), String> {
     on_step(Step::Prepare);
     end_waiting_browsers();
     let still_open = || Err("Close all windows of Brave Rust first, then try again.".to_string());
-    if is_running(&places.exe) || old_versions(&places.folder).iter().any(|p| is_running(p)) {
+    let mut others = old_versions(&places.folder);
+    others.push(trial::previous(&places.folder));
+    if is_running(&places.exe) || others.iter().any(|p| is_running(p)) {
         return still_open();
     }
     let data = AppConfig::with_portable(false);
@@ -435,6 +418,9 @@ fn uninstall(with_data: bool, on_step: &dyn Fn(Step)) -> Result<(), String> {
     associations_changed();
     on_step(Step::Program);
     remove_old_versions(&places.folder);
+    for file in trial::files(&places.folder) {
+        let _ = std::fs::remove_file(file);
+    }
     remove_program(&places);
     on_step(Step::Finish);
     if with_data && data.data_dir.exists() {

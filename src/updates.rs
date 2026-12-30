@@ -19,6 +19,7 @@ const MAX_ANSWER: u64 = 2 * 1024 * 1024;
 const MAX_PACKAGE: u64 = 200 * 1024 * 1024;
 const ASK_TIMEOUT: Duration = Duration::from_secs(20);
 const FETCH_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const RETRY_AFTER: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(10), Duration::from_secs(30)];
 const STATE_FILE: &str = "updates.json";
 const FOLDER: &str = "updates";
 
@@ -44,6 +45,10 @@ pub struct State {
     pub installed: String,
     /// The version that ran last, to notice that this one is new.
     pub last_run: String,
+    /// A version that did not start here. It is not fetched again unasked.
+    pub refused: String,
+    /// The user knows about that.
+    pub refusal_told: bool,
 }
 
 impl State {
@@ -58,6 +63,12 @@ impl State {
             crate::log_error!("the state of updates could not be saved: {e}");
         }
     }
+}
+
+/// `version` did not start, and the one before is back.
+pub fn refuse(root: &Path, version: &str) {
+    let refused = version.to_string();
+    State { refused, refusal_told: false, installed: String::new(), ..State::load(root) }.save(root);
 }
 
 /// `true` when `version` comes after `other`. Anything that is not a plain version
@@ -100,7 +111,7 @@ fn read_release(answer: &Value, files: &str) -> Option<Release> {
 /// Fetch the installer of `release` and put it in place of the running program, which
 /// goes on as it is until it ends. `on_progress` gets the bytes received so far.
 pub fn install(release: &Release, root: &Path, on_progress: &dyn Fn(u64)) -> Result<(), String> {
-    let package = net::get_with(&release.url, release.size, FETCH_TIMEOUT, on_progress)?;
+    let package = fetch(release, on_progress)?;
     let hash: String = crate::webview::sha256(&package).iter().map(|b| format!("{b:02x}")).collect();
     if package.len() as u64 != release.size || hash != release.sha256 {
         return Err("The download does not match what GitHub announced, so it was not used".to_string());
@@ -113,6 +124,21 @@ pub fn install(release: &Release, root: &Path, on_progress: &dyn Fn(u64)) -> Res
         .and_then(|()| setup::update_from(&file));
     let _ = fs::remove_dir_all(&folder);
     result
+}
+
+/// A connection that breaks off for a moment does not end the update.
+fn fetch(release: &Release, on_progress: &dyn Fn(u64)) -> Result<Vec<u8>, String> {
+    let mut waits = RETRY_AFTER.iter();
+    loop {
+        match (net::get_with(&release.url, release.size, FETCH_TIMEOUT, on_progress), waits.next()) {
+            (Ok(package), _) => return Ok(package),
+            (Err(e), None) => return Err(e),
+            (Err(e), Some(wait)) => {
+                crate::log_info!("the update is fetched again: {e}");
+                std::thread::sleep(*wait);
+            }
+        }
+    }
 }
 
 /// What an update that was cut short may have left.

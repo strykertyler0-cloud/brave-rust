@@ -25,6 +25,12 @@ impl BrowserApp {
         }
     }
 
+    pub(super) fn announce_repair(&mut self, window_id: WindowId) {
+        if let Some(repair) = self.repair.take() {
+            self.say(window_id, repair.message());
+        }
+    }
+
     pub(super) fn push_former_profiles(&self) {
         let root = self.config.data_dir.clone();
         let merged = self.storage.merged_profiles().unwrap_or_default();

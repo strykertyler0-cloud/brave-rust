@@ -165,6 +165,7 @@ impl BrowserApp {
             is_history_gone = self.stored(self.storage.clear_history(since));
             is_history_gone &= self.forget_sessions();
             self.icons.forget(since);
+            safety::forget_damaged(&self.config.db_path());
             self.history_changed();
         }
         let chosen = [(history, "history"), (cache, "cache"), (cookies, "cookies")];
