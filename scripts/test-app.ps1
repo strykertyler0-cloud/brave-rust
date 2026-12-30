@@ -149,6 +149,8 @@ try {
                 $failed += $test.Name
                 $lines | ForEach-Object { Write-Host "    $_" }
                 if ($late) { Write-Host "    It took longer than $SecondsEach seconds." }
+                # Shown on the page of the run, where everybody can read it.
+                if ($env:GITHUB_ACTIONS) { Write-Host "::error title=$name::$(@($lines -notmatch "^  ok " | Select-Object -First 40) -join "%0A")" }
             }
         }
         Start-Sleep -Milliseconds 250

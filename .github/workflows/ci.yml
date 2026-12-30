@@ -63,13 +63,7 @@ jobs:
 
       - name: Use the browser itself, in ten areas
         shell: pwsh
-        run: |
-          ./scripts/test-app.ps1 target/release/brave-rust.exe -SecondsEach 420 *>&1 | Tee-Object app.txt
-          if ($LASTEXITCODE) {
-            $lines = @(Get-Content app.txt | Where-Object { $_ -notmatch "^      ok" } | Select-Object -First 60)
-            Write-Host "::error title=Browser::$($lines -join "%0A")"
-            exit 1
-          }
+        run: ./scripts/test-app.ps1 target/release/brave-rust.exe -SecondsEach 420
 
       - name: Report release binary size
         shell: pwsh
