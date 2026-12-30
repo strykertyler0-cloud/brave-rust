@@ -313,6 +313,10 @@ impl BrowserApp {
                 self.download_progressed(progress);
                 return;
             }
+            PageEvent::DownloadContinues(id) => {
+                self.download_continues(id);
+                return;
+            }
             event if self.downloads.is_fetcher(tab_id) => {
                 self.fetcher_reported(tab_id, event);
                 return;
@@ -453,7 +457,7 @@ impl BrowserApp {
             PageEvent::PermissionAsked { id, origin, kind } => {
                 self.permission_asked(window_id, tab_id, id, origin, kind);
             }
-            PageEvent::DownloadProgress(_) => {}
+            PageEvent::DownloadProgress(_) | PageEvent::DownloadContinues(_) => {}
         }
     }
 

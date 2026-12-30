@@ -8,7 +8,8 @@ mod security;
 mod windows;
 
 pub use downloads::{
-    begin_download, control_download, refuse_download, release_download, set_last_download_id,
+    begin_download, control_download, refuse_download, release_download, saved_at,
+    set_last_download_id,
     DownloadControl, DownloadOffer, DownloadProgress, EngineState,
 };
 pub use extensions::{EngineExtension, ExtensionChange};
@@ -355,6 +356,8 @@ pub enum PageEvent {
     Shortcut(BrowserShortcut),
     DownloadOffered(DownloadOffer),
     DownloadProgress(DownloadProgress),
+    /// The engine carries on with a download after an interruption.
+    DownloadContinues(u64),
     PermissionAsked {
         id: u64,
         origin: String,

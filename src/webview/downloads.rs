@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -46,10 +46,18 @@ pub struct DownloadProgress {
 
 type Report = Rc<dyn Fn(PageEvent)>;
 
+type Waiting = (ICoreWebView2DownloadStartingEventArgs, ICoreWebView2Deferral);
+
 struct Transfer {
     op: ICoreWebView2DownloadOperation,
-    waiting: Option<(ICoreWebView2DownloadStartingEventArgs, ICoreWebView2Deferral)>,
+    /// Its objects from before an interruption. Without them the engine reports
+    /// nothing more about the download.
+    _before: Vec<ICoreWebView2DownloadOperation>,
+    waiting: Option<Waiting>,
     report: Report,
+    url: String,
+    /// Where it is being saved, once it has started.
+    path: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -68,6 +76,13 @@ pub fn set_last_download_id(id: u64) {
     TRANSFERS.with_borrow_mut(|t| t.last_id = t.last_id.max(id));
 }
 
+/// The engine carries on by itself after a lost connection, and announces that as if
+/// it were another download.
+unsafe fn was_interrupted(op: &ICoreWebView2DownloadOperation) -> bool {
+    let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default();
+    op.InterruptReason(&mut reason).is_ok() && reason != COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NONE
+}
+
 pub(super) fn attach(webview: &WebView, report: Report) {
     let handler = DownloadStartingEventHandler::create(Box::new(move |_, args| {
         let Some(args) = args else {
@@ -81,12 +96,30 @@ pub(super) fn attach(webview: &WebView, report: Report) {
             let url = read_text(|p| op.Uri(p));
             let path = read_text(|p| args.ResultFilePath(p));
             let waiting = Some((args.clone(), args.GetDeferral()?));
+            let continued = TRANSFERS.with_borrow_mut(|t| {
+                let broken = |t: &Transfer| t.url == url && Rc::ptr_eq(&t.report, &report) && was_interrupted(&t.op);
+                let (id, transfer) = t.list.iter_mut().find(|(_, t)| broken(t))?;
+                let old = std::mem::replace(&mut transfer.op, op.clone());
+                transfer._before.push(old);
+                let before = std::mem::replace(&mut transfer.waiting, waiting.clone());
+                Some((*id, before))
+            });
+            if let Some((id, before)) = continued {
+                if let Some((_, deferral)) = before {
+                    let _ = deferral.Complete();
+                }
+                report(PageEvent::DownloadContinues(id));
+                return Ok(());
+            }
             let id = TRANSFERS.with_borrow_mut(|t| {
                 t.last_id += 1;
                 let transfer = Transfer {
                     op,
+                    _before: Vec::new(),
                     waiting,
                     report: Rc::clone(&report),
+                    url: url.clone(),
+                    path: None,
                 };
                 t.list.insert(t.last_id, transfer);
                 t.last_id
@@ -111,6 +144,7 @@ pub fn begin_download(id: u64, path: &Path) -> bool {
     let taken = TRANSFERS.with_borrow_mut(|t| {
         let transfer = t.list.get_mut(&id)?;
         let (args, deferral) = transfer.waiting.take()?;
+        transfer.path = Some(path.to_path_buf());
         Some((args, deferral, transfer.op.clone(), Rc::clone(&transfer.report)))
     });
     let Some((args, deferral, op, report)) = taken else {
@@ -140,6 +174,11 @@ pub fn begin_download(id: u64, path: &Path) -> bool {
         let _ = deferral.Complete();
         named
     }
+}
+
+/// The file the engine writes for a download that has started.
+pub fn saved_at(id: u64) -> Option<PathBuf> {
+    TRANSFERS.with_borrow(|t| t.list.get(&id)?.path.clone())
 }
 
 /// Turn an offered download away.

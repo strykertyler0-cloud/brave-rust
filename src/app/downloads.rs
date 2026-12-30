@@ -10,6 +10,8 @@ use crate::types::{DownloadAction, DownloadItem, DownloadState};
 use crate::webview::{DownloadControl, DownloadOffer, DownloadProgress, EngineState};
 
 const MAX_KEPT: usize = 500;
+/// How long after a page load its download may still be announced.
+const OFFER_WAIT: Duration = Duration::from_millis(1500);
 
 struct Entry {
     item: DownloadItem,
@@ -254,7 +256,20 @@ impl BrowserApp {
         self.downloads_changed();
     }
 
+    pub(super) fn download_continues(&mut self, id: u64) {
+        if let Some(entry) = self.downloads.get_mut(id) {
+            entry.speed.reset();
+        }
+        if let Some(path) = webview::saved_at(id) {
+            webview::begin_download(id, &path);
+        }
+    }
+
     fn finish_download(&mut self, id: u64, state: DownloadState, note: Option<String>) {
+        if let (DownloadState::Failed, Some(file)) = (state, webview::saved_at(id)) {
+            // Half a file under its real name would pass for the whole one.
+            let _ = std::fs::remove_file(file);
+        }
         webview::release_download(id);
         let Some(entry) = self.downloads.get_mut(id) else {
             return;
@@ -448,17 +463,9 @@ impl BrowserApp {
                 self.download_offered(window_id, offer);
             }
             PageEvent::LoadFinished(_) | PageEvent::LoadFailed(_) => {
-                // A page came instead of the file.
-                if let Some(old) = fetcher.replaces.take() {
-                    let note = "The website no longer offers this file".to_string();
-                    if let Some(entry) = self.downloads.get_mut(old) {
-                        entry.item.state = DownloadState::Failed;
-                        entry.item.note = Some(note);
-                    }
-                    self.save_download(old);
-                    self.after(Duration::ZERO, |app| app.drop_idle_fetchers());
-                    self.downloads_changed();
-                }
+                // The page load also ends when it turns into a download, which is
+                // announced only after that.
+                self.after(OFFER_WAIT, move |app| app.give_up_on_retry(tab_id));
             }
             PageEvent::PlainHttp { url, secure } => {
                 // Downloads are asked about separately, so follow the address.
@@ -471,6 +478,21 @@ impl BrowserApp {
             PageEvent::PermissionAsked { id, .. } => webview::answer_permission(id, false),
             _ => {}
         }
+    }
+
+    /// A page came instead of the file.
+    fn give_up_on_retry(&mut self, tab_id: TabId) {
+        let fetcher = self.downloads.fetchers.get_mut(&tab_id);
+        let Some(old) = fetcher.and_then(|f| f.replaces.take()) else {
+            return;
+        };
+        if let Some(entry) = self.downloads.get_mut(old) {
+            entry.item.state = DownloadState::Failed;
+            entry.item.note = Some("The website no longer offers this file".to_string());
+        }
+        self.save_download(old);
+        self.drop_idle_fetchers();
+        self.downloads_changed();
     }
 
     /// The engine drops a download with the page it came from, so that page stays
