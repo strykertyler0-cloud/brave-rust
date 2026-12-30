@@ -29,19 +29,19 @@ body { display: flex; background: var(--paper); font-size: 14px; }
 .emblem svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .emblem .mark { inset: 34px; width: 140px; height: 140px; overflow: visible; filter: drop-shadow(0 14px 26px rgb(10 0 25 / 0.5)); animation: land 0.8s var(--out) backwards; }
 @keyframes land { from { transform: translateY(26px) scale(0.8); opacity: 0; } }
-.blade { transform-origin: 50px 46px; transition: transform 0.75s var(--out), opacity 0.4s ease-out; }
-.core { transform-origin: 50px 46px; transition: transform 0.6s var(--out); }
+.mark .tile { display: none; }
+.blade { transform-origin: 50px 50px; transition: transform 0.75s var(--out), opacity 0.4s ease-out; }
+.core { transform-origin: 50px 50px; transition: transform 0.6s var(--out); }
 .ring circle { fill: none; stroke: rgb(255 255 255 / 0.13); stroke-width: 3; }
 .ring #ring { stroke: #fff; stroke-dasharray: 0 100; transform: rotate(-90deg); transform-origin: center; transition: stroke-dasharray 0.6s var(--out), opacity 0.4s; }
 .ring { opacity: 0; transform: scale(0.94); transition: opacity 0.4s, transform 0.6s var(--out); }
-.tick { stroke: #9b2a86; stroke-width: 4.6; stroke-dasharray: 30; stroke-dashoffset: 30; }
-.emblem .tick { inset: 74px; width: 60px; height: 60px; top: 68px; }
+.tick { border-radius: 50%; background: #fff; stroke: #0b0b0d; stroke-width: 4.2; transform: scale(0); stroke-dasharray: 30; stroke-dashoffset: 30; }
+.emblem .tick { inset: auto 12px 12px auto; width: 46px; height: 46px; }
 /* While it works, each finished step sets one blade in place. */
 [data-state="parts"] .ring, [data-state="ready"] .ring { opacity: 1; transform: none; }
-[data-state="parts"] .blade:not(.on) { transform: rotate(-64deg) scale(0.55); opacity: 0; }
-[data-state="parts"] .core { transform: scale(0.62); }
-[data-state="ready"] .core { transform: scale(1.14); }
-[data-state="ready"] .tick { stroke-dashoffset: 0; transition: stroke-dashoffset 0.4s 0.25s ease-out; }
+[data-state="parts"] .blade:not(.on) { transform: rotate(-32deg) scale(0.6); opacity: 0; }
+[data-state="parts"] .core { transform: scale(0.86); }
+[data-state="ready"] .tick { stroke-dashoffset: 0; transform: none; transition: transform 0.45s var(--out), stroke-dashoffset 0.4s 0.25s ease-out; }
 [data-state="ready"] .mark { animation: settle 0.7s var(--out); }
 @keyframes settle { 35% { transform: scale(1.07); } }
 .stage .name { position: relative; margin-top: 10px; font: 600 24px/1.2 "Segoe UI Variable Display", "Segoe UI", sans-serif; letter-spacing: -0.02em; }
