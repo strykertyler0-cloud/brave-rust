@@ -36,6 +36,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows_core::{s, w, Interface, BOOL, HRESULT, HSTRING, PCWSTR, PWSTR};
 
 use crate::config::AppConfig;
+use crate::former;
 use crate::{instance, webview};
 
 mod window;
@@ -370,10 +371,9 @@ pub fn tidy() {
 
 /// A browser without windows that waits to be opened again is not in anybody's way.
 fn end_waiting_browsers() {
-    let profiles = AppConfig::with_portable(false).profiles();
-    let ended = |id: &str| instance::dismiss(&profiles.data_dir(id));
-    if profiles.list().iter().filter(|p| ended(&p.id)).count() > 0 {
-        // Its process is still on the way out when it has let go of the profile.
+    let folders = former::all_folders(&AppConfig::with_portable(false).data_dir);
+    if folders.iter().filter(|dir| instance::dismiss(dir)).count() > 0 {
+        // Its process is still on the way out when it has let go of the folder.
         std::thread::sleep(std::time::Duration::from_millis(300));
     }
 }
@@ -409,9 +409,7 @@ fn uninstall(with_data: bool, on_step: &dyn Fn(Step)) -> Result<(), String> {
         return still_open();
     }
     let data = AppConfig::with_portable(false);
-    let profiles = data.profiles();
-    let in_use = |id: &str| instance::is_running(&profiles.data_dir(id));
-    if with_data && profiles.list().iter().any(|p| in_use(&p.id)) {
+    if with_data && former::all_folders(&data.data_dir).iter().any(|dir| instance::is_running(dir)) {
         return still_open();
     }
 
@@ -430,8 +428,8 @@ fn uninstall(with_data: bool, on_step: &dyn Fn(Step)) -> Result<(), String> {
     remove_old_versions(&places.folder);
     remove_program(&places);
     on_step(Step::Finish);
-    if with_data && data.root_dir.exists() {
-        std::fs::remove_dir_all(&data.root_dir).map_err(|e| {
+    if with_data && data.data_dir.exists() {
+        std::fs::remove_dir_all(&data.data_dir).map_err(|e| {
             format!("The program is removed, but some of your data could not be deleted: {e}")
         })?;
     }

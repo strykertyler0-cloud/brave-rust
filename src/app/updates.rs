@@ -35,7 +35,7 @@ impl BrowserApp {
         if std::mem::replace(&mut self.updates.is_scheduled, true) {
             return;
         }
-        let root = self.config.root_dir.clone();
+        let root = self.config.data_dir.clone();
         let load = move || {
             let state = State::load(&root);
             if state.last_run != VERSION {
@@ -63,9 +63,9 @@ impl BrowserApp {
         if !is_idle || !self.settings.check_updates {
             return;
         }
-        let state = State::load(&self.config.root_dir);
+        let state = State::load(&self.config.data_dir);
         if updates::is_newer(&state.installed, VERSION) {
-            // Another profile was faster.
+            // Setup was faster.
             self.updates.release = state.release;
             self.set_update_stage(UpdateStage::Ready);
         } else if unix_now() - state.checked_at >= CHECK_EVERY {
@@ -89,7 +89,7 @@ impl BrowserApp {
         self.work(updates::latest, move |app, result| match result {
             Ok(release) => {
                 app.updates.checked_at = unix_now();
-                let root = &app.config.root_dir;
+                let root = &app.config.data_dir;
                 let state = State {
                     checked_at: app.updates.checked_at,
                     release: Some(release.clone()),
@@ -137,7 +137,7 @@ impl BrowserApp {
         }
         self.updates.received = 0;
         self.set_update_stage(UpdateStage::Downloading);
-        let (root, proxy) = (self.config.root_dir.clone(), self.proxy.clone());
+        let (root, proxy) = (self.config.data_dir.clone(), self.proxy.clone());
         let version = release.version.clone();
         let fetch = move || {
             let told = Cell::new(Instant::now());

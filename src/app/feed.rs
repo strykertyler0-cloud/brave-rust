@@ -231,7 +231,6 @@ impl BrowserApp {
             self.bookmarks_event(win),
             self.extensions_event(None),
             self.downloads_event(win.is_private),
-            self.profiles_event(),
         ]
     }
 

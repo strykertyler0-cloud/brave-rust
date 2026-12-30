@@ -180,13 +180,11 @@ pub struct ProcessResources {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProfileInfo {
-    pub id: String,
+pub struct FormerProfile {
     pub name: String,
-    pub avatar: String,
-    pub color: String,
-    pub is_current: bool,
-    pub is_running: bool,
+    /// Its data is part of the browser now.
+    pub is_merged: bool,
+    pub bytes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -482,25 +480,7 @@ pub enum IpcCommand {
     },
     ListTabResources,
 
-    // Profiles
-    ListProfiles,
-    OpenProfile {
-        id: String,
-    },
-    CreateProfile {
-        name: String,
-        avatar: String,
-        color: String,
-    },
-    UpdateProfile {
-        id: String,
-        name: String,
-        avatar: String,
-        color: String,
-    },
-    DeleteProfile {
-        id: String,
-    },
+    DeleteFormerProfiles,
     CloseOtherTabs {
         tab_id: TabId,
     },
@@ -837,8 +817,8 @@ pub enum UiEvent {
         tabs: Vec<TabResources>,
         other: Vec<ProcessResources>,
     },
-    Profiles {
-        profiles: Vec<ProfileInfo>,
+    FormerProfiles {
+        profiles: Vec<FormerProfile>,
     },
     AskPermission {
         id: u64,

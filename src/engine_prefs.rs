@@ -2,13 +2,13 @@
 //! them, so they go into the engine's own preference files before it starts, the same
 //! entries that a browser's settings page would write.
 
+use std::fs;
 use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
-use crate::profiles::write_atomically;
 use crate::types::AppSettings;
 
 const ENGINE_EXIT: Duration = Duration::from_secs(5);
@@ -120,6 +120,13 @@ fn set(map: &mut Map<String, Value>, keys: &[&str], value: &Value) -> bool {
             child.as_object_mut().is_some_and(|m| set(m, rest, value))
         }
     }
+}
+
+/// Replace `path` in one step, so a crash leaves the old file or the new one.
+fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, bytes)?;
+    fs::rename(&tmp, path)
 }
 
 #[cfg(test)]

@@ -42,7 +42,7 @@ mod logins;
 mod memory;
 mod pages;
 mod privacy;
-mod profiles;
+mod former;
 mod standby;
 mod strip;
 mod tabs;
@@ -278,6 +278,8 @@ enum FirstTab {
 }
 
 struct BrowserApp {
+    /// Names of the former profiles that this start brought over.
+    merged: Vec<String>,
     config: AppConfig,
     storage: Storage,
     shields: ShieldsEngine,
@@ -335,6 +337,7 @@ impl BrowserApp {
         config: AppConfig,
         Prepared {
             storage,
+            merged,
             settings,
             mut pool,
             shields,
@@ -361,6 +364,7 @@ impl BrowserApp {
             memory_saver: MemorySaver::from_settings(&settings),
             shared_wallpaper_file: Arc::new(RwLock::new(settings.custom_wallpaper_file.clone())),
             stats: storage.get_stats().unwrap_or_default(),
+            merged,
             previous_session: storage.get_session().unwrap_or_default(),
             fingerprint_salt: RandomState::new().build_hasher().finish(),
             engine_settings: settings.clone(),
@@ -759,7 +763,7 @@ impl BrowserApp {
         self.save_session();
         let pid = std::process::id();
         let args = ["--restore".to_string(), format!("--wait-for={pid}")];
-        match self.launch(&self.config.profile.clone(), &args) {
+        match self.launch(&args) {
             Ok(()) => self.is_done = true,
             Err(e) => {
                 log_error!("restart failed: {e}");
@@ -1226,26 +1230,7 @@ impl BrowserApp {
             C::CaptureTab { tab_id } => self.capture_tab(window_id, tab_id),
             C::ListTabResources => self.measure_tabs(window_id),
 
-            C::ListProfiles => self.push_profiles(),
-            C::OpenProfile { id } => self.open_profile(window_id, &id),
-            C::CreateProfile {
-                name,
-                avatar,
-                color,
-            } => self.create_profile(window_id, &name, &avatar, &color),
-            C::UpdateProfile {
-                id,
-                name,
-                avatar,
-                color,
-            } => {
-                let changed = self.config.profiles().update(&id, &name, &avatar, &color);
-                self.report_profile_change(window_id, changed);
-            }
-            C::DeleteProfile { id } => {
-                let changed = self.config.profiles().delete(&id);
-                self.report_profile_change(window_id, changed);
-            }
+            C::DeleteFormerProfiles => self.delete_former_profiles(window_id),
 
             C::Navigate { input } => self.navigate(window_id, &input),
             C::GoBack => self.go_through_history(window_id, true),
@@ -1403,7 +1388,7 @@ impl BrowserApp {
                 self.push_extensions(None);
                 self.push_passwords();
                 self.push_memory();
-                self.push_profiles();
+                self.push_former_profiles();
                 self.push_site_permissions(window_id);
                 self.push_update_status();
                 self.push_default_browser(window_id);
@@ -1443,7 +1428,7 @@ impl BrowserApp {
                 // The rest can wait until the window has been drawn.
                 self.after(AFTER_FIRST_PAINT, move |app| {
                     app.end_sketch(window_id);
-                    app.push_profiles();
+                    app.announce_merge(window_id);
                     app.schedule_updates();
                     app.refresh_weather(false);
                     if !app.is_private(window_id) {
@@ -1547,6 +1532,7 @@ impl BrowserApp {
 /// What the browser needs before it can show a window.
 struct Prepared {
     storage: Storage,
+    merged: Vec<String>,
     settings: AppSettings,
     pool: WebViewProfilePool,
     shields: ShieldsEngine,
@@ -1557,6 +1543,7 @@ struct Prepared {
 fn prepare(config: &AppConfig) -> Result<Prepared, String> {
     let storage = Storage::open(&config.db_path())
         .map_err(|e| format!("failed to open SQLite database: {e}"))?;
+    let merged = crate::former::merge(&config.data_dir, &storage);
     let mut settings = storage.get_settings().unwrap_or_else(|e| {
         log_error!("settings could not be read, using the defaults: {e}");
         AppSettings::default()
@@ -1567,6 +1554,7 @@ fn prepare(config: &AppConfig) -> Result<Prepared, String> {
     }
     Ok(Prepared {
         storage,
+        merged,
         settings,
         pool: WebViewProfilePool::start(config.webview_data_dir()),
         shields: ShieldsEngine::load_in_background(config.adblock_cache_path()),
@@ -1584,7 +1572,7 @@ pub fn run(config: AppConfig) -> Result<(), String> {
         }],
         urls => urls.iter().cloned().map(Request::Open).collect(),
     };
-    // One process per profile: hand over to the one that is already running.
+    // There is one process: hand over to the one that is already running.
     if config.wait_for.is_none() && instance::forward(&config.data_dir, &requests) {
         return Ok(());
     }
@@ -1606,7 +1594,6 @@ pub fn run(config: AppConfig) -> Result<(), String> {
         let _ = launches.send_event(AppEvent::Launch(request));
     });
     app.open_first_windows(&event_loop)?;
-    app.config.profiles().set_last_used(&app.config.profile);
     app.schedule_tick();
     let _ = std::thread::Builder::new()
         .name("timers".to_string())

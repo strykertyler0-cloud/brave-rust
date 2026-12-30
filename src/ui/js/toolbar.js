@@ -437,7 +437,6 @@
       ['i-puzzle', 'Extensions', () => openBuiltin('extensions')],
       ['i-up', 'Look for updates', () => { openSettings('about'); send('check_for_updates'); }],
       ...SECTIONS.map(([section, icon, label]) => [icon, `Settings: ${label}`, () => openSettings(section)]),
-      ...S.profiles.filter((p) => !p.is_current).map((p) => ['i-user', `Open profile ${p.name}`, () => send('open_profile', { id: p.id })]),
       ['i-tabs-side', vertical ? 'Move tabs to the top' : 'Move tabs to the side', () => pushSettings({ tab_layout: vertical ? 'top' : 'vertical' })],
       vertical && ['i-sidebar', S.settings.sidebar_collapsed ? 'Expand sidebar' : 'Collapse sidebar', () => pushSettings({ sidebar_collapsed: !S.settings.sidebar_collapsed }), keyOf('sidebar')],
       ['i-settings', 'Use light theme', theme('light')],

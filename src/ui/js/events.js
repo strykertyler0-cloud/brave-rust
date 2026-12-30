@@ -120,7 +120,7 @@
       renderTabsPanel();
       if (shownPages().has('settings')) made.settings.renderCosts();
     },
-    profiles(e) { S.profiles = e.profiles; renderProfiles(); },
+    former_profiles(e) { S.former = e.profiles; made.settings?.renderFormer(); },
     ask_permission: askPermission,
     permission_withdrawn: withdrawPermission,
     site_permissions(e) { S.permissions = e.entries; made.settings?.renderPermissions(); renderShields(); },

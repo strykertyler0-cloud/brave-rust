@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OptionalExtension, Result};
 
+use crate::passwords::decrypt;
 use crate::types::{
     AppSettings, AutocompleteSource, AutocompleteSuggestion, Bookmark, DownloadItem, DownloadState,
     HistoryEntry, HistoryQuery, SavedLogin, SavedSession, SessionWindow, ShieldStats, SitePermission,
@@ -13,6 +14,8 @@ use crate::types::{
 const DEFAULT_BOOKMARK_FOLDER: &str = "Bookmarks Bar";
 const SETTINGS_KEY: &str = "app_settings";
 const SESSION_KEY: &str = "last_session";
+/// The former profiles whose data is in here already.
+const MERGED_KEY: &str = "merged_profiles";
 /// Raise this together with a step in `migrate` when a table's columns change.
 const SCHEMA_VERSION: i64 = 6;
 /// The local day a time belongs to, such as 20261230.
@@ -903,6 +906,105 @@ impl Storage {
     pub fn clear_session(&self) -> Result<()> {
         self.conn
             .execute("DELETE FROM settings WHERE key = ?1", params![SESSION_KEY])?;
+        Ok(())
+    }
+
+    // -------------------------------------------------------------------------
+    // Former profiles
+    // -------------------------------------------------------------------------
+
+    pub fn merged_profiles(&self) -> Result<Vec<String>> {
+        let raw: Option<String> = self
+            .conn
+            .query_row("SELECT value FROM settings WHERE key = ?1", [MERGED_KEY], |row| row.get(0))
+            .optional()?;
+        Ok(raw.and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default())
+    }
+
+    /// Add what the database at `path` holds, all of it or nothing. What is here
+    /// already wins, and nothing that was allowed over there is allowed here.
+    pub fn merge_from(&self, path: &Path, id: &str, name: &str, extensions: &[String]) -> Result<()> {
+        self.conn.execute("ATTACH DATABASE ?1 AS old", [path.to_string_lossy()])?;
+        let result = self.copy_attached(id, name, extensions);
+        let detached = self.conn.execute_batch("DETACH DATABASE old");
+        result.and(detached)
+    }
+
+    fn copy_attached(&self, id: &str, name: &str, extensions: &[String]) -> Result<()> {
+        let mut merged = self.merged_profiles()?;
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute_batch(
+            "INSERT OR IGNORE INTO main.bookmarks (title, url, folder, created_at)
+                SELECT title, url, folder, created_at FROM old.bookmarks ORDER BY id;
+             INSERT INTO main.history (title, url, visit_count, last_visited_at)
+                SELECT title, url, visit_count, last_visited_at FROM old.history WHERE true
+                ON CONFLICT (url) DO UPDATE SET
+                    visit_count = visit_count + excluded.visit_count,
+                    last_visited_at = max(last_visited_at, excluded.last_visited_at);
+             INSERT INTO main.visits (page, day, visited_at)
+                SELECT here.id, v.day, v.visited_at FROM old.visits v
+                JOIN old.history there ON there.id = v.page
+                JOIN main.history here ON here.url = there.url WHERE true
+                ON CONFLICT (page, day) DO UPDATE SET visited_at = max(visited_at, excluded.visited_at);
+             INSERT OR IGNORE INTO main.password_never SELECT origin FROM old.password_never;
+             INSERT OR IGNORE INTO main.site_permissions (origin, kind, allowed)
+                SELECT origin, kind, 0 FROM old.site_permissions WHERE allowed = 0;
+             INSERT INTO main.downloads (id, url, path, received, total, state, note, added_at)
+                SELECT (SELECT coalesce(max(id), 0) FROM main.downloads) + row_number() OVER (ORDER BY id),
+                    url, path, received, total, state, note, added_at FROM old.downloads;
+             INSERT INTO main.saved_sessions (name, data, created_at)
+                SELECT name, data, created_at FROM old.saved_sessions ORDER BY id;
+             UPDATE main.stats SET
+                total_blocked = total_blocked + (SELECT total_blocked FROM old.stats WHERE id = 1),
+                ads_blocked = ads_blocked + (SELECT ads_blocked FROM old.stats WHERE id = 1),
+                trackers_blocked = trackers_blocked + (SELECT trackers_blocked FROM old.stats WHERE id = 1),
+                https_upgrades = https_upgrades + (SELECT https_upgrades FROM old.stats WHERE id = 1)
+                WHERE id = 1;",
+        )?;
+        tx.execute(
+            "INSERT INTO main.saved_sessions (name, data, created_at)
+                SELECT ?1, value, unixepoch() FROM old.settings WHERE key = ?2 AND value LIKE '[{%}]'",
+            params![format!("Last open in {name}"), SESSION_KEY],
+        )?;
+        for path in extensions {
+            tx.execute(
+                "INSERT OR IGNORE INTO main.unpacked_extensions (path, enabled, added_at)
+                 VALUES (?1, 0, unixepoch())",
+                [path],
+            )?;
+        }
+        Self::copy_logins(&tx, name)?;
+        merged.push(id.to_string());
+        tx.execute(
+            "INSERT OR REPLACE INTO main.settings (key, value) VALUES (?1, ?2)",
+            params![MERGED_KEY, serde_json::to_string(&merged).unwrap_or_default()],
+        )?;
+        tx.commit()
+    }
+
+    /// A second password for the same user of a site is kept, marked with where it
+    /// comes from.
+    fn copy_logins(tx: &Connection, name: &str) -> Result<()> {
+        let rows: Vec<(String, String, Vec<u8>, i64)> = tx
+            .prepare("SELECT origin, username, sealed, updated_at FROM old.passwords ORDER BY id")?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?
+            .collect::<Result<_>>()?;
+        for (origin, username, sealed, at) in rows {
+            let here: Option<Vec<u8>> = tx
+                .prepare_cached("SELECT sealed FROM main.passwords WHERE origin = ?1 AND username = ?2")?
+                .query_row(params![origin, username], |row| row.get(0))
+                .optional()?;
+            let username = match here {
+                None => username,
+                Some(here) if decrypt(&here) == decrypt(&sealed) => continue,
+                Some(_) => format!("{username} ({name})").trim_start().to_string(),
+            };
+            tx.prepare_cached(
+                "INSERT OR IGNORE INTO main.passwords (origin, username, sealed, updated_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )?
+            .execute(params![origin, username, sealed, at])?;
+        }
         Ok(())
     }
 

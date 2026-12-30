@@ -12,7 +12,7 @@
       ['data', 'i-trash', 'Browsing data'], ['passwords', 'i-key', 'Passwords'],
     ]],
     ['This browser', [
-      ['profiles', 'i-user', 'Profiles'], ['downloads', 'i-download', 'Downloads'], ['performance', 'i-gauge', 'Performance'], ['about', 'i-info', 'About and updates'],
+      ['downloads', 'i-download', 'Downloads'], ['performance', 'i-gauge', 'Performance'], ['about', 'i-info', 'About and updates'],
     ]],
   ];
   const SECTIONS = SETTINGS_NAV.flatMap(([, list]) => list);
@@ -171,7 +171,6 @@
     // Overview: what is worth knowing, each with the way to change it
     function renderOverview() {
       const news = updateNews();
-      const profile = S.profiles.find((p) => p.is_current);
       const count = S.passwords.length;
       const rows = [
         ['i-info', news.title, news.text, 'about'],
@@ -179,11 +178,10 @@
         ['i-shield', S.settings.shields_enabled_default ? 'Shields are up' : 'Shields are off', `${plural(S.stats.total_blocked, 'ad or tracker', 'ads and trackers')} blocked so far`, 'privacy'],
         ['i-key', count ? `${plural(count, 'saved password', 'saved passwords')}` : 'No saved passwords', count ? 'Encrypted with your Windows account' : 'You can import them from Brave', 'passwords'],
         ['i-gauge', S.memory ? `${megabytes(S.memory.total_private_mb)} of memory in use` : 'Memory', S.memory ? `${plural(S.memory.active_tabs, 'tab', 'tabs')} awake, ${number(S.memory.suspended_tabs + S.memory.unloaded_tabs)} asleep` : '', 'performance'],
-        profile && [avatarOf(profile), `Profile: ${profile.name}`, S.profiles.length > 1 ? `One of ${S.profiles.length} profiles` : 'You can add more, to keep things apart', 'profiles'],
       ].filter(Boolean);
       $('overview-list').replaceChildren(...rows.map(([icon, title, text, section]) => h('li', null,
         h('button', { class: 'entry', type: 'button', onclick: () => goTo(section) },
-          icon instanceof Node ? icon : h('span', { class: 'icon' }, svg(icon)),
+          h('span', { class: 'icon' }, svg(icon)),
           h('span', { class: 'text' }, h('span', null, title), h('small', null, text)), svg('i-next')))));
     }
 
@@ -473,49 +471,19 @@
       $('import-done').hidden = false;
     }
 
-    // Profiles
-    function renderProfileList() {
-      $('profiles-list').replaceChildren(...S.profiles.map((p) => h('li', null,
-        h('span', { class: 'entry' }, avatarOf(p), h('span', { class: 'text' }, h('span', null, p.name), h('small', null, profileState(p)))),
-        !p.is_current && textButton('Open', () => send('open_profile', { id: p.id })),
-        iconButton('i-edit', `Change ${p.name}`, () => editProfile(p)))));
-      renderOverview();
+    // What is left of the profiles that earlier versions had
+    function renderFormer() {
+      const done = S.former.filter((p) => p.is_merged);
+      const open = S.former.filter((p) => !p.is_merged);
+      $('former-card').hidden = !S.former.length;
+      const names = (list) => list.map((p) => p.name).join(', ');
+      setText($('former-text'), [
+        done.length && `${names(done)}: everything is part of this browser now. The old folders take ${bytes(done.reduce((sum, p) => sum + p.bytes, 0))}.`,
+        open.length && `${names(open)}: still to be brought over, at the next start.`,
+      ].filter(Boolean).join(' '));
+      $('btn-former-delete').hidden = !done.length;
     }
-    $('btn-profile-add').onclick = () => editProfile(null);
-
-    let editing = { id: null, avatar: 'letter', color: 'iris' };
-    function editProfile(p) {
-      const unused = Object.keys(COLORS).find((c) => !S.profiles.some((x) => x.color === c)) || 'iris';
-      editing = p ? { id: p.id, avatar: p.avatar, color: p.color } : { id: null, avatar: 'letter', color: unused };
-      setText($('profile-title'), p ? 'Change profile' : 'Add a profile');
-      setText($('profile-save'), p ? 'Save' : 'Add and open');
-      $('profile-hint').hidden = !!p;
-      $('profile-name').value = p?.name || '';
-      // The first profile holds everything from before there were profiles.
-      $('profile-delete').hidden = !p || p.is_current || p.id === 'default';
-      $('profile-delete').disabled = !!p?.is_running;
-      $('profile-delete').title = p?.is_running ? 'Close its windows first' : '';
-      colorPicker($('profile-colors'), editing.color, (color) => { editing.color = color; renderAvatars(); });
-      renderAvatars();
-      showDialog($('profile-dialog'), $('profile-name'));
-    }
-    function renderAvatars() {
-      const name = $('profile-name').value.trim();
-      $('profile-avatars').replaceChildren(...Object.entries(AVATARS).map(([avatar, label]) => h('button', {
-        type: 'button', role: 'radio', 'aria-checked': avatar === editing.avatar, title: label, 'aria-label': label,
-        onclick: () => { editing.avatar = avatar; renderAvatars(); },
-      }, avatarOf({ name, avatar, color: editing.color }))));
-    }
-    $('profile-name').addEventListener('input', renderAvatars);
-    $('profile-cancel').onclick = () => $('profile-dialog').close();
-    confirmTwice($('profile-delete'), 'Delete with all its data?', () => { $('profile-dialog').close(); send('delete_profile', { id: editing.id }); });
-    $('profile-form').onsubmit = (e) => {
-      const name = $('profile-name').value.trim();
-      if (!name) { e.preventDefault(); $('profile-name').focus(); return; }
-      const args = { name, avatar: editing.avatar, color: editing.color };
-      if (editing.id == null) send('create_profile', args);
-      else send('update_profile', { id: editing.id, ...args });
-    };
+    confirmTwice($('btn-former-delete'), 'Delete them for good?', () => send('delete_former_profiles'));
 
     // One section at a time, or everything that matches while searching.
     const blocks = all('.block', $('settings-body'));
@@ -591,7 +559,7 @@
         renderControls();
         renderPasswords();
         renderPermissions();
-        renderProfileList();
+        renderFormer();
         renderUpdate();
         renderDefault();
         send('settings_ready');
@@ -605,7 +573,7 @@
         found?.clear();
         watchResources();
       },
-      render, renderControls: renderOwnControls, renderOverview, renderPasswords, renderPermissions, renderProfileList, renderUpdate, renderDefault,
+      render, renderControls: renderOwnControls, renderOverview, renderPasswords, renderPermissions, renderFormer, renderUpdate, renderDefault,
       renderCosts, showMemory, showImport, showsCosts,
     };
   };

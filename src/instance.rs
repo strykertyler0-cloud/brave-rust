@@ -1,5 +1,5 @@
-//! One running browser per profile. Starting it again hands the request to the
-//! running one over a loopback socket, guarded by a token in the profile folder.
+//! One running browser per data folder. Starting it again hands the request to the
+//! running one over a loopback socket, guarded by a token in that folder.
 
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};

@@ -428,7 +428,7 @@ kbd { font: inherit; font-size: 12px; color: var(--muted); }
 .dialog h2 { font-size: 16px; }
 .dialog label { display: grid; gap: 4px; }
 
-/* One name for each color people can choose: accent, group, profile. */
+/* One name for each color people can choose: accent, group. */
 [data-color] { --c: var(--accent); --on-c: light-dark(#ffffff, #17171f); }
 [data-color="iris"] { --c: light-dark(#4550d6, #a3a8ff); }
 [data-color="oxide"] { --c: light-dark(#b0401a, #f0794c); }
@@ -523,7 +523,7 @@ kbd { font: inherit; font-size: 12px; color: var(--muted); }
 #install-icon .icon.letter { font-size: 16px; }
 .toast button { flex: none; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 
-/* Extensions and profiles */
+/* Extensions */
 .extension-buttons { display: flex; gap: 2px; }
 .extension-buttons:empty { display: none; }
 .tool .icon { width: 18px; height: 18px; }
@@ -538,14 +538,6 @@ kbd { font: inherit; font-size: 12px; color: var(--muted); }
 .extension .row { margin: 4px 0 0 -12px; flex-wrap: wrap; }
 .extension summary { width: fit-content; color: var(--muted); border-radius: 4px; }
 .extension summary:hover { color: var(--text); }
-.avatar { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--c); color: var(--on-c); font-size: 14px; font-weight: 600; }
-.avatar.small { width: 22px; height: 22px; font-size: 12px; }
-.avatar.small svg { width: 14px; height: 14px; }
-.avatars { display: grid; grid-template-columns: repeat(9, 1fr); }
-.avatars button { justify-self: center; border-radius: 50%; }
-.avatars [aria-checked="true"] { box-shadow: 0 0 0 2px var(--raised), 0 0 0 4px var(--text); }
-.dialog.wide { width: 420px; }
-.dialog .swatches { padding: 2px 6px; }
 .dialog .delete { margin-right: auto; color: var(--danger); }
 
 /* Settings */

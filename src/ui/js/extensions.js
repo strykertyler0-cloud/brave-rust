@@ -238,27 +238,3 @@
     };
   };
 
-  // ---------------------------------------------------------------- profiles
-
-  const AVATARS = { letter: 'Initial', home: 'Home', work: 'Work', study: 'Study', game: 'Games', music: 'Music', code: 'Code', travel: 'Travel', shop: 'Shopping' };
-  const avatarOf = (p, cls = '') => h('span', { class: `avatar ${cls}`, 'data-color': p.color, 'aria-hidden': 'true' },
-    p.avatar === 'letter' ? ([...(p.name || '?')][0] || '?').toUpperCase() : svg(`i-${p.avatar}`));
-
-  const profileState = (p) => (p.is_current ? 'This window' : p.is_running ? 'Open' : 'Closed');
-  function renderProfiles() {
-    const current = S.profiles.find((p) => p.is_current);
-    $('btn-profile').hidden = S.isPrivate || !current;
-    if (current) {
-      $('btn-profile').replaceChildren(avatarOf(current, 'small'));
-      $('btn-profile').title = `Profile: ${current.name}`;
-      $('btn-profile').setAttribute('aria-label', $('btn-profile').title);
-    }
-    $('profiles-switch').replaceChildren(...S.profiles.map((p) => h('li', null, h('button', {
-      class: 'entry', type: 'button', 'aria-current': p.is_current ? 'true' : null,
-      onclick: () => { closePop('profiles'); if (!p.is_current) send('open_profile', { id: p.id }); },
-    }, avatarOf(p), h('span', { class: 'text' }, h('span', null, p.name), h('small', null, profileState(p)))))));
-    made.settings?.renderProfileList();
-  }
-  $('btn-profile').onclick = () => { if (pops.profiles.hidden) send('list_profiles'); togglePop('profiles'); };
-  $('profiles-manage').onclick = () => openSettings('profiles');
-

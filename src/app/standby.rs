@@ -57,7 +57,6 @@ impl BrowserApp {
         }
         win.window.set_visible(true);
         webview::bring_window_to_foreground(&win.window);
-        self.push_profiles();
         self.schedule_tick();
         Some(window_id)
     }

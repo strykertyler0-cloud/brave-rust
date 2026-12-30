@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 
 use url::{form_urlencoded, Url};
 
-use crate::profiles::{Registry, DEFAULT_ID};
 use crate::types::{SearchEngine, SearchKeyword, EXTENSIONS_URL, NEWTAB_URL, SETTINGS_URL};
 
 const APP_DIR_NAME: &str = "brave-rust";
@@ -11,11 +10,7 @@ pub const MAX_WALLPAPER_BYTES: usize = 8 * 1024 * 1024; // 8 MiB
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppConfig {
     pub portable: bool,
-    /// Folder shared by all profiles.
-    pub root_dir: PathBuf,
-    /// The current profile's own folder.
     pub data_dir: PathBuf,
-    pub profile: String,
     pub startup_urls: Vec<String>,
     pub new_private_window: bool,
     /// Bring the open tabs back, whatever the startup setting says.
@@ -37,16 +32,13 @@ impl AppConfig {
         S: AsRef<str>,
     {
         let mut portable = false;
-        let mut profile = None;
         let mut startup_urls = Vec::new();
         let mut new_private_window = false;
         let mut restore_session = false;
         let mut wait_for = None;
         for arg in args {
             let value = arg.as_ref();
-            if let Some(id) = value.strip_prefix("--profile=") {
-                profile = Some(id.to_string());
-            } else if let Some(pid) = value.strip_prefix("--wait-for=") {
+            if let Some(pid) = value.strip_prefix("--wait-for=") {
                 wait_for = pid.parse().ok();
             } else {
                 match value {
@@ -59,24 +51,13 @@ impl AppConfig {
                 }
             }
         }
-        let cfg = Self::with_portable(portable);
-        let profiles = Registry::new(&cfg.root_dir);
-        let profile = profile
-            .filter(|id| profiles.get(id).is_some())
-            .unwrap_or_else(|| profiles.last_used());
         Self {
-            data_dir: profiles.data_dir(&profile),
-            profile,
             startup_urls,
             new_private_window,
             restore_session,
             wait_for,
-            ..cfg
+            ..Self::with_portable(portable)
         }
-    }
-
-    pub fn profiles(&self) -> Registry {
-        Registry::new(&self.root_dir)
     }
 
     /// Build config for either portable (`./data`) or standard (`%LOCALAPPDATA%\brave-rust`) mode.
@@ -92,9 +73,7 @@ impl AppConfig {
         };
         Self {
             portable,
-            root_dir: data_dir.clone(),
             data_dir,
-            profile: DEFAULT_ID.to_string(),
             startup_urls: Vec::new(),
             new_private_window: false,
             restore_session: false,
@@ -120,17 +99,17 @@ impl AppConfig {
         self.data_dir.join("webview2")
     }
 
-    /// Compiled filter lists. They hold nothing personal, so profiles share them.
+    /// Compiled filter lists.
     pub fn adblock_cache_path(&self) -> PathBuf {
-        self.root_dir.join("adblock.dat")
+        self.data_dir.join("adblock.dat")
     }
 
-    /// Extensions installed from the web store, unpacked.
     /// What unfinished downloads need to go on.
     pub fn downloads_dir(&self) -> PathBuf {
         self.data_dir.join("downloads")
     }
 
+    /// Extensions installed from the web store, unpacked.
     pub fn extensions_dir(&self) -> PathBuf {
         self.data_dir.join("extensions")
     }

@@ -39,7 +39,7 @@
     closed: [],
     sessions: [],
     resources: { tabs: [], other: [] },
-    profiles: [],
+    former: [],
     permissions: [],
     weather: null,
     weatherError: '',
@@ -359,7 +359,6 @@
     download: $('pop-download'),
     install: $('pop-install'),
     extensions: $('pop-extensions'),
-    profiles: $('pop-profiles'),
     downloads: $('pop-downloads'),
     toast: $('pop-toast'),
   };
@@ -367,7 +366,7 @@
   const STICKY = new Set(['find', 'save', 'permission', 'download', 'install', 'toast']);
   const anchors = {
     shields: $('btn-shields'), menu: $('btn-menu'), zoom: $('btn-zoom'), logins: $('btn-passwords'),
-    extensions: $('btn-extensions'), profiles: $('btn-profile'),
+    extensions: $('btn-extensions'),
     downloads: $('btn-downloads'),
   };
   /** The login field of the page the logins popover hangs from, if any. */

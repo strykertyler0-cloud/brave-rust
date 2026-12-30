@@ -275,16 +275,7 @@
         <div class="card" id="never-card" hidden>
           <div class="setting stack"><b>Sites that are never saved</b><ul id="never-list" class="rows"></ul></div>
         </div>
-        <p class="hint">Passwords are encrypted with your Windows account and stay on this PC. Each profile has its own.</p>
-      </section>
-
-      <section class="block" data-section="profiles">
-        <h2>Profiles</h2>
-        <div class="card">
-          <ul id="profiles-list" class="rows"></ul>
-          <div class="setting"><span><b>Keep things apart</b><small>Every profile has its own history, cookies, bookmarks, passwords, extensions, permissions and settings</small></span><button id="btn-profile-add" class="btn" type="button">Add profile</button></div>
-        </div>
-        <p class="hint">Profiles separate your accounts and habits. Anyone who can use your Windows account can open all of them.</p>
+        <p class="hint">Passwords are encrypted with your Windows account and stay on this PC.</p>
       </section>
 
       <section class="block" data-section="downloads">
@@ -342,7 +333,8 @@
         <div class="card">
           <div class="setting" id="default-row"><span><b>Default browser</b><small id="default-text"></small></span><button id="btn-default" class="btn" type="button">Choose in Windows</button></div>
           <div class="setting"><span><b id="app-version"></b><small id="engine-version"></small></span><button id="btn-source" class="btn quiet" type="button">Source code</button></div>
-          <div class="setting stack"><span><b>Your data</b><small>This profile is stored in <code id="data-dir"></code></small></span></div>
+          <div class="setting stack"><span><b>Your data</b><small>Everything is stored in <code id="data-dir"></code></small></span></div>
+          <div class="setting" id="former-card" hidden><span><b>Your earlier profiles</b><small id="former-text"></small></span><button id="btn-former-delete" class="btn" type="button">Delete old folders</button></div>
           <div class="setting"><span><b>Reset settings</b><small>Back to how the browser was at first. Bookmarks, history, passwords and extensions stay</small></span><button id="btn-reset" class="btn" type="button">Reset</button></div>
         </div>
         <p class="hint">An independent project, not made by or affiliated with Brave Software.</p>
@@ -362,14 +354,4 @@
     </form>
   </dialog>
 
-  <dialog id="profile-dialog" class="dialog wide" aria-labelledby="profile-title">
-    <form id="profile-form" method="dialog">
-      <h2 id="profile-title">Add a profile</h2>
-      <label>Name<input id="profile-name" class="field" type="text" maxlength="40" spellcheck="false" placeholder="Work" /></label>
-      <div id="profile-avatars" class="avatars" role="radiogroup" aria-label="Picture"></div>
-      <div id="profile-colors" class="swatches" role="radiogroup" aria-label="Color"></div>
-      <p id="profile-hint" class="hint">It starts empty, in a window of its own.</p>
-      <div class="row end"><button id="profile-delete" class="btn quiet delete" type="button">Delete</button><button id="profile-cancel" class="btn quiet" type="button">Cancel</button><button id="profile-save" class="btn primary" type="submit">Add and open</button></div>
-    </form>
-  </dialog>
 </template>
