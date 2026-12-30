@@ -16,10 +16,10 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{WM_ERASEBKGND, WM_NCDESTROY};
 
-use super::Appearance;
+use super::{Appearance, TINT_BAR, TINT_FRAME, TINT_SURFACE};
 
 /// `0xRRGGBB` colours from top to bottom, each with how far down it is reached.
-type Paint = &'static [(f64, u32)];
+type Paint = Vec<(f64, u32)>;
 
 struct Shape {
     /// `[left, top, right, bottom]`
@@ -29,20 +29,26 @@ struct Shape {
 }
 
 /// The background pictures of the new tab page in `chrome.css`: sky, then hills.
-const SCENES: [(&str, Paint); 4] = [
-    ("dusk", &[(0.0, 0x1c1f46), (0.45, 0x6d3f78), (0.68, 0xf08a5d), (0.72, 0x5b3a6e), (0.85, 0x281d42), (1.0, 0x150f28)]),
-    ("tide", &[(0.0, 0x0b2239), (0.45, 0x1f5b7a), (0.68, 0x8fd0cf), (0.72, 0x2f6f86), (0.85, 0x12384a), (1.0, 0x08202c)]),
-    ("moss", &[(0.0, 0x17302b), (0.45, 0x4c7a56), (0.68, 0xd8d98a), (0.72, 0x527a55), (0.85, 0x1f4030), (1.0, 0x0f241c)]),
-    ("clay", &[(0.0, 0x3a1a2c), (0.45, 0xa5452f), (0.68, 0xffb866), (0.72, 0x8f3f35), (0.85, 0x431a22), (1.0, 0x240d14)]),
+const SCENES: [(&str, [(f64, u32); 6]); 8] = [
+    ("dusk", [(0.0, 0x1c1f46), (0.45, 0x6d3f78), (0.68, 0xf08a5d), (0.72, 0x5b3a6e), (0.85, 0x281d42), (1.0, 0x150f28)]),
+    ("tide", [(0.0, 0x0b2239), (0.45, 0x1f5b7a), (0.68, 0x8fd0cf), (0.72, 0x2f6f86), (0.85, 0x12384a), (1.0, 0x08202c)]),
+    ("moss", [(0.0, 0x17302b), (0.45, 0x4c7a56), (0.68, 0xd8d98a), (0.72, 0x527a55), (0.85, 0x1f4030), (1.0, 0x0f241c)]),
+    ("clay", [(0.0, 0x3a1a2c), (0.45, 0xa5452f), (0.68, 0xffb866), (0.72, 0x8f3f35), (0.85, 0x431a22), (1.0, 0x240d14)]),
+    ("polar", [(0.0, 0x060d1f), (0.45, 0x0c2a3c), (0.68, 0x1c6b5f), (0.72, 0x0f3a3c), (0.85, 0x092327), (1.0, 0x04100f)]),
+    ("dunes", [(0.0, 0x2b2350), (0.45, 0x9a4b62), (0.64, 0xf2b27a), (0.68, 0xd98f62), (0.84, 0x8a4440), (1.0, 0x3a1a2a)]),
+    ("harbor", [(0.0, 0x0a1030), (0.45, 0x243a78), (0.60, 0x5a57a0), (0.66, 0x2a3266), (0.80, 0x4a4a8c), (1.0, 0x090d22)]),
+    ("mist", [(0.0, 0x2c3f5c), (0.45, 0x5f7d9c), (0.60, 0xa8bcc6), (0.70, 0x7f97ab), (0.85, 0x405569), (1.0, 0x1f2d3b)]),
 ];
 
 /// `--bar`, `--frame` and `--surface` in `chrome.css`.
-fn colors(look: Appearance) -> (Paint, Paint, Paint) {
-    match look {
-        Appearance { is_private: true, .. } => (&[(0.0, 0x281c39)], &[(0.0, 0x1a1226)], &[(0.0, 0x1f1630)]),
-        Appearance { dark: true, .. } => (&[(0.0, 0x20202b)], &[(0.0, 0x15151d)], &[(0.0, 0x1a1a23)]),
-        Appearance { dark: false, .. } => (&[(0.0, 0xeceef5)], &[(0.0, 0xdcdee9)], &[(0.0, 0xf7f8fc)]),
-    }
+fn colors(look: Appearance) -> [Paint; 3] {
+    let plain = match look {
+        Appearance { is_private: true, .. } => [0x281c39, 0x1a1226, 0x1f1630],
+        Appearance { dark: true, .. } => [0x20202b, 0x15151d, 0x1a1a23],
+        Appearance { dark: false, .. } => [0xeceef5, 0xdcdee9, 0xf7f8fc],
+    };
+    let shares = [TINT_BAR, TINT_FRAME, TINT_SURFACE];
+    std::array::from_fn(|i| vec![(0.0, look.tinted(plain[i], shares[i]))])
 }
 
 /// Give the window the frame, the tab strip, the address bar and the page area as its
@@ -54,12 +60,13 @@ pub fn begin(
     tabs_height: f64,
     (x, y, w, h): (f64, f64, f64, f64),
     scene: Option<&str>,
+    corner: f64,
 ) {
     let scale = window.scale_factor();
     let size = window.inner_size();
-    let (bar, strip, surface) = colors(look);
+    let [bar, strip, surface] = colors(look);
     let picture = SCENES.iter().find(|(name, _)| Some(*name) == scene);
-    let shape = |[left, top, right, bottom]: [f64; 4], radius: f64, paint| Shape {
+    let shape = |[left, top, right, bottom]: [f64; 4], radius: f64, paint: Paint| Shape {
         area: [left, top, right, bottom].map(|v| (v * scale).round() as i32),
         radius: (radius * scale).round() as i32,
         paint,
@@ -70,8 +77,8 @@ pub fn begin(
     let shapes = vec![
         shape([0.0, 0.0, width, height], 0.0, bar),
         shape([0.0, 0.0, width, tabs_height], 0.0, strip),
-        shape([left, tabs_height + 5.0, left + field, tabs_height + 39.0], 10.0, surface),
-        shape([x, y, x + w, y + h], 8.0, picture.map_or(surface, |(_, paint)| paint)),
+        shape([left, tabs_height + 5.0, left + field, tabs_height + 39.0], 10.0, surface.clone()),
+        shape([x, y, x + w, y + h], corner, picture.map_or(surface, |(_, paint)| paint.to_vec())),
     ];
 
     let hwnd = HWND(window.hwnd() as *mut c_void);
@@ -158,5 +165,13 @@ fn draw(dc: HDC, shapes: &[Shape]) {
             SelectClipRgn(dc, None);
             let _ = DeleteObject(round.into());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_scene_has_its_colors() {
+        assert_eq!(super::SCENES.map(|(name, _)| name), crate::settings::SCENES);
     }
 }

@@ -37,6 +37,9 @@ pub struct TabState {
     pub shields_blocked: u64,
     /// The unencrypted address behind an upgrade that has not succeeded yet.
     pub upgraded_from: Option<String>,
+    /// The `http` form of a typed address that did not say `https`; used when nothing
+    /// answers there.
+    pub typed_as: Option<String>,
     /// `None` for pages the browser draws itself and for unloaded tabs.
     pub view: Option<PageView>,
     pub trail: Trail,
@@ -69,6 +72,7 @@ impl TabState {
             last_active: Instant::now(),
             shields_blocked: 0,
             upgraded_from: None,
+            typed_as: None,
             view: None,
             trail: Trail::default(),
             note: None,

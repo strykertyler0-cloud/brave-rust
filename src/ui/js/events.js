@@ -76,13 +76,20 @@
       if (tab) { tab.shields_blocked = e.tab_blocked; if (e.domain) tab.shields_enabled = e.site_enabled; }
       if (e.tab_id === S.activeId) { S.shields = e; renderShields(); }
     },
-    stats_updated(e) { S.stats = e.stats; renderNtpStats(); renderShields(); },
+    stats_updated(e) {
+      const before = S.stats.total_blocked;
+      S.stats = e.stats;
+      renderNtpStats();
+      renderShields();
+      const reached = [1e6, 5e5, 1e5, 5e4, 1e4, 5000, 1000, 100].find((n) => before < n && n <= S.stats.total_blocked);
+      if (reached && S.settings.milestones && !S.isPrivate) toast(`${number(reached)} ads and trackers blocked so far. ${reached < 1000 ? 'Off to a good start.' : 'That is a lot of quiet.'}`);
+    },
     autocomplete_results({ query, suggestions: found }) {
       if (!pops.palette.hidden) {
         if (query === paletteInput.value) { showPalette(found); place('palette'); syncOverlays(); }
         return;
       }
-      if (document.activeElement !== omni || query !== typed) return;
+      if (document.activeElement !== field || query !== typed) return;
       completeInline(query, found);
       showSuggestions(query, found);
     },

@@ -134,7 +134,14 @@ pub(super) fn attach_completion(webview: &WebView, report: Rc<dyn Fn(PageEvent)>
             report(if answered || stopped {
                 PageEvent::LoadFinished(url)
             } else {
-                PageEvent::LoadFailed(url)
+                let has_bad_certificate = matches!(
+                    status,
+                    COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_COMMON_NAME_IS_INCORRECT
+                        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED
+                        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_REVOKED
+                        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID
+                );
+                PageEvent::LoadFailed { url, has_bad_certificate }
             });
         }
         Ok(())

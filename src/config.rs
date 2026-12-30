@@ -475,14 +475,26 @@ pub fn normalize_omnibox_input(input: &str, engine: &SearchEngine) -> String {
     // Bare domain or IPv4 address (e.g. `example.com`, `github.com/rust-lang`, `192.168.1.1:8080`).
     if looks_like_host(trimmed) {
         let candidate = format!("https://{trimmed}");
-        if let Ok(parsed) = Url::parse(&candidate) {
-            if parsed.host_str().is_some() {
+        if let Ok(mut parsed) = Url::parse(&candidate) {
+            if let Some(host) = parsed.host_str() {
+                // Routers and other devices at home rarely have a certificate.
+                if crate::shields::is_local_or_private_host(host) {
+                    let _ = parsed.set_scheme("http");
+                }
                 return parsed.into();
             }
         }
     }
 
     build_search_url(trimmed, engine)
+}
+
+/// The `http` form of `url` when typing `input` led there without saying which of the two
+/// was meant.
+pub fn plain_form(input: &str, url: &str) -> Option<String> {
+    let input = input.trim();
+    let is_guess = !input.contains("://") && looks_like_host(input) && !input.contains(char::is_whitespace);
+    url.strip_prefix("https://").filter(|_| is_guess).map(|rest| format!("http://{rest}"))
 }
 
 fn looks_like_host(input: &str) -> bool {
@@ -618,6 +630,19 @@ mod tests {
             normalize_omnibox_input("localhost:3000/api", &engine),
             "http://localhost:3000/api"
         );
+        assert_eq!(
+            normalize_omnibox_input("192.168.1.1/login", &engine),
+            "http://192.168.1.1/login"
+        );
+        for (input, plain) in [
+            ("example.org/a b", None),
+            ("https://example.org/a", None),
+            ("rust book", None),
+            (" example.org/a ", Some("http://example.org/a")),
+        ] {
+            let url = normalize_omnibox_input(input, &engine);
+            assert_eq!(plain_form(input, &url).as_deref(), plain, "{input}");
+        }
         assert_eq!(
             normalize_omnibox_input("rust webview2 tutorial", &engine),
             "https://www.google.com/search?q=rust+webview2+tutorial"

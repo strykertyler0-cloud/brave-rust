@@ -24,7 +24,7 @@
         remove);
     }));
     $('passwords-empty').hidden = list.length > 0;
-    setText($('passwords-empty'), S.passwords.length ? 'No password matches that.' : 'No passwords yet. Import them from Brave or add one.');
+    emptyNote($('passwords-empty'), 'i-key', S.passwords.length ? 'No password matches that.' : 'No passwords yet. Import them from Brave or add one.');
     $('passwords-foot').hidden = !S.passwords.length;
     setText($('passwords-count'), S.passwords.length === 1 ? '1 password' : `${number(S.passwords.length)} passwords`);
     $('never-card').hidden = !S.never.length;

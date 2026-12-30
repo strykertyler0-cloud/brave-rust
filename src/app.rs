@@ -54,7 +54,6 @@ const DEFAULT_WINDOW_WIDTH: f64 = 1280.0;
 const DEFAULT_WINDOW_HEIGHT: f64 = 820.0;
 const MIN_WINDOW_WIDTH: f64 = 640.0;
 const MIN_WINDOW_HEIGHT: f64 = 420.0;
-const PAGE_CORNER_RADIUS: f64 = 8.0;
 const MAX_OVERLAYS: usize = 8;
 /// Clearing data on the way out must not keep a closed window's process around.
 const MAX_CLEANUP_TIME: Duration = Duration::from_secs(4);
@@ -80,6 +79,8 @@ type Area = (f64, f64, f64, f64);
 /// The settings that decide where the page sits in the window.
 #[derive(Clone, Copy)]
 struct LayoutPrefs {
+    /// `--radius` in `chrome.css`.
+    corner: f64,
     bookmarks_bar: bool,
     vertical_tabs: bool,
     sidebar_collapsed: bool,
@@ -177,7 +178,7 @@ impl BrowserWindow {
             if let Some(view) = self.tabs.get(id).and_then(|t| t.view.as_ref()) {
                 let (x, y, w, h) = area;
                 let _ = view.web.set_bounds(webview::make_logical_rect(x, y, w, h));
-                self.shape_page(&view.web, area);
+                self.shape_page(&view.web, area, prefs.corner);
                 view.web.set_z_order(ZOrder::Top);
             }
         }
@@ -191,18 +192,18 @@ impl BrowserWindow {
     fn sync_overlays(&self, prefs: LayoutPrefs) {
         for (id, area) in self.panes(prefs) {
             if let Some(view) = self.tabs.get(id).and_then(|t| t.view.as_ref()) {
-                self.shape_page(&view.web, area);
+                self.shape_page(&view.web, area, prefs.corner);
             }
         }
     }
 
-    fn shape_page(&self, web: &ChildWebView, (x, y, w, h): Area) {
+    fn shape_page(&self, web: &ChildWebView, (x, y, w, h): Area, corner: f64) {
         let scale = self.scale();
         let px = |v: f64| (v * scale).round() as i32;
         let radius = if self.covers_screen() || self.window.is_maximized() {
             0
         } else {
-            px(PAGE_CORNER_RADIUS)
+            px(corner)
         };
         let holes: Vec<OverlayRect> = self
             .overlays
@@ -485,6 +486,7 @@ impl BrowserApp {
 
     fn layout_prefs(&self) -> LayoutPrefs {
         LayoutPrefs {
+            corner: self.settings.corner_radius(),
             bookmarks_bar: self.settings.show_bookmarks_bar,
             vertical_tabs: self.settings.uses_vertical_tabs(),
             sidebar_collapsed: self.settings.sidebar_collapsed,
@@ -511,6 +513,7 @@ impl BrowserApp {
         Appearance {
             dark: dark || is_private,
             is_private,
+            tint: self.settings.tint.then(|| self.settings.accent_rgb(dark)),
         }
     }
 
@@ -630,8 +633,9 @@ impl BrowserApp {
         let (w, h) = (size.width, size.height);
         let page = compute_content_bounds(w, h, prefs, false, window.is_maximized());
         let tabs_height = if prefs.vertical_tabs { 0.0 } else { f64::from(TOP_TABS_HEIGHT) };
-        let scene = shows_ntp.then_some(self.settings.wallpaper_preset.as_str());
-        webview::sketch::begin(window, look, tabs_height, page, scene);
+        let (day, hour) = webview::local_day_and_hour();
+        let scene = self.settings.scene(day, hour).filter(|_| shows_ntp && !look.is_private);
+        webview::sketch::begin(window, look, tabs_height, page, scene, prefs.corner);
     }
 
     fn new_window(&mut self, target: &Target, is_private: bool, input: Option<String>) {
@@ -857,13 +861,16 @@ impl BrowserApp {
 
         let layout_changed = new.tab_layout != old.tab_layout
             || new.show_bookmarks_bar != old.show_bookmarks_bar
-            || new.sidebar_collapsed != old.sidebar_collapsed;
+            || new.sidebar_collapsed != old.sidebar_collapsed
+            || new.corners != old.corners;
         let wallpaper_changed = new.wallpaper_preset != old.wallpaper_preset
             || new.wallpaper_dim != old.wallpaper_dim
             || new.custom_wallpaper_file != old.custom_wallpaper_file;
         let shields_changed = new.shields_enabled_default != old.shields_enabled_default;
         let scripts_changed = shields_changed || new.privacy != old.privacy;
-        let theme_changed = new.theme != old.theme;
+        let theme_changed = new.theme != old.theme
+            || new.tint != old.tint
+            || (new.tint && (new.accent != old.accent || new.own_accent != old.own_accent));
         let zoom_changed = new.zoom_percent != old.zoom_percent;
         let addons_changed = new.enabled_builtin_extensions != old.enabled_builtin_extensions;
         let weather_changed = new.ntp.weather_place != old.ntp.weather_place
@@ -1676,6 +1683,7 @@ mod tests {
     fn content_bounds_follow_layout_panel_and_window_state() {
         let bounds = |vertical_tabs, sidebar_collapsed, panel, maximized| {
             let prefs = LayoutPrefs {
+                corner: 8.0,
                 bookmarks_bar: false,
                 vertical_tabs,
                 sidebar_collapsed,
@@ -1694,6 +1702,7 @@ mod tests {
 
         // The bookmarks bar takes its height off the top.
         let prefs = LayoutPrefs {
+                corner: 8.0,
             bookmarks_bar: true,
             vertical_tabs: false,
             sidebar_collapsed: false,
@@ -1705,6 +1714,7 @@ mod tests {
 
         // A tiny window clamps instead of going negative.
         let prefs = LayoutPrefs {
+                corner: 8.0,
             bookmarks_bar: false,
             vertical_tabs: true,
             sidebar_collapsed: false,

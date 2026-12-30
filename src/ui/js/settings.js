@@ -13,7 +13,27 @@
   $('settings-nav').append(...SECTIONS.map(([section, icon, label]) => h('button', { type: 'button', 'data-section': section }, svg(icon), label)));
 
   for (const box of all('.swatches[data-setting]')) {
-    box.append(...['iris', 'oxide', 'amber', 'fern', 'tide', 'plum'].map((id) => h('button', { type: 'button', role: 'radio', 'data-value': id, 'data-color': id, title: COLORS[id], 'aria-label': COLORS[id] })));
+    box.append(...Object.keys(COLORS).map((id) => h('button', { type: 'button', role: 'radio', 'data-value': id, 'data-color': id, title: COLORS[id], 'aria-label': COLORS[id] })));
+  }
+  // The last swatch is the user's own color.
+  $('own-accent').oninput = (e) => {
+    const [light, dark] = accentPair(e.target.value);
+    root.style.setProperty('--own-light', light);
+    root.style.setProperty('--own-dark', dark);
+    root.dataset.accent = 'own';
+  };
+  $('own-accent').onchange = (e) => pushSettings({ accent: 'own', own_accent: accentPair(e.target.value) });
+  /** `color` made dark enough for light windows, and light enough for dark ones. */
+  function accentPair(color) {
+    const parts = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
+    const light = (rgb) => rgb.map((v) => (v / 255) ** 2.2).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    const until = (toward, behind) => {
+      let rgb = parts(color);
+      for (let i = 0; i < 40 && contrast(light(rgb), light(parts(behind))) < 4.6; i++) rgb = rgb.map((v) => v + (toward - v) * 0.08);
+      return `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+    };
+    return [until(0, '#f7f8fc'), until(255, '#2c2c3a')];
   }
   for (const select of all('.engines')) {
     select.append(...Object.entries(ENGINES).map(([id, name]) => h('option', { value: id }, id === 'custom' ? 'Custom address' : name)));
@@ -24,6 +44,13 @@
     const s = S.settings;
     root.dataset.theme = S.isPrivate ? 'dark' : s.theme;
     root.dataset.accent = s.accent;
+    root.dataset.tint = s.tint;
+    if (root.dataset.corners !== s.corners) { root.dataset.corners = s.corners; cssPixels = {}; }
+    if (s.own_accent) {
+      root.style.setProperty('--own-light', s.own_accent[0]);
+      root.style.setProperty('--own-dark', s.own_accent[1]);
+    }
+    $('btn-home').hidden = !s.show_home;
     root.dataset.layout = s.tab_layout;
     root.dataset.collapsed = s.sidebar_collapsed;
     root.dataset.bookmarks = s.show_bookmarks_bar;
@@ -49,8 +76,11 @@
     for (const select of all('[data-select]')) select.value = String(s[select.dataset.select]);
     for (const box of all('[data-list]')) box.checked = (s[box.dataset.list] || []).includes(box.value);
 
+    $('own-accent').value = s.own_accent?.[0] || '#4550d6';
+    $('own-accent').parentElement.classList.toggle('chosen', s.accent === 'own');
     const kind = s.search_engine?.kind || 'google';
     $('search-engine').value = kind;
+    $('search-engine-use').setAttribute('href', `#${engineMark(kind)}`);
     $('search-custom').hidden = kind !== 'custom';
     if (document.activeElement !== $('search-custom-url')) $('search-custom-url').value = s.search_engine?.url_template || '';
     $('restart-note').hidden = !S.restartNeeded;

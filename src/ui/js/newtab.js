@@ -3,7 +3,7 @@
   const OLD_LINKS_KEY = 'brave_rust_ntp_shortcuts_v2';
   const MAX_LINKS = 24;
   const MAX_WALLPAPER_BYTES = 8 * 1024 * 1024;
-  const SCENES = ['dusk', 'tide', 'moss', 'clay'];
+  const SCENES = ['dusk', 'tide', 'moss', 'clay', 'polar', 'dunes', 'harbor', 'mist'];
   /** Rough cost of one blocked request, the figure Brave uses for its estimate. */
   const MS_PER_BLOCKED = 50;
   const DEFAULT_LINKS = [
@@ -66,8 +66,8 @@
 
   function renderNtpSections() {
     const n = ntp();
-    const { kind } = S.settings.search_engine || {};
-    setText($('ntp-engine'), kind === 'custom' ? 'Custom' : ENGINES[kind] || 'Google');
+    $('ntp-engine-use').setAttribute('href', `#${engineIcon()}`);
+    relabel($('ntp-engine'), `Search with ${engineName()}. Click to change`);
     const allowed = (s) => s.visible && (!S.isPrivate || s.kind === 'search' || s.kind === 'shortcuts');
     for (const s of n.sections) {
       const node = sectionNode(s);
@@ -77,6 +77,9 @@
     }
     for (const [id, widget] of widgets) if (!n.sections.some((s) => s.id === id)) { widget.el.remove(); widgets.delete(id); }
     $('ntp').dataset.arrange = n.layout || 'center';
+    $('ntp').dataset.clock = n.clock_style;
+    $('ntp').dataset.tiles = n.tiles;
+    $('ntp').classList.toggle('no-names', !n.tile_names);
     renderLinks();
     renderNtpBookmarks();
     renderNtpData();
@@ -106,12 +109,30 @@
     setText($('stat-blocked'), number(n));
     setText($('stat-https'), number(S.stats.https_upgrades));
     setText($('stat-time'), duration(n * MS_PER_BLOCKED / 1000));
-    $('ntp-stats').hidden = S.isPrivate || !ntp().show_stats;
+    // Three zeros say nothing, so a new profile starts without them.
+    $('ntp-stats').hidden = S.isPrivate || !ntp().show_stats || !(n + S.stats.https_upgrades);
   }
   function duration(seconds) {
     if (seconds < 60) return `${Math.round(seconds)} s`;
     if (seconds < 3600) return `${Math.round(seconds / 60)} min`;
     return `${(seconds / 3600).toFixed(1)} h`;
+  }
+
+  const GREETINGS = {
+    night: ['Still up', 'Hello, night owl', 'The quiet hours'],
+    morning: ['Good morning', 'Morning', 'Fresh start'],
+    day: ['Good afternoon', 'Hello', 'Good to see you'],
+    evening: ['Good evening', 'Evening', 'Winding down'],
+  };
+  /** The day on this computer's clock, counted from 1970. */
+  const dayOf = (date) => Math.floor((date - date.getTimezoneOffset() * 60000) / 864e5);
+  function greeting(now, name) {
+    const hour = now.getHours();
+    const list = GREETINGS[hour < 5 ? 'night' : hour < 12 ? 'morning' : hour < 18 ? 'day' : 'evening'];
+    // The friendliest one most of the time, another now and then.
+    const day = dayOf(now);
+    const text = list[day % 5 === 0 ? 1 : day % 7 === 0 ? 2 : 0];
+    return name ? `${text}, ${name}` : text;
   }
 
   let clockTimer = 0;
@@ -124,6 +145,9 @@
     setText($('ntp-date'), now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }));
     $('ntp-clock').hidden = !n.show_clock;
     $('ntp-date').hidden = !n.show_date;
+    $('ntp-greeting').hidden = !n.greeting || S.isPrivate;
+    setText($('ntp-greeting'), greeting(now, n.name));
+    if (n.match_time) renderWallpaper();
     for (const s of n.sections) if (s.kind === 'countdown') widgets.get(s.id)?.update(s);
     // Nobody sees the clock while another page is shown.
     if (ntpShown || !$('ntp').hidden) clockTimer = setTimeout(tickClock, 60000 - (now % 60000) + 20);
@@ -135,13 +159,7 @@
     const input = $('ntp-input').value.trim();
     if (input) send('navigate', { input });
   };
-  $('ntp-input').addEventListener('input', warmUp);
-  $('ntp-engine').onclick = () => {
-    const now = S.settings.search_engine?.kind;
-    menuAt(Object.entries(ENGINES).filter(([kind]) => kind !== 'custom').map(([kind, name]) => [
-      kind === now ? 'i-check' : 'i-search', name, () => { pushSettings({ search_engine: { kind } }); $('ntp-input').focus(); },
-    ]), $('ntp-engine'));
-  };
+  $('ntp-engine').onclick = () => engineMenu($('ntp-engine'), () => $('ntp-input').focus());
 
   // Shortcuts
   function renderLinks() {
@@ -364,7 +382,10 @@
     }));
     setText($('weather-now'), n.weather_place ? n.weather_place.name : 'No place chosen');
     $('btn-weather-clear').hidden = !n.weather_place;
+    if (document.activeElement !== $('ntp-name')) $('ntp-name').value = n.name;
+    $('name-row').hidden = !n.greeting;
   }
+  $('ntp-name').onchange = () => pushNtp({ name: $('ntp-name').value.trim() });
   for (const btn of all('[data-add-widget]')) {
     btn.onclick = () => {
       const kind = btn.dataset.addWidget;
@@ -427,11 +448,19 @@
     return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.3;
   }
 
+  /** `scene` in `settings.rs` chooses the same one for the moment before this runs. */
+  function sceneNow(chosen, n) {
+    const now = new Date();
+    const hour = now.getHours();
+    if (n.match_time) return hour < 5 ? 'polar' : hour < 9 ? 'mist' : hour < 17 ? 'tide' : hour < 21 ? 'dusk' : 'polar';
+    return n.rotate ? SCENES[dayOf(now) % SCENES.length] : chosen;
+  }
+
   function renderWallpaper() {
     const chosen = S.settings.wallpaper_preset || 'none';
     const n = ntp();
     const scene = SCENES.includes(chosen);
-    const preset = scene && n.rotate ? SCENES[Math.floor(Date.now() / 864e5) % SCENES.length] : chosen;
+    const preset = scene ? sceneNow(chosen, n) : chosen;
     const custom = preset === 'custom' && /^\/wallpaper\?v=\d+$/.test(S.wallpaperUrl || '');
     const plain = preset === 'color' && !S.isPrivate;
     const picture = !S.isPrivate && (custom || scene);
@@ -448,7 +477,8 @@
     $('dim-row').hidden = chosen !== 'custom';
     $('replace-row').hidden = !S.settings.custom_wallpaper_file;
     $('color-row').hidden = chosen !== 'color';
-    $('rotate-row').hidden = !scene;
+    $('rotate-row').hidden = !scene || n.match_time;
+    $('time-row').hidden = !scene;
     $('wallpaper-dim').value = S.settings.wallpaper_dim ?? 30;
     $('wallpaper-color').value = n.color || '#24304a';
   }

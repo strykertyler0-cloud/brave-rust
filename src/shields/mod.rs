@@ -564,7 +564,7 @@ fn contains_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
     h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
 }
 
-fn is_local_or_private_host(host: &str) -> bool {
+pub fn is_local_or_private_host(host: &str) -> bool {
     let clean = host
         .trim_start_matches('[')
         .trim_end_matches(']')

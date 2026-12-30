@@ -118,13 +118,21 @@
   }
 
   /** Site icon, falling back to the first letter of the site's name. */
+  /** Always the same one of the named colors for the same text. */
+  function colorOf(text) {
+    let sum = 7;
+    for (const c of text) sum = (sum * 31 + c.codePointAt(0)) >>> 0;
+    return Object.keys(COLORS)[sum % 8];
+  }
+
   function siteIcon(url, src, cls = 'icon', name = hostOf(url)) {
     const box = h('span', { class: cls, 'aria-hidden': 'true' });
+    const host = hostOf(url);
     const letter = () => {
       box.classList.add('letter');
+      box.dataset.color = colorOf(host || name);
       box.replaceChildren([...(name || '?')][0]);
     };
-    const host = hostOf(url);
     const icon = src || S.icons[host] || S.icons[Object.keys(S.icons).find((known) => host && known.endsWith(`.${host}`))];
     if (!icon) { letter(); return box; }
     const img = h('img', { alt: '', draggable: 'false', referrerpolicy: 'no-referrer' });
@@ -179,6 +187,17 @@
   const shownIds = () => { const s = splitNow(); return s ? [s.left, s.right] : [S.activeId]; };
   const onPage = () => { const t = activeTab(); return !!t && !isBuiltin(t.url); };
   const engineName = () => ENGINES[S.settings.search_engine?.kind] || 'Google';
+
+  const engineMark = (kind) => (kind === 'custom' ? 'i-globe' : `e-${kind in ENGINES ? kind : 'google'}`);
+  const engineIcon = () => engineMark(S.settings.search_engine?.kind);
+  /** The engines to choose from, below the control `at`. */
+  function engineMenu(at, then) {
+    const now = S.settings.search_engine?.kind;
+    menuAt(['Search with', ...Object.entries(ENGINES).filter(([kind]) => kind !== 'custom' || now === kind).map(([kind, name]) => [
+      engineMark(kind), kind === 'custom' ? hostOf(S.settings.search_engine.url_template) : name,
+      () => { if (kind !== now) pushSettings({ search_engine: { kind } }); then(); }, kind === now ? '✓' : '',
+    ]), '-', ['i-settings', 'More choices', () => send('open_settings', { section: 'search' })]], at);
+  }
 
   function pushSettings(patch) {
     Object.assign(S.settings, patch);
@@ -315,7 +334,7 @@
           x, y,
           w: Math.round(r.right * scale) - x,
           h: Math.round(r.bottom * scale) - y,
-          r: Math.round(10 * scale),
+          r: Math.round(px('--radius-lg') * scale),
         };
       });
       send('set_overlay', { rects });
@@ -331,9 +350,9 @@
       style.top = `${Math.round(clamp(top, 8, Math.max(8, innerHeight - el.offsetHeight - 8)))}px`;
     };
     if (name === 'suggest') {
-      const box = $('omnibox-wrap').getBoundingClientRect();
+      const box = fieldBox().getBoundingClientRect();
       style.width = `${Math.round(box.width)}px`;
-      put(box.left, box.bottom + 3);
+      put(box.left, box.bottom + (field === omni ? 3 : 8));
     } else if (name === 'logins' && loginField) {
       const zoom = S.zoom / 100;
       const below = page.top + (loginField.y + loginField.h) * zoom + 4;
@@ -354,8 +373,8 @@
     }
   }
 
-  const cssPixels = {};
-  /** A size from the style sheet. None of these change while the page lives. */
+  let cssPixels = {};
+  /** A size from the style sheet, kept until `renderSettings` finds other corners. */
   const px = (name) => (cssPixels[name] ??= parseFloat(getComputedStyle(root).getPropertyValue(name)));
 
   /** Everything below the toolbar that is not a panel: one page or two side by side. */
@@ -398,7 +417,7 @@
     if (pops[name].hidden) return;
     pops[name].hidden = true;
     anchors[name]?.setAttribute('aria-expanded', 'false');
-    if (name === 'suggest') $('omnibox').setAttribute('aria-expanded', 'false');
+    if (name === 'suggest') field.setAttribute('aria-expanded', 'false');
     syncOverlays();
   }
 
@@ -432,6 +451,11 @@
 
   let toastTimer = 0;
   /** A short message, optionally with something to press. */
+  /** What a list says while there is nothing in it. */
+  function emptyNote(el, icon, text) {
+    if (el.textContent !== text) el.replaceChildren(svg(icon), text);
+  }
+
   function toast(message, label, action) {
     clearTimeout(toastTimer);
     pops.toast.replaceChildren(h('span', null, message));

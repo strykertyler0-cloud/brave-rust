@@ -465,7 +465,7 @@ impl BrowserApp {
                 self.downloads.sources.insert(offer.id, tab_id);
                 self.download_offered(window_id, offer);
             }
-            PageEvent::LoadFinished(_) | PageEvent::LoadFailed(_) => {
+            PageEvent::LoadFinished(_) | PageEvent::LoadFailed { .. } => {
                 // The page load also ends when it turns into a download, which is
                 // announced only after that.
                 self.after(OFFER_WAIT, move |app| app.give_up_on_retry(tab_id));

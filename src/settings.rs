@@ -223,6 +223,22 @@ const MAX_NTP_SECTIONS: usize = 24;
 const MAX_NTP_TEXT: usize = 4000;
 const MAX_NTP_LINKS: usize = 24;
 
+/// The accent colours to choose from, in light and in dark windows. The UI has the same
+/// ones in `chrome.css`.
+pub const ACCENTS: [(&str, u32, u32); 8] = [
+    ("iris", 0x4550d6, 0xa3a8ff),
+    ("oxide", 0xb0401a, 0xf0794c),
+    ("amber", 0x8a5a00, 0xe8b04a),
+    ("fern", 0x2f6b36, 0x7cc488),
+    ("tide", 0x0b6478, 0x5cc0d6),
+    ("plum", 0x7d3a86, 0xd695de),
+    ("rose", 0xb02a55, 0xff8fb0),
+    ("slate", 0x4f5a6b, 0xa9b4c6),
+];
+
+/// The built-in background pictures, in the order they take turns.
+pub const SCENES: [&str; 8] = ["dusk", "tide", "moss", "clay", "polar", "dunes", "harbor", "mist"];
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NtpSettings {
@@ -240,6 +256,16 @@ pub struct NtpSettings {
     pub color: String,
     /// A different built-in background every day.
     pub rotate: bool,
+    /// The built-in background that goes with the time of day.
+    pub match_time: bool,
+    pub greeting: bool,
+    /// Whom to greet; may be empty.
+    pub name: String,
+    /// `thin`, `bold` or `serif`.
+    pub clock_style: String,
+    /// The shape of the shortcuts: `soft`, `round` or `bare`.
+    pub tiles: String,
+    pub tile_names: bool,
     pub weather_place: Option<WeatherPlace>,
     /// `celsius` or `fahrenheit`.
     pub weather_unit: String,
@@ -269,6 +295,12 @@ impl Default for NtpSettings {
             clock: "auto".to_string(),
             color: "#24304a".to_string(),
             rotate: false,
+            match_time: false,
+            greeting: true,
+            name: String::new(),
+            clock_style: "thin".to_string(),
+            tiles: "soft".to_string(),
+            tile_names: true,
             weather_place: None,
             weather_unit: "celsius".to_string(),
         }
@@ -279,6 +311,9 @@ impl NtpSettings {
     fn sanitize(&mut self) {
         one_of(&mut self.layout, &["center", "wide", "columns"]);
         one_of(&mut self.clock, &["auto", "12", "24"]);
+        one_of(&mut self.clock_style, &["thin", "bold", "serif"]);
+        one_of(&mut self.tiles, &["soft", "round", "bare"]);
+        cut(&mut self.name, 40);
         one_of(&mut self.weather_unit, &["celsius", "fahrenheit"]);
         if !is_hex_color(&self.color) {
             self.color = Self::default().color;
@@ -401,6 +436,15 @@ pub struct AppSettings {
     pub offer_to_save_passwords: bool,
     #[serde(default = "default_true")]
     pub show_bookmarks_bar: bool,
+    /// The user's own accent colour, as it is used in light and in dark windows.
+    pub own_accent: Option<[String; 2]>,
+    /// Give the window frame a little of the accent colour.
+    pub tint: bool,
+    /// `sharp`, `soft` or `round`.
+    pub corners: String,
+    pub show_home: bool,
+    /// Say so when the count of blocked ads and trackers reaches a round number.
+    pub milestones: bool,
     #[serde(flatten)]
     pub tabs: TabSettings,
     #[serde(flatten)]
@@ -450,6 +494,11 @@ impl Default for AppSettings {
             enabled_builtin_extensions: default_builtin_extensions(),
             offer_to_save_passwords: true,
             show_bookmarks_bar: true,
+            own_accent: None,
+            tint: false,
+            corners: "soft".to_string(),
+            show_home: false,
+            milestones: true,
             tabs: TabSettings::default(),
             downloads: DownloadSettings::default(),
             privacy: PrivacySettings::default(),
@@ -463,7 +512,48 @@ impl Default for AppSettings {
     }
 }
 
+fn hex(color: &str) -> Option<u32> {
+    u32::from_str_radix(color.strip_prefix('#')?, 16).ok()
+}
+
 impl AppSettings {
+    pub fn corner_radius(&self) -> f64 {
+        match self.corners.as_str() {
+            "sharp" => 2.0,
+            "round" => 14.0,
+            _ => 8.0,
+        }
+    }
+
+    /// `0xRRGGBB` of the accent colour in light or dark windows.
+    pub fn accent_rgb(&self, dark: bool) -> u32 {
+        let own = self.own_accent.as_ref().filter(|_| self.accent == "own");
+        own.and_then(|pair| hex(&pair[usize::from(dark)]))
+            .or_else(|| {
+                let (_, on_light, on_dark) = ACCENTS.iter().find(|(id, ..)| *id == self.accent)?;
+                Some(if dark { *on_dark } else { *on_light })
+            })
+            .unwrap_or(if dark { ACCENTS[0].2 } else { ACCENTS[0].1 })
+    }
+
+    /// The built-in picture the new tab page shows on `day` (counted from any fixed day)
+    /// at `hour`. `renderWallpaper` in `newtab.js` chooses the same one.
+    pub fn scene(&self, day: u64, hour: u32) -> Option<&'static str> {
+        let chosen = SCENES.iter().find(|s| **s == self.wallpaper_preset)?;
+        Some(if self.ntp.match_time {
+            match hour {
+                5..=8 => "mist",
+                9..=16 => "tide",
+                17..=20 => "dusk",
+                _ => "polar",
+            }
+        } else if self.ntp.rotate {
+            SCENES[(day % SCENES.len() as u64) as usize]
+        } else {
+            chosen
+        })
+    }
+
     /// Clamp numeric/enum fields into valid safe ranges.
     pub fn sanitize(&mut self) {
         self.wallpaper_dim = self.wallpaper_dim.min(80);
@@ -507,21 +597,22 @@ impl AppSettings {
         if let Some(name) = renamed {
             self.wallpaper_preset = name.to_string();
         }
-        if !matches!(
-            self.wallpaper_preset.as_str(),
-            "none" | "dusk" | "tide" | "moss" | "clay" | "color" | "custom"
-        ) {
+        let preset = self.wallpaper_preset.as_str();
+        if !matches!(preset, "none" | "color" | "custom") && !SCENES.contains(&preset) {
             self.wallpaper_preset = default_wallpaper_preset();
         }
         if !matches!(self.theme.as_str(), "system" | "light" | "dark") {
             self.theme = default_theme();
         }
-        if !matches!(
-            self.accent.as_str(),
-            "iris" | "oxide" | "amber" | "fern" | "tide" | "plum"
-        ) {
+        self.own_accent = self.own_accent.take().filter(|pair| pair.iter().all(|c| is_hex_color(c)));
+        let is_known = match self.accent.as_str() {
+            "own" => self.own_accent.is_some(),
+            id => ACCENTS.iter().any(|(name, ..)| *name == id),
+        };
+        if !is_known {
             self.accent = default_accent();
         }
+        one_of(&mut self.corners, &["soft", "sharp", "round"]);
         if !matches!(self.tab_layout.as_str(), "vertical" | "top") {
             self.tab_layout = default_tab_layout();
         }
@@ -581,6 +672,31 @@ mod tests {
             .merged_with(&serde_json::json!({"zoom_percent": "big"}))
             .is_none());
         assert!(base.merged_with(&serde_json::json!([1])).is_none());
+    }
+
+    #[test]
+    fn the_scene_follows_the_day_or_the_hour() {
+        let mut s = AppSettings::default();
+        s.ntp.rotate = false;
+        assert_eq!(s.scene(3, 12), Some("dusk"));
+        s.ntp.rotate = true;
+        assert_eq!(s.scene(9, 12), Some(SCENES[1]));
+        s.ntp.match_time = true;
+        assert_eq!([6, 12, 19, 23, 2].map(|h| s.scene(9, h).unwrap()), ["mist", "tide", "dusk", "polar", "polar"]);
+        s.wallpaper_preset = "none".to_string();
+        assert_eq!(s.scene(9, 12), None);
+    }
+
+    #[test]
+    fn a_broken_own_accent_is_not_used() {
+        let patch = serde_json::json!({"accent": "own", "own_accent": ["#112233", "#aabbcc"]});
+        let good = AppSettings::default().merged_with(&patch).unwrap();
+        assert_eq!((good.accent_rgb(false), good.accent_rgb(true)), (0x112233, 0xaabbcc));
+        for pair in [["red", "#aabbcc"], ["#11223", "#aabbcc"], ["#1;}<b>", "#aabbcc"]] {
+            let patch = serde_json::json!({"accent": "own", "own_accent": pair});
+            let bad = AppSettings::default().merged_with(&patch).unwrap();
+            assert_eq!((bad.accent.as_str(), bad.own_accent), ("iris", None), "{pair:?}");
+        }
     }
 
     #[test]

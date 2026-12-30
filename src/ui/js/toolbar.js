@@ -3,6 +3,8 @@
   $('btn-sidebar').onclick = () => pushSettings({ sidebar_collapsed: !S.settings.sidebar_collapsed });
   $('btn-back').onclick = () => send('go_back');
   $('btn-forward').onclick = () => send('go_forward');
+  $('btn-home').onclick = (e) => follow(NEWTAB, e);
+  $('btn-home').onauxclick = (e) => { if (e.button === 1) follow(NEWTAB, e); };
   $('btn-reload').onclick = () => send(activeTab()?.is_loading ? 'stop_loading' : 'reload');
   $('btn-star').onclick = () => send('toggle_current_bookmark');
   $('btn-downloads').onclick = () => togglePanel('downloads');
@@ -59,25 +61,23 @@
   function renderToolbar() {
     const tab = activeTab();
     const page = onPage();
-    const secure = page && tab.url.startsWith('https:');
     $('btn-back').disabled = !tab?.can_go_back;
     $('btn-forward').disabled = !tab?.can_go_forward;
     const loading = !!tab?.is_loading;
     $('reload-icon').setAttribute('href', loading ? '#i-close' : '#i-reload');
     relabel($('btn-reload'), loading ? 'Stop loading' : 'Reload');
     $('btn-reload').disabled = !page;
+    $('btn-home').hidden = !S.settings.show_home;
     $('progress').classList.toggle('on', loading);
 
     const insecure = page && tab.url.startsWith('http:');
-    $('omnibox-icon-use').setAttribute('href', secure ? '#i-lock' : insecure ? '#i-warning' : '#i-search');
-    $('omnibox-icon').classList.toggle('insecure', insecure);
     $('omnibox-wrap').title = insecure ? 'Not secure: others on the network can read this page' : '';
 
     $('btn-star').hidden = !page || S.isPrivate;
     $('btn-star').setAttribute('aria-pressed', S.bookmarked);
     relabel($('btn-star'), S.bookmarked ? 'Remove bookmark' : 'Bookmark this page');
 
-    if (document.activeElement !== omni) showAddress();
+    if (document.activeElement !== omni) showAddress(); else renderAddressIcon();
     renderShields();
     askPageLogins(tab);
     document.title = tab ? `${tab.title} – Brave Rust` : 'Brave Rust';
@@ -238,10 +238,37 @@
 
   const omni = $('omnibox');
   const suggestions = pickList($('suggest-list'), omni);
+  /** The box the suggestions are for: the address bar or the one on the new tab page. */
+  let field = omni;
+  const fieldBox = () => (field === omni ? $('omnibox-wrap') : $('ntp-form'));
   let typed = '';
   let deleting = false;
 
+  /** What the address bar will do: search with an engine, open an address, or show a page. */
+  function renderAddressIcon() {
+    const url = activeTab()?.url;
+    const isTyping = document.activeElement === omni && typed.trim() !== '';
+    const insecure = !isTyping && onPage() && url.startsWith('http:');
+    const searches = isTyping ? !looksLikeAddress(typed) : isNewTab(url);
+    const icon = searches ? engineIcon() : isTyping ? 'i-globe'
+      : insecure ? 'i-warning' : onPage() ? 'i-lock' : 'i-settings';
+    $('omnibox-icon-use').setAttribute('href', `#${icon}`);
+    $('omnibox-icon').classList.toggle('insecure', insecure);
+    $('omnibox-icon').disabled = !searches;
+  }
+  // Clicking it must not end the typing.
+  $('omnibox-icon').onmousedown = (e) => e.preventDefault();
+  $('omnibox-icon').onclick = () => {
+    const text = typed;
+    engineMenu($('omnibox-icon'), () => {
+      omni.focus();
+      if (text) omni.value = typed = text;
+      renderAddressIcon();
+    });
+  };
+
   function showAddress() {
+    renderAddressIcon();
     let url = activeTab()?.url;
     const display = $('omnibox-display');
     if (isNewTab(url)) {
@@ -266,13 +293,13 @@
       if (e?.altKey || e?.ctrlKey || e?.button === 1) send('new_tab', { url: input, background: !e.altKey });
       else send('navigate', { input });
     };
-    const text = omni.value;
+    const text = field.value;
     const keyword = keywordFor(text);
     const items = [keyword
-      ? { icon: 'i-search', main: text.slice(text.indexOf(' ') + 1), sub: `Search ${keyword.name}`, run: go(text) }
+      ? { icon: siteIcon(keyword.url), main: text.slice(text.indexOf(' ') + 1), sub: `Search ${keyword.name}`, run: go(text) }
       : looksLikeAddress(text)
-      ? { icon: 'i-forward', main: text, sub: 'Go to address', run: go(text) }
-      : { icon: 'i-search', main: text, sub: `Search ${engineName()}`, run: go(text) }];
+      ? { icon: 'i-globe', main: text, sub: 'Go to address', run: go(text) }
+      : { icon: engineIcon(), main: text, sub: `Search ${engineName()}`, run: go(text) }];
     const needle = query.toLowerCase();
     for (const tab of S.tabs) {
       if (items.length > 2 || tab.id === S.activeId || isNewTab(tab.url)) continue;
@@ -288,7 +315,7 @@
       items.push({ icon: siteIcon(s.url), main: s.title, sub: shortUrl(s.url), fill: s.url, run: go(s.url) });
     }
     suggestions.set(items);
-    omni.setAttribute('aria-expanded', 'true');
+    field.setAttribute('aria-expanded', 'true');
     openPop('suggest');
   }
 
@@ -302,55 +329,64 @@
 
   /** Complete the site name of the best match, selected so typing replaces it. */
   function completeInline(query, found) {
-    if (deleting || !query || /[\s/]/.test(query) || omni.selectionStart !== query.length) return;
+    if (deleting || !query || /[\s/]/.test(query) || field.selectionStart !== query.length) return;
     for (const s of found) {
       const host = hostOf(s.url);
       if (host.startsWith(query.toLowerCase()) && host.length > query.length) {
-        omni.value = query + host.slice(query.length);
-        omni.setSelectionRange(query.length, host.length);
+        field.value = query + host.slice(query.length);
+        field.setSelectionRange(query.length, host.length);
         return;
       }
     }
   }
 
+  /** Typing, the arrow keys, Enter and Escape in a box with suggestions. */
+  function searchBox(input, { typing, done }) {
+    input.addEventListener('focus', () => { field = input; typed = ''; });
+    input.addEventListener('input', (e) => {
+      typed = input.value;
+      deleting = (e.inputType || '').startsWith('delete');
+      typing();
+      if (!typed.trim()) { closePop('suggest'); return; }
+      if (!onPage()) warmUp();
+      send('autocomplete_query', { query: typed });
+    });
+    input.addEventListener('keydown', (e) => {
+      const open = !pops.suggest.hidden;
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && open) {
+        e.preventDefault();
+        suggestions.move(e.key === 'ArrowDown' ? 1 : -1);
+        input.value = suggestions.current().fill || typed;
+      } else if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        const picked = open && suggestions.at > 0 ? suggestions.current() : null;
+        const text = input.value.trim();
+        if (picked) picked.run(e);
+        else if (text) {
+          closePop('suggest');
+          if (e.altKey) send('new_tab', { url: text });
+          else send('navigate', { input: text });
+        }
+        done(false);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        if (open) { closePop('suggest'); input.value = typed; } else done(true);
+      }
+    });
+  }
+  searchBox(omni, {
+    typing: renderAddressIcon,
+    done: (isGivenUp) => { omni.blur(); if (isGivenUp) send('focus_page'); },
+  });
+
   omni.addEventListener('focus', () => {
-    typed = '';
     closePop('palette');
     if (!isNewTab(activeTab()?.url) && !isInsecure(activeTab()?.url)) omni.value = activeTab().url;
     requestAnimationFrame(() => { if (document.activeElement === omni && !typed) omni.select(); });
   });
-  omni.addEventListener('blur', () => { closePop('suggest'); showAddress(); });
-  omni.addEventListener('input', (e) => {
-    typed = omni.value;
-    deleting = (e.inputType || '').startsWith('delete');
-    if (!typed.trim()) { closePop('suggest'); return; }
-    if (!onPage()) warmUp();
-    send('autocomplete_query', { query: typed });
-  });
-  omni.addEventListener('keydown', (e) => {
-    const open = !pops.suggest.hidden;
-    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && open) {
-      e.preventDefault();
-      suggestions.move(e.key === 'ArrowDown' ? 1 : -1);
-      omni.value = suggestions.current().fill || typed;
-    } else if (e.key === 'Enter' && !e.isComposing) {
-      e.preventDefault();
-      const picked = open && suggestions.at > 0 ? suggestions.current() : null;
-      const input = omni.value.trim();
-      if (picked) picked.run(e);
-      else if (input) {
-        closePop('suggest');
-        if (e.altKey) send('new_tab', { url: input });
-        else send('navigate', { input });
-      }
-      omni.blur();
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      if (open) { closePop('suggest'); omni.value = typed; return; }
-      omni.blur();
-      send('focus_page');
-    }
-  });
+  omni.addEventListener('blur', () => { typed = ''; closePop('suggest'); showAddress(); });
+  searchBox($('ntp-input'), { typing: () => {}, done: (isGivenUp) => { if (isGivenUp) $('ntp-input').value = ''; } });
+  $('ntp-input').addEventListener('blur', () => { if (field === $('ntp-input')) closePop('suggest'); });
 
   function focusAddress() {
     // In full screen the toolbar is out of sight; the palette takes addresses too.
@@ -439,7 +475,7 @@
       }
       const address = looksLikeAddress(query);
       const entry = {
-        icon: address ? 'i-forward' : 'i-search', main: query, sub: address ? 'Go to address' : `Search ${engineName()}`,
+        icon: address ? 'i-globe' : engineIcon(), main: query, sub: address ? 'Go to address' : `Search ${engineName()}`,
         run: pick((e) => follow(query, e)),
       };
       if (address) items.unshift(entry); else items.push(entry);

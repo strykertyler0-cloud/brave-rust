@@ -24,7 +24,7 @@ use webview2_com::{
     TrySuspendCompletedHandler, WebResourceRequestedEventHandler,
     WindowCloseRequestedEventHandler, ZoomFactorChangedEventHandler,
 };
-use windows::Win32::Foundation::{CloseHandle, HINSTANCE, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, FILETIME, HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_BORDER_COLOR,
     DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
@@ -54,7 +54,8 @@ use windows::Win32::System::Threading::{
     PROCESS_POWER_THROTTLING_STATE, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION,
     PROCESS_SET_QUOTA, PROCESS_VM_READ,
 };
-use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+use windows::Win32::System::SystemInformation::{GetLocalTime, GlobalMemoryStatusEx, MEMORYSTATUSEX};
+use windows::Win32::System::Time::SystemTimeToFileTime;
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT,
@@ -324,6 +325,16 @@ pub fn run_script(page: &ICoreWebView2, script: &str, done: impl FnOnce(String) 
     unsafe {
         let _ = page.ExecuteScript(&HSTRING::from(script), &handler);
     }
+}
+
+/// The number of days since a fixed one and the hour, on the clock of this computer.
+pub fn local_day_and_hour() -> (u64, u32) {
+    let now = unsafe { GetLocalTime() };
+    let mut ticks = FILETIME::default();
+    let _ = unsafe { SystemTimeToFileTime(&now, &mut ticks) };
+    let ticks = u64::from(ticks.dwHighDateTime) << 32 | u64::from(ticks.dwLowDateTime);
+    // From 1601, as Windows counts, to 1970, as JavaScript does.
+    ((ticks / 864_000_000_000).saturating_sub(134_774), u32::from(now.wHour))
 }
 
 /// How much of the computer's memory is taken, by whatever program.

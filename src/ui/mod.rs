@@ -26,12 +26,16 @@ const BOOT_SLOT: &str = "/*boot*/";
 pub fn render_chrome_page(settings: &AppSettings, is_private: bool) -> String {
     // The interpolated settings are all `sanitize()`d to fixed keywords.
     let attributes = format!(
-        r#"<html lang="en" data-theme="{}" data-accent="{}" data-layout="{}" data-private="{is_private}" data-collapsed="{}" data-bookmarks="{}""#,
+        r#"<html lang="en" data-theme="{}" data-accent="{}" data-layout="{}" data-private="{is_private}" data-collapsed="{}" data-bookmarks="{}" data-tint="{}" data-corners="{}" style="--own-light:#{:06x};--own-dark:#{:06x}""#,
         if is_private { "dark" } else { &settings.theme },
         settings.accent,
         settings.tab_layout,
         settings.sidebar_collapsed,
         settings.show_bookmarks_bar,
+        settings.tint,
+        settings.corners,
+        settings.accent_rgb(false),
+        settings.accent_rgb(true),
     );
     CHROME_HTML
         .replacen(r#"<html lang="en""#, &attributes, 1)
@@ -87,6 +91,7 @@ pub fn ui_event_script(event: &UiEvent) -> Result<String, serde_json::Error> {
 
 #[cfg(test)]
 mod tests {
+    use crate::settings::{ACCENTS, SCENES};
     use super::*;
     use crate::types::{
         IpcCommand, PAGE_INSET, SIDEBAR_COLLAPSED_WIDTH, SIDEBAR_WIDTH, SIDE_PANEL_WIDTH,
@@ -178,6 +183,28 @@ mod tests {
         ] {
             let declaration = format!("{name}: {value}px;");
             assert!(CHROME_CSS.contains(&declaration), "missing `{declaration}`");
+        }
+    }
+
+    #[test]
+    fn every_scene_and_accent_is_drawn() {
+        let html = include_str!("chrome.html");
+        for scene in SCENES {
+            assert!(CHROME_CSS.contains(&format!(".wp-{scene} {{")), "{scene} has no picture");
+            assert!(html.contains(&format!("data-value=\"{scene}\"")), "{scene} cannot be chosen");
+        }
+        let list = format!("const SCENES = ['{}'];", SCENES.join("', '"));
+        assert!(CHROME_JS.contains(&list), "newtab.js needs {list}");
+        for (id, light, dark) in ACCENTS {
+            let colors = format!("--accent: light-dark(#{light:06x}, #{dark:06x});");
+            assert!(CHROME_CSS.contains(&colors), "{id}: {colors}");
+        }
+    }
+
+    #[test]
+    fn every_search_engine_has_an_icon() {
+        for engine in ["google", "brave", "duck_duck_go", "bing", "ecosia", "startpage"] {
+            assert!(include_str!("chrome.html").contains(&format!("<symbol id=\"e-{engine}\"")), "{engine}");
         }
     }
 

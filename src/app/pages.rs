@@ -256,11 +256,20 @@ impl BrowserApp {
                 return;
             }
         }
-        match self.active_tab_id(window_id) {
-            Some(tab_id) => self.go_to(window_id, tab_id, url),
-            None => {
-                self.open_page(window_id, url, true, usize::MAX);
+        let typed_as = config::plain_form(input, &url);
+        let tab_id = match self.active_tab_id(window_id) {
+            Some(tab_id) => {
+                self.go_to(window_id, tab_id, url);
+                Some(tab_id)
             }
+            None => self.open_page(window_id, url, true, usize::MAX),
+        };
+        self.note_typed(tab_id, typed_as);
+    }
+
+    pub(super) fn note_typed(&mut self, tab_id: Option<TabId>, typed_as: Option<String>) {
+        if let Some(tab) = tab_id.and_then(|id| self.tab_mut(id)) {
+            tab.typed_as = typed_as;
         }
     }
 
@@ -322,6 +331,7 @@ impl BrowserApp {
         tab.shields_blocked = 0;
         tab.sleep_state = TabSleepState::Active;
         tab.upgraded_from = upgraded_from;
+        tab.typed_as = None;
         tab.is_loading = builtin.is_none();
         if let Some(title) = builtin {
             tab.view = None;
@@ -422,9 +432,12 @@ impl BrowserApp {
             }
             PageEvent::LoadStarted(url) => self.load_started(window_id, tab_id, url),
             PageEvent::LoadFinished(url) => self.load_finished(window_id, tab_id, url),
-            PageEvent::LoadFailed(url) => {
+            PageEvent::LoadFailed { url, has_bad_certificate } => {
                 let failed_upgrade = self.tab_mut(tab_id).is_some_and(|t| {
                     t.is_loading = false;
+                    let typed = t.typed_as.take();
+                    // A wrong certificate may be an attack: the page saying so stays.
+                    t.upgraded_from = t.upgraded_from.take().or(typed.filter(|_| !has_bad_certificate));
                     let secure = t.upgraded_from.as_deref().and_then(|u| shields::maybe_upgrade_https(u, true));
                     secure.is_some_and(|s| strip::page_key(&s) == strip::page_key(&url))
                 });
@@ -579,6 +592,7 @@ impl BrowserApp {
         if let Some(tab) = self.tab_mut(tab_id) {
             tab.is_loading = false;
             tab.upgraded_from = None;
+            tab.typed_as = None;
             tab.url.clone_from(&url);
             keep_zoom(tab, zoom);
             if let Some(view) = &tab.view {
@@ -662,6 +676,7 @@ impl BrowserApp {
         if let Some(tab) = win.tabs.active_tab_mut() {
             tab.is_loading = false;
             tab.upgraded_from = None;
+            tab.typed_as = None;
             if let Some(view) = &tab.view {
                 view.web.stop();
             }

@@ -33,7 +33,7 @@
       entry(b.url, b.title, shortUrl(b.url)),
       !S.isPrivate && removeButton('Remove bookmark', () => send('remove_bookmark', { id: b.id })))));
     $('bookmarks-empty').hidden = list.length > 0;
-    setText($('bookmarks-empty'), S.bookmarks.length ? 'No bookmark matches that.' : `Press ${keyOf('bookmark') || 'the star'} on a page to bookmark it.`);
+    emptyNote($('bookmarks-empty'), 'i-star', S.bookmarks.length ? 'No bookmark matches that.' : `Press ${keyOf('bookmark') || 'the star'} on a page to bookmark it.`);
   }
   $('bookmarks-filter').addEventListener('input', renderBookmarks);
 
@@ -77,7 +77,7 @@
     }
     $('history-list').replaceChildren(...out);
     $('history-empty').hidden = out.length > 0;
-    setText($('history-empty'), $('history-filter').value ? 'Nothing in your history matches that.' : 'Pages you visit show up here.');
+    emptyNote($('history-empty'), 'i-history', $('history-filter').value ? 'Nothing in your history matches that.' : 'Pages you visit show up here.');
     $('history-private').hidden = !S.isPrivate;
     $('btn-history-clear').hidden = S.isPrivate || !S.history.length;
   }
@@ -185,7 +185,7 @@
     reconcile($('downloads-list'), list.map(downloadRow));
     for (const id of downloadNodes.keys()) if (!S.downloads.some((d) => d.id === id)) downloadNodes.delete(id);
     $('downloads-empty').hidden = list.length > 0;
-    setText($('downloads-empty'), S.downloads.length ? 'No download matches that.' : 'Files you download show up here.');
+    emptyNote($('downloads-empty'), 'i-download', S.downloads.length ? 'No download matches that.' : 'Files you download show up here.');
     $('btn-downloads-clear').hidden = S.downloads.length === open.length;
   }
   $('downloads-filter').addEventListener('input', renderDownloads);

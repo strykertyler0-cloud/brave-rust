@@ -48,25 +48,49 @@ use crate::ui;
 pub struct Appearance {
     pub dark: bool,
     pub is_private: bool,
+    /// `0xRRGGBB` to mix into the frame.
+    pub tint: Option<u32>,
 }
 
+/// How much of the accent colour a tinted frame has; the same as in `chrome.css`.
+pub const TINT_FRAME: u32 = 18;
+pub const TINT_BAR: u32 = 12;
+pub const TINT_SURFACE: u32 = 5;
+const TINT_LINE: u32 = 18;
+
 impl Appearance {
+    /// `color` with `percent` of the tint in it, like `color-mix(in srgb, …)` in CSS.
+    pub fn tinted(self, color: u32, percent: u32) -> u32 {
+        let Some(tint) = self.tint.filter(|_| !self.is_private) else {
+            return color;
+        };
+        [16, 8, 0].iter().fold(0, |mixed, shift| {
+            let part = |c: u32| (c >> shift) & 0xff;
+            let sum = part(tint) * percent + part(color) * (100 - percent);
+            mixed | ((sum + 50) / 100) << shift
+        })
+    }
+
     /// Window frame colour; matches `--bar` in `chrome.css`.
     pub fn frame_rgba(self) -> (u8, u8, u8, u8) {
-        match self {
-            Self { is_private: true, .. } => (0x28, 0x1c, 0x39, 255),
-            Self { dark: true, .. } => (0x20, 0x20, 0x2b, 255),
-            Self { dark: false, .. } => (0xec, 0xee, 0xf5, 255),
-        }
+        let base = match self {
+            Self { is_private: true, .. } => 0x281c39,
+            Self { dark: true, .. } => 0x20202b,
+            Self { dark: false, .. } => 0xeceef5,
+        };
+        let [_, r, g, b] = self.tinted(base, TINT_BAR).to_be_bytes();
+        (r, g, b, 255)
     }
 
     /// Hairline colour around the window, a little stronger than `--line` in `chrome.css`.
     pub fn border_rgb(self) -> (u8, u8, u8) {
-        match self {
-            Self { is_private: true, .. } => (0x45, 0x35, 0x60),
-            Self { dark: true, .. } => (0x37, 0x37, 0x48),
-            Self { dark: false, .. } => (0xb8, 0xbb, 0xcc),
-        }
+        let base = match self {
+            Self { is_private: true, .. } => 0x453560,
+            Self { dark: true, .. } => 0x373748,
+            Self { dark: false, .. } => 0xb8bbcc,
+        };
+        let [_, r, g, b] = self.tinted(base, TINT_LINE).to_be_bytes();
+        (r, g, b)
     }
 
     /// Colour behind a page until its first load finishes.
@@ -213,6 +237,11 @@ pub fn open_download_folder(path: &str) {
     windows::open_download_folder(path);
 }
 
+/// The number of days since 1970 and the hour, on the clock of this computer.
+pub fn local_day_and_hour() -> (u64, u32) {
+    windows::local_day_and_hour()
+}
+
 /// How much of the computer's memory is taken, by whatever program.
 pub fn memory_in_use_percent() -> u32 {
     windows::memory_in_use_percent()
@@ -329,7 +358,10 @@ pub enum PageEvent {
     LoadStarted(String),
     LoadFinished(String),
     /// The main page could not be reached at all.
-    LoadFailed(String),
+    LoadFailed {
+        url: String,
+        has_bad_certificate: bool,
+    },
     /// An unencrypted address was stopped; `None` when there is nothing to try instead.
     PlainHttp {
         url: String,
@@ -1108,7 +1140,7 @@ mod tests {
     fn private_windows_ignore_the_light_theme() {
         assert_eq!(PageTheme::from_setting("light").for_window(true), PageTheme::Dark);
         assert_eq!(PageTheme::from_setting("light").for_window(false), PageTheme::Light);
-        let light_private = Appearance { dark: false, is_private: true };
+        let light_private = Appearance { dark: false, is_private: true, tint: None };
         assert_ne!(light_private.page_rgba(), (255, 255, 255, 255));
     }
 

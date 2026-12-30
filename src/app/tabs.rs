@@ -26,11 +26,12 @@ impl BrowserApp {
         input: Option<String>,
         activate: bool,
     ) -> Option<TabId> {
-        let url = match input {
-            Some(input) if !input.trim().is_empty() => self.address(&input),
-            _ => NEWTAB_URL.to_string(),
-        };
-        self.open_page(window_id, url, activate, usize::MAX)
+        let input = input.filter(|i| !i.trim().is_empty());
+        let url = input.as_deref().map_or_else(|| NEWTAB_URL.to_string(), |i| self.address(i));
+        let typed_as = input.and_then(|i| config::plain_form(&i, &url));
+        let tab_id = self.open_page(window_id, url, activate, usize::MAX);
+        self.note_typed(tab_id, typed_as);
+        tab_id
     }
 
     /// Like [`Self::open_tab`], but goes to the tab that already has the page if the
