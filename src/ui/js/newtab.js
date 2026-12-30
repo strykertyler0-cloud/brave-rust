@@ -166,7 +166,7 @@
   function dragLink(e, tile, from) {
     if (e.button !== 0) return;
     const main = e.currentTarget;
-    trackDrag(e, main, {
+    trackDrag(e, {
       begin: () => tile.classList.add('dragging'),
       move: (ev) => {
         const other = all('.shortcut:not(.add)', $('ntp-shortcuts')).find((o) => {

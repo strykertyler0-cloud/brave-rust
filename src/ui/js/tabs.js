@@ -120,25 +120,25 @@
 
   const isColumn = (list) => root.dataset.layout === 'vertical' && getComputedStyle(list).display !== 'grid';
 
-  /** Follow a press on `el` until it ends; `begin` runs once it has become a drag. */
-  function trackDrag(e, el, { begin, move, end }) {
+  /** Follow a press until it ends; `begin` runs once it has become a drag. From then on
+      the whole page holds the pointer: a tab would lose it by changing places. */
+  function trackDrag(e, { begin, move, end }) {
     const start = { x: e.clientX, y: e.clientY };
     let moved = false;
-    el.setPointerCapture(e.pointerId);
     const onMove = (ev) => {
       if (!moved && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 6) return;
-      if (!moved) { moved = true; hidePreview(); begin(); }
+      if (!moved) { moved = true; root.setPointerCapture(e.pointerId); hidePreview(); begin(); }
       move(ev);
     };
     const onEnd = (ev) => {
-      el.removeEventListener('pointermove', onMove);
-      el.removeEventListener('pointerup', onEnd);
-      el.removeEventListener('pointercancel', onEnd);
+      root.removeEventListener('pointermove', onMove);
+      root.removeEventListener('pointerup', onEnd);
+      root.removeEventListener('pointercancel', onEnd);
       end(ev, moved);
     };
-    el.addEventListener('pointermove', onMove);
-    el.addEventListener('pointerup', onEnd);
-    el.addEventListener('pointercancel', onEnd);
+    root.addEventListener('pointermove', onMove);
+    root.addEventListener('pointerup', onEnd);
+    root.addEventListener('pointercancel', onEnd);
   }
 
   /** The strip's child under the pointer, other than the ones being dragged. */
@@ -172,7 +172,7 @@
     const mates = S.splits.some((s) => s.left === id || s.right === id) ? null : tabById(before);
     const canSplit = !!mates && before !== id && !(isBuiltin(mates.url) && isBuiltin(tabById(id).url));
     let side = null;
-    trackDrag(e, el, {
+    trackDrag(e, {
       begin: () => { drag = id; el.classList.add('dragging'); },
       move: (ev) => {
         side = null;
@@ -226,7 +226,7 @@
   function startGroupDrag(e, id, el) {
     if (e.button !== 0) return;
     const block = [el, ...membersOf(id).map((t) => nodes.get(t.id).el)];
-    trackDrag(e, el, {
+    trackDrag(e, {
       begin: () => { drag = id; for (const b of block) b.classList.add('dragging'); },
       move: (ev) => {
         const other = childAt($('tabs'), ev, block);
@@ -432,7 +432,7 @@
     if (e.button !== 0) return;
     let frame = 0;
     let ratio = 0;
-    trackDrag(e, $('split-divider'), {
+    trackDrag(e, {
       begin: () => {},
       move: (ev) => {
         const whole = contentRect();

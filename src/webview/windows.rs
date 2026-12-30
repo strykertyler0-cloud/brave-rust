@@ -762,8 +762,11 @@ pub fn clear_browsing_data<F>(
         Ok(())
     }));
     let kinds = COREWEBVIEW2_BROWSING_DATA_KINDS(kinds_bits);
-    if let (Err(e), Some(done)) = (unsafe { profile.ClearBrowsingData(kinds, &handler) }, done.take()) {
-        done(Err(e.message()));
+    // `done` may only be taken after a failed call; the engine needs it otherwise.
+    if let Err(e) = unsafe { profile.ClearBrowsingData(kinds, &handler) } {
+        if let Some(done) = done.take() {
+            done(Err(e.message()));
+        }
     }
 }
 

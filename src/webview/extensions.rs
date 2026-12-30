@@ -159,8 +159,11 @@ impl ChildWebView {
                     ),
                 }
             };
-            if let (Err(e), Some(done)) = (called, done.take()) {
-                done(Err(explain("The extension could not be changed", &e)));
+            // `done` may only be taken after a failed call; the engine needs it otherwise.
+            if let Err(e) = called {
+                if let Some(done) = done.take() {
+                    done(Err(explain("The extension could not be changed", &e)));
+                }
             }
         });
     }
