@@ -3,7 +3,7 @@
 use super::pages::PageView;
 use super::strip::TabState;
 use super::*;
-use crate::downloads::{category, category_folder, file_name, free_path, Speed};
+use crate::downloads::{category, category_folder, file_name, original_name, free_path, Speed};
 use crate::fetch::{self, Plan, Report, Source, Transfer};
 use crate::types::{DownloadAction, DownloadItem, DownloadState};
 use crate::webview::{DownloadControl, DownloadOffer, DownloadProgress, EngineState};
@@ -170,13 +170,14 @@ impl BrowserApp {
     /// A page wants to save a file. The engine waits until it is told where, or not to.
     pub(super) fn download_offered(&mut self, window_id: WindowId, offer: DownloadOffer) {
         let offered = PathBuf::from(&offer.path);
+        let offered = offered.with_file_name(original_name(&offered));
         let note = self.concern(window_id, &offer.url, &offered);
         let item = DownloadItem {
             id: offer.id,
             filename: file_name(&offered),
             category: category(&offered).to_string(),
             url: offer.url,
-            save_path: offer.path,
+            save_path: offered.to_string_lossy().into_owned(),
             received_bytes: 0,
             total_bytes: offer.total,
             state: if note.is_some() {

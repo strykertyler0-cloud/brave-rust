@@ -44,6 +44,18 @@ pub fn file_name(path: &Path) -> String {
         .unwrap_or_else(|| "download".to_string())
 }
 
+/// The name without the ` (1)` that the engine adds because of a file in its own folder,
+/// which need not be the folder the user chose.
+pub fn original_name(offered: &Path) -> String {
+    let name = file_name(offered);
+    let plain = name.rfind(" (").and_then(|at| {
+        let (number, rest) = name[at + 2..].split_once(')')?;
+        let is_number = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+        is_number.then(|| format!("{}{rest}", &name[..at]))
+    });
+    plain.filter(|p| offered.with_file_name(p).exists()).unwrap_or(name)
+}
+
 /// `report.pdf`, or `report (1).pdf` when that is taken on disk or by a download
 /// that has not written its file yet.
 pub fn free_path(dir: &Path, name: &str, taken: &HashSet<PathBuf>) -> PathBuf {
@@ -103,6 +115,17 @@ impl Speed {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn drops_the_number_the_engine_added() {
+        let dir = std::env::temp_dir().join(format!("brave-rust-names-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.zip"), "").unwrap();
+        assert_eq!(original_name(&dir.join("a (1).zip")), "a.zip");
+        assert_eq!(original_name(&dir.join("b (1).zip")), "b (1).zip", "its own name");
+        assert_eq!(original_name(&dir.join("a (x).zip")), "a (x).zip");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn files_are_sorted_by_their_ending() {
