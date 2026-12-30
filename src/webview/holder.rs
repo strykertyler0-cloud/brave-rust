@@ -79,7 +79,7 @@ impl Process {
     fn started(&self) -> Option<u64> {
         let [mut start, mut end, mut kernel, mut user] = [FILETIME::default(); 4];
         unsafe { GetProcessTimes(self.0, &mut start, &mut end, &mut kernel, &mut user) }.ok()?;
-        Some(u64::from(start.dwHighDateTime) << 32 | u64::from(start.dwLowDateTime))
+        Some((u64::from(start.dwHighDateTime) << 32) | u64::from(start.dwLowDateTime))
     }
 
     /// It may be busy writing cookies and the like, so it gets the time to finish.

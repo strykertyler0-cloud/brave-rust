@@ -631,10 +631,8 @@ impl BrowserApp {
             if let Some(view) = &tab.view {
                 view.web.use_white_background();
                 let (back, forward) = (view.web.can_go_back(), view.web.can_go_forward());
-                if !tab.is_internal() {
-                    if tab.favicon.is_none() {
-                        icon = view.web.icon_address();
-                    }
+                if !tab.is_internal() && tab.favicon.is_none() {
+                    icon = view.web.icon_address();
                 }
                 tab.set_history(back, forward);
                 tab.restore_scroll();

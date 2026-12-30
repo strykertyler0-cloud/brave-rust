@@ -42,12 +42,34 @@ jobs:
             [ -f "$part" ] && echo "::error title=Clippy::$(sed ':a;N;$!ba;s/\n/%0A/g' "$part")"
           done
 
+  # Beside the job above, so that a complaint in one does not hide the other's.
+  browser:
+    name: Use the browser (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
       - name: Build release binary
         run: cargo build --release --locked
 
       - name: Use the browser itself, in ten areas
         shell: pwsh
-        run: ./scripts/test-app.ps1 target/release/brave-rust.exe -SecondsEach 420
+        run: |
+          ./scripts/test-app.ps1 target/release/brave-rust.exe -SecondsEach 420 *>&1 | Tee-Object app.txt
+          if ($LASTEXITCODE) {
+            $lines = @(Get-Content app.txt | Where-Object { $_ -notmatch "^      ok" } | Select-Object -First 60)
+            Write-Host "::error title=Browser::$($lines -join "%0A")"
+            exit 1
+          }
 
       - name: Report release binary size
         shell: pwsh
