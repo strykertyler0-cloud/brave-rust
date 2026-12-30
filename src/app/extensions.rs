@@ -335,7 +335,7 @@ impl BrowserApp {
                 from_store.into_iter().map(fetch).collect::<Vec<_>>()
             },
             move |app, results| {
-                let (mut updated, mut failed) = (0, 0);
+                let (mut updated, mut failed, mut asking) = (0, 0, 0);
                 for (old, new) in results {
                     let Ok(new) = new else {
                         failed += 1;
@@ -345,13 +345,25 @@ impl BrowserApp {
                     if new.info.version == old.version {
                         let _ = std::fs::remove_dir_all(&new.folder);
                     } else if wants_more {
-                        // New powers need a new yes.
-                        app.ask_install(window_id, new, false);
+                        // New powers need a new yes, for one extension at a time.
+                        asking += 1;
+                        if asking == 1 {
+                            app.ask_install(window_id, new, false);
+                        } else {
+                            let _ = std::fs::remove_dir_all(&new.folder);
+                        }
                     } else {
                         updated += 1;
                         let info = ExtensionInfo { id: old.id, ..new.info };
                         app.add_to_engine(Some(window_id), info);
                     }
+                }
+                if asking > 1 {
+                    app.say(window_id, "Look for updates again after this one: more extensions ask for new permissions");
+                    return;
+                }
+                if asking == 1 && updated == 0 {
+                    return; // The question says it all.
                 }
                 let message = match (updated, failed) {
                     (0, 0) => "Your extensions are up to date".to_string(),

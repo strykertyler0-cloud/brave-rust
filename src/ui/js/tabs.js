@@ -15,7 +15,11 @@
     el.oncontextmenu = (e) => tabMenu(id, e.clientX, e.clientY);
     el.onkeydown = (e) => { if (e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); send('select_tab', { tab_id: id }); } };
     el.onpointerdown = (e) => startTabDrag(e, id, el);
-    el.onpointerenter = () => schedulePreview(id);
+    el.onpointerenter = () => {
+      const tab = tabById(id);
+      el.title = S.settings.tab_previews || !tab ? '' : tab.title || shortUrl(tab.url);
+      schedulePreview(id);
+    };
     el.onpointerleave = hidePreview;
     el.dataset.id = id;
     return { el, title, sound, close, key: '', iconKey: '' };
@@ -66,7 +70,13 @@
       reconcile($('tabs-pinned'), pinned);
       reconcile($('tabs'), rest);
     }
-    for (const [id, node] of nodes) if (!seen.has(id)) { node.el.remove(); nodes.delete(id); shots.delete(id); }
+    for (const [id, node] of nodes) if (!seen.has(id)) {
+      node.el.remove();
+      nodes.delete(id);
+      shots.delete(id);
+      // Nothing says that the pointer has left a tab that is gone.
+      if (previewOf === id) hidePreview();
+    }
     for (const [id, chip] of chips) if (!drawn.has(id)) { chip.el.remove(); chips.delete(id); }
   }
 
@@ -100,7 +110,6 @@
       node.el.hidden = folded;
       if (group) node.el.dataset.color = group.color; else delete node.el.dataset.color;
       node.el.setAttribute('aria-label', title);
-      node.el.title = S.settings.tab_previews ? '' : title;
       setText(node.title, title);
       node.sound.hidden = !(tab.is_audible || tab.is_muted);
       node.sound.replaceChildren(svg(tab.is_muted ? 'i-muted' : 'i-sound'));

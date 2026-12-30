@@ -124,7 +124,6 @@
     return (text) => words.every((w) => text.toLowerCase().includes(w));
   }
 
-  /** Site icon, falling back to the first letter of the site's name. */
   /** Always the same one of the named colors for the same text. */
   function colorOf(text) {
     let sum = 7;
@@ -132,6 +131,7 @@
     return Object.keys(COLORS)[sum % 8];
   }
 
+  /** Site icon, falling back to the first letter of the site's name. */
   function siteIcon(url, src, cls = 'icon', name = hostOf(url)) {
     const box = h('span', { class: cls, 'aria-hidden': 'true' });
     const host = hostOf(url);
@@ -504,12 +504,12 @@
   });
 
   let toastTimer = 0;
-  /** A short message, optionally with something to press. */
   /** What a list says while there is nothing in it. */
   function emptyNote(el, icon, text) {
     if (el.textContent !== text) el.replaceChildren(svg(icon), text);
   }
 
+  /** A short message, optionally with something to press. */
   function toast(message, label, action) {
     clearTimeout(toastTimer);
     pops.toast.replaceChildren(h('span', null, message));

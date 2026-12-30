@@ -6,7 +6,9 @@ use super::*;
 impl BrowserApp {
     /// The last window has closed. `true` if it stays behind.
     pub(super) fn stand_by(&mut self, window_id: WindowId, mut win: BrowserWindow) -> bool {
-        if !self.settings.keep_ready || self.is_exiting || win.is_private {
+        // A new version that is in place should be the one that opens next.
+        let is_outdated = self.updates.is_ready();
+        if !self.settings.keep_ready || self.is_exiting || win.is_private || is_outdated {
             return false;
         }
         win.window.set_visible(false);
@@ -22,6 +24,7 @@ impl BrowserApp {
         // What the UI held goes with the page that held it.
         win.ui_page.replace(UiPage::Loading(Vec::new()));
         win.chrome.reload_chrome();
+        self.logins = logins::LoginState::default();
         self.previous_session = self.storage.get_session().unwrap_or_default();
         self.fingerprint_salt = RandomState::new().build_hasher().finish();
         self.standby = Some((window_id, win));

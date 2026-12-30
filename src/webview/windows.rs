@@ -750,8 +750,10 @@ pub fn open_download_folder(path_str: &str) {
     }
     let path = Path::new(trimmed);
     if path.is_file() {
+        use std::os::windows::process::CommandExt;
+        // Explorer wants the quotes around the path alone, not around the argument.
         let _ = std::process::Command::new("explorer.exe")
-            .arg(format!("/select,{}", path.display()))
+            .raw_arg(format!("/select,\"{}\"", path.display()))
             .spawn();
     } else if path.is_dir() {
         let _ = std::process::Command::new("explorer.exe")
@@ -1347,7 +1349,6 @@ pub fn attach_state_hooks(webview: &WebView, report: &Rc<dyn Fn(PageEvent)>) {
     }
 }
 
-/// A popup goes away when it closes itself or the user turns to something else.
 type WaitingWindow = (ICoreWebView2NewWindowRequestedEventArgs, ICoreWebView2Deferral);
 
 thread_local! {
@@ -1405,6 +1406,7 @@ pub fn refuse_new_window(id: u64) {
     answer_new_window(id, None);
 }
 
+/// A popup goes away when it closes itself or the user turns to something else.
 pub fn attach_close_hooks(webview: &WebView, on_event: Rc<dyn Fn(PopupEvent)>) {
     let mut token = 0;
     unsafe {

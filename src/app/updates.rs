@@ -22,6 +22,13 @@ pub struct Updates {
     is_scheduled: bool,
 }
 
+impl Updates {
+    /// A newer version has taken the place of this one.
+    pub fn is_ready(&self) -> bool {
+        self.stage == UpdateStage::Ready
+    }
+}
+
 impl BrowserApp {
     /// Once per run: notice that this version is new, and start looking for others.
     pub(super) fn schedule_updates(&mut self) {
@@ -102,6 +109,9 @@ impl BrowserApp {
     }
 
     fn release_known(&mut self, release: Option<Release>, asked: bool) {
+        if matches!(self.updates.stage, UpdateStage::Downloading | UpdateStage::Ready) {
+            return; // An answer that was on its way when the update began.
+        }
         let newer = release.filter(|r| updates::is_newer(&r.version, VERSION));
         let is_new = newer.is_some();
         self.updates.release = newer;
@@ -147,6 +157,8 @@ impl BrowserApp {
             Ok(()) => {
                 log_info!("version {version} is in place");
                 app.set_update_stage(UpdateStage::Ready);
+                // Out of sight, nobody is disturbed by making way for it.
+                app.is_done |= app.windows.is_empty() && app.standby.is_some();
             }
             Err(message) => {
                 log_error!("the update failed: {message}");

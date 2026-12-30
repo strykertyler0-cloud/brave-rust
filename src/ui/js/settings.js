@@ -453,6 +453,7 @@
       $('never-list').replaceChildren(...S.never.map((origin) => h('li', null,
         h('span', { class: 'entry' }, siteIcon(origin), h('span', { class: 'text' }, h('span', null, shortUrl(origin)))),
         iconButton('i-close', 'Offer to save here again', () => send('allow_password_site', { origin })))));
+      renderOverview();
     }
     $('passwords-filter').addEventListener('input', renderPasswords);
     $('btn-import').onclick = () => { $('import-done').hidden = true; send('import_passwords'); };
