@@ -343,8 +343,10 @@
   function openDrawer(open) {
     if (open) buildNtpControls();
     drawerOpen = open;
-    $('ntp-drawer').hidden = !open;
-    $('ntp').classList.toggle('drawer-open', open);
+    makeRoom(document.querySelector('.ntp-sections'), () => {
+      $('ntp-drawer').hidden = !open;
+      $('ntp').classList.toggle('drawer-open', open);
+    });
     $('ntp-customize').setAttribute('aria-expanded', open);
     placeNtpControls();
     if (open) renderControls();

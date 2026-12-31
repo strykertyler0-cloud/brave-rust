@@ -16,7 +16,7 @@ A small, fast browser for Windows that blocks ads and steps aside while you play
 
 ## Install
 
-1. Download `BraveRust-Setup-0.10.0.exe` from the [latest release](https://github.com/strykertyler0-cloud/brave-rust/releases/latest).
+1. Download `BraveRust-Setup-0.10.1.exe` from the [latest release](https://github.com/strykertyler0-cloud/brave-rust/releases/latest).
 2. Run it. It needs no administrator rights.
 
 Works on 64-bit Windows 10 and 11. Windows 10 may also need Microsoft's free [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/consumer/).
@@ -27,7 +27,7 @@ The program is not code signed, so Windows may warn you the first time. To use i
 
 This is a fork of [AdhaRafi/brave-rust](https://github.com/AdhaRafi/brave-rust). Compared with its version 0.2.0:
 
-| | Original 0.2.0 | This version, 0.10.0 |
+| | Original 0.2.0 | This version, 0.10.1 |
 |---|---|---|
 | **Start: something to see and type in** | 0.87 s | **0.06 s** |
 | **Start: fully drawn** | 0.87 s | **0.43 s** |

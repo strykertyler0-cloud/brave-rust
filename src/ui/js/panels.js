@@ -8,8 +8,10 @@
 
   function renderPanel() {
     const open = S.panel !== 'none';
-    $('panel').hidden = !open;
-    document.body.classList.toggle('panel-open', open);
+    makeRoom(document.querySelector('.ntp-sections'), () => {
+      $('panel').hidden = !open;
+      document.body.classList.toggle('panel-open', open);
+    });
     for (const btn of all('.foot [data-panel]')) btn.setAttribute('aria-pressed', btn.dataset.panel === S.panel);
     $('btn-tab-search').setAttribute('aria-pressed', S.panel === 'tabs');
     for (const view of all('.view')) view.hidden = view.dataset.view !== S.panel;
@@ -28,7 +30,7 @@
       page below the pointer. */
   function goalAt(ev) {
     if (within($('tabbar').getBoundingClientRect(), ev)) {
-      const order = all('.tab');
+      const order = all('.tabs .tab');
       const column = root.dataset.layout === 'vertical';
       const under = order.find((el) => !el.hidden && within(el.getBoundingClientRect(), ev));
       // Between two of them there is a gap.

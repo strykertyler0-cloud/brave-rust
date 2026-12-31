@@ -41,8 +41,19 @@
 
   const isChosen = (el) => el.getAttribute('aria-selected') === 'true';
 
+  /** Only a strip that is too short for its tabs cuts them off. One that gets shorter does
+      not: they are still on their way. */
+  function fitStrip() {
+    const list = $('tabs');
+    const [first, last] = [[...list.children].find((el) => !el.hidden), [...list.children].findLast((el) => !el.hidden)];
+    list.classList.toggle('fits', !last || (root.dataset.layout === 'vertical'
+      ? last.offsetTop + last.offsetHeight - first.offsetTop + 2 <= list.clientHeight
+      : last.offsetLeft + last.offsetWidth - first.offsetLeft + 2 <= list.clientWidth));
+  }
+
   /** Keeps the chosen tab in sight, while it grows and in a window that gets smaller. */
   const inSight = new ResizeObserver(() => {
+    fitStrip();
     const list = $('tabs');
     const el = [...list.children].find(isChosen);
     if (!el) return;
@@ -61,7 +72,7 @@
   }
 
   /** What lies under the chosen tab, wherever it is on its way. */
-  const pill = () => all('.tab').find(isChosen)?.querySelector('.pill');
+  const pill = () => all('.tabs .tab').find(isChosen)?.querySelector('.pill');
 
   /** The strip answers at once; the page follows as soon as the browser has it. */
   function selectTab(id) {
@@ -70,7 +81,7 @@
     if (!node || isChosen(node.el)) return;
     const from = pill()?.getBoundingClientRect();
     // Not only the active one: the browser may not have answered the last press yet.
-    for (const el of all('.tab').filter(isChosen)) el.setAttribute('aria-selected', 'false');
+    for (const el of all('.tabs .tab').filter(isChosen)) el.setAttribute('aria-selected', 'false');
     node.el.setAttribute('aria-selected', 'true');
     watchChosen(node.el);
     growFrom(node.el.querySelector('.pill'), from);
@@ -83,10 +94,29 @@
     if (group) send('update_group', { group: { ...group, collapsed: !group.collapsed } });
   }
 
-  let placed = [];
-  const glideable = () => [...[...nodes.values(), ...chips.values()].map((n) => n.el).filter((el) => el.isConnected && !el.hidden), $('btn-new-tab')];
+  /** Which tabs are where, as far as it changes the places of others. */
+  let placed = '';
+  const isFolded = (tab) => tab.id !== S.activeId && !!groupById(tab.group)?.collapsed;
+  /** Everything in the strip that can be seen, in order. */
+  const strip = () => [...$('tabs-pinned').children, ...$('tabs').children, $('btn-new-tab')].filter((el) => !el.hidden);
+  const isGrid = (list) => root.dataset.layout === 'vertical' && !isColumn(list);
 
   function renderTabs() {
+    const places = S.tabs.map((t) => [t.id, t.group, t.is_pinned, isFolded(t)]).join();
+    const glides = !drag && mayMove() && S.tabs.length <= MOST_GLIDING && places !== placed;
+    placed = places;
+    const old = glides ? strip() : [];
+    const before = placesOf(old);
+    // Each one that goes, and what stays before and after it.
+    const goes = (el) => (el.dataset.gid ? !S.tabs.some((t) => t.group === Number(el.dataset.gid))
+      : !!el.dataset.id && !S.tabs.some((t) => t.id === Number(el.dataset.id) && !isFolded(t)));
+    const going = [];
+    old.forEach((el, at) => {
+      const ghost = goes(el) && ghostOf(el);
+      if (!ghost) return;
+      ghost.querySelector('.pill')?.remove(); // It moves on to the next tab.
+      going.push([ghost, old.slice(0, at).findLast((other) => !goes(other)), old.slice(at + 1).find((other) => !goes(other)), el.parentElement]);
+    });
     const seen = new Set();
     const wasChosen = mayMove() && pill();
     const from = wasChosen && wasChosen.getBoundingClientRect();
@@ -106,11 +136,6 @@
       paintTab(node, tab, shown);
       (tab.is_pinned ? pinned : rest).push(node.el);
     }
-    const glides = !drag && mayMove() && S.tabs.length <= MOST_GLIDING
-      && (S.tabs.length !== placed.length || S.tabs.some((t, i) => t.id !== placed[i]));
-    placed = S.tabs.map((t) => t.id);
-    const before = glides && placesOf(glideable());
-    if (before) for (const [id, node] of nodes) if (!seen.has(id)) leave(node.el);
     if (!drag) {
       reconcile($('tabs-pinned'), pinned);
       reconcile($('tabs'), rest);
@@ -123,9 +148,51 @@
       if (previewOf === id) hidePreview();
     }
     for (const [id, chip] of chips) if (!drawn.has(id)) { chip.el.remove(); chips.delete(id); }
-    // A new one comes out from under its neighbor.
-    if (before) glide(glideable(), before, root.dataset.layout === 'vertical' ? [0, -12] : [-24, 0]);
+    if (glides) moveStrip(before, going, wasChosen && pill() !== wasChosen ? pill()?.parentElement : null);
     if (wasChosen && pill() !== wasChosen) growFrom(pill(), from);
+  }
+
+  /** Tabs take their new places side by side: none lies on another or is cut off on the way.
+      `next` is the one that is chosen from now on, if that has changed. */
+  function moveStrip(before, going, next) {
+    fitStrip();
+    const now = strip();
+    const isUpright = root.dataset.layout === 'vertical';
+    const [enter, edge] = isUpright ? [[0, -12], 'top'] : [[-24, 0], 'left'];
+    const far = isUpright ? 12 : 24;
+    const clipOf = (el, after) => {
+      if (before.has(el)) {
+        const more = isUpright || el === next ? 0 : after.get(el).width - before.get(el).width;
+        // A group's label has a shape of its own, and what is new in it appears once there is room.
+        if (more >= 1 && el.dataset.gid) {
+          el.lastChild.animate([{ opacity: 0 }, { opacity: 0, offset: 0.5 }, { opacity: 1 }], SPRING.glide);
+          return `inset(0px ${more}px 0px 0px round ${getComputedStyle(el).borderRadius})`;
+        }
+        return more >= 1 ? `inset(-12px ${more}px -4px -1px)` : null;
+      }
+      if (isGrid(el.parentElement)) return null;
+      // A new one comes out between its neighbors.
+      const at = now.indexOf(el);
+      const moved = (other) => (before.has(other) ? after.get(other)[edge] - before.get(other)[edge] : 0);
+      const start = far + Math.max(0, -moved(now[at - 1]));
+      const end = moved(now.slice(at + 1).find((other) => before.has(other))) - far;
+      return isUpright ? `inset(${start}px -1px ${end}px)` : `inset(-12px ${end}px -4px ${start}px)`;
+    };
+    // Its background comes over from the last one, so only what is on it appears.
+    const isNew = next && !before.has(next);
+    const after = glide(isNew ? now.filter((el) => el !== next) : now, before, enter, clipOf);
+    if (isNew) for (const part of next.children) if (!part.matches('.pill')) part.animate([{ opacity: 0 }, { opacity: 0, offset: 0.3 }], SPRING.glide);
+    // One that is chosen now grows with its background: what is on it waits for that.
+    const more = next && before.has(next) && !isUpright ? after.get(next).width - before.get(next).width : 0;
+    if (more >= 1) {
+      next.querySelector('.title').animate([{ clipPath: `inset(0 ${more}px 0 0)` }, { clipPath: 'inset(0)' }], SPRING.glide);
+      next.querySelector('.close').animate([{ opacity: 0 }, { opacity: 0, offset: 0.5 }], SPRING.glide);
+    }
+    for (const [ghost, leader, follower, list] of going) {
+      if (isGrid(list) || !after.has(follower)) { leave(ghost); ghost.remove(); continue; }
+      const least = (after.get(leader)?.[isUpright ? 'bottom' : 'right'] ?? 0) + 3;
+      closeUp(ghost, before.get(follower), after.get(follower), least, isUpright);
+    }
   }
 
   function paintChip(group) {
@@ -146,7 +213,7 @@
     const title = tab.title || shortUrl(tab.url);
     const group = groupById(tab.group);
     const beside = shown.size > 1 && shown.has(tab.id);
-    const folded = !!group?.collapsed && !active;
+    const folded = isFolded(tab);
     const key = [title, tab.sleep_state, tab.is_audible, tab.is_muted, tab.is_locked, beside, folded, group?.color].join('\u0001');
     // Compared with what is on screen, which a press may have changed already.
     if (node.el.getAttribute('aria-selected') !== String(active)) {
@@ -259,7 +326,7 @@
           send('split_with', { tab_id: id });
           if (side === 'left') send('swap_split');
         } else {
-          const order = all('.tab');
+          const order = all('.tabs .tab');
           send('move_tab', { tab_id: id, to_index: order.indexOf(el), group: groupAtDrop(id, el, ev) });
         }
         renderTabs();
@@ -303,7 +370,7 @@
         if (!moved) { toggleGroup(id); return; }
         for (const b of block) b.classList.remove('dragging');
         drag = null;
-        const order = all('.tab').filter((t) => !block.includes(t) || t === block[1]);
+        const order = all('.tabs .tab').filter((t) => !block.includes(t) || t === block[1]);
         send('move_group', { group_id: id, to_index: order.indexOf(block[1]) });
       },
     });

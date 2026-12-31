@@ -2,6 +2,20 @@
 
 All notable changes to **brave-rust** are documented in this file.
 
+## [0.10.1] - 2026-12-31
+
+### Fixed
+- The close button of a tab no longer jumps to the right when the pointer leaves the tab. It fades where it is.
+- Closing, opening, pinning and grouping tabs: they now move side by side. Before, the last tab could be cut off on its right, and tabs could slide over each other.
+- In a window that fills the screen, a tab can be clicked at the very top edge of the screen again. The same goes for its close button and the button for a new tab.
+- The outline around a tab that you hold stays within the tab.
+- Tabs of a group that is folded or opened glide instead of jumping.
+- The new tab page glides aside for the side panel and the panel to customize it instead of jumping.
+- Pages, panels and messages are no longer cut off at an edge for a moment while they appear, and no scroll bar flashes up.
+- In a narrow window, the button to add a shortcut could be cut off. The lock of a locked tab lay on the end of its title.
+- A page that took the keyboard very early could leave what you had typed in the address bar instead of its address.
+- A bookmark dropped exactly in the gap between two tabs opened behind all tabs instead of there.
+
 ## [0.10.0] - 2026-12-30
 
 ### New look

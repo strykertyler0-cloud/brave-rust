@@ -89,6 +89,7 @@ svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; s
 .switch[aria-checked="true"]::after { transform: translateX(16px); background: var(--on-accent); }
 .switch[aria-checked="true"]:active:not(:disabled)::after { transform: translateX(13px); }
 .switch:disabled { opacity: 0.45; }
+:is(.switch, .btn, .swatches button, input, select) { scroll-margin-block: 12px; }
 .switch:focus-visible, .btn:focus-visible, .swatches button:focus-visible { outline-offset: 2px; }
 .seg { --chosen: light-dark(#ffffff, color-mix(in srgb, var(--raised) 80%, #ffffff)); display: flex; padding: 3px; border-radius: var(--radius); background: var(--hover); }
 .seg button { flex: 1; padding: 4px 11px; border-radius: var(--radius-sm); color: var(--muted); white-space: nowrap; }
@@ -174,12 +175,15 @@ svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; s
 /* Tabs */
 .tabbar { position: fixed; display: flex; isolation: isolate; }
 .tab { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; height: 32px; padding: 0 5px 0 10px; border-radius: var(--radius); color: var(--muted); touch-action: none; }
-.tab:hover { background: var(--hover); color: var(--text); }
+.tab:is(:hover, .held) { background: var(--hover); color: var(--text); }
 .tab[aria-selected="true"] { background: none; color: var(--text); }
 /* Lies below all tabs, so that it can pass under the others on its way to the next one. */
 .pill { position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: var(--raised); box-shadow: 0 1px 2px light-dark(rgb(0 0 0 / 0.12), rgb(0 0 0 / 0.35)); transform-origin: 0 0; pointer-events: none; }
 .tab:not([aria-selected="true"]) .pill { display: none; }
-.tab .title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent); }
+/* The title fades out where it ends, or where the close button lies above it. */
+@property --covered { syntax: "<length>"; inherits: false; initial-value: 0px; }
+.tab .title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; mask-image: linear-gradient(to right, #000 calc(100% - 16px - var(--covered)), transparent calc(100% - var(--covered))); transition: --covered var(--quick); }
+.tab:is(:hover, .held, .locked, [aria-selected="true"], :has(.close:focus-visible)) .title:has(+ [hidden]) { --covered: 23px; }
 .tab.asleep .icon { opacity: 0.72; filter: grayscale(0.7); }
 .tab.asleep .title { opacity: 0.8; }
 .icon { display: grid; place-items: center; flex: none; width: 16px; height: 16px; border-radius: 4px; overflow: hidden; }
@@ -194,9 +198,12 @@ svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; s
 .tab .sound, .tab .close { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: var(--radius-sm); color: var(--muted); }
 .tab .sound svg, .tab .close svg { width: 14px; height: 14px; }
 .tab .sound:hover, .tab .close:hover { background: var(--press); color: var(--text); }
-.tab .close { opacity: 0; transition: opacity var(--quick), background-color var(--quick); }
-.tab:hover .close, .tab[aria-selected="true"] .close, .tab .close:focus-visible { opacity: 1; }
+/* Has a place of its own, so that nothing moves when it comes and goes. */
+.tab .close { position: absolute; z-index: 1; top: 5px; right: 5px; opacity: 0; transition: opacity var(--quick), background-color var(--quick); }
+.tab .sound { margin-right: 22px; }
+.tab:is(:hover, .held) .close, .tab[aria-selected="true"] .close, .tab .close:focus-visible { opacity: 1; }
 .tabs.pinned .title, .tabs.pinned .close { display: none; }
+.tabs.pinned .sound { margin-right: 0; }
 .new-tab { display: flex; align-items: center; gap: 8px; flex: none; height: 32px; padding: 0 9px; border-radius: var(--radius); color: var(--muted); }
 .new-tab svg { width: 16px; height: 16px; transition: transform var(--pop); }
 .new-tab:hover { background: var(--hover); color: var(--text); }
@@ -205,7 +212,7 @@ svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; s
 
 [data-layout="vertical"] .tabbar { top: var(--head-h); bottom: 0; left: 0; width: var(--sidebar-w); flex-direction: column; gap: 2px; padding: 2px 8px 6px; }
 [data-layout="vertical"] .tabs { display: flex; flex-direction: column; gap: 2px; }
-[data-layout="vertical"] #tabs { overflow: hidden auto; margin: 0 -8px; padding: 1px 8px; }
+[data-layout="vertical"] #tabs { overflow: hidden auto; min-height: 0; margin: 0 -8px; padding: 1px 8px; }
 [data-layout="vertical"] .pinned { display: grid; grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)); gap: 4px; padding-bottom: 6px; }
 [data-layout="vertical"] .pinned:empty { display: none; }
 [data-layout="vertical"] .pinned .tab { justify-content: center; padding: 0; background: var(--hover); }
@@ -224,13 +231,14 @@ svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; s
 
 [data-layout="top"] .tabbar { top: 0; left: 0; right: 138px; height: var(--tabs-h); align-items: center; gap: 4px; padding: 2px 48px 0 8px; }
 [data-layout="top"] .tabs { display: flex; gap: 3px; min-width: 0; }
-[data-layout="top"] #tabs { overflow: auto hidden; scrollbar-width: none; padding: 3px 1px; }
+/* It cuts off what sticks out, so it has to reach up to the edge of the window. */
+[data-layout="top"] #tabs { overflow: auto hidden; scrollbar-width: none; margin-top: -2px; padding: 5px 1px 3px; }
+[data-layout] #tabs.fits { overflow: visible; }
 [data-layout="top"] #tabs .tab { flex: 0 1 auto; width: 216px; min-width: 76px; }
 [data-layout="top"] #tabs .tab[aria-selected="true"] { min-width: 112px; }
-/* The room of the hidden button belongs to the title. */
-[data-layout="top"] .tab:not([aria-selected="true"], :hover) .close:not(:focus-visible) { width: 0; margin-left: -8px; }
+[data-layout="top"] #tabs .tab:has(.sound:not([hidden])) { min-width: 98px; }
 [data-layout="top"] #tabs .tab:not([aria-selected="true"], :hover, :first-child)::before { content: ""; position: absolute; left: -2px; top: 9px; bottom: 9px; width: 1px; background: var(--line); }
-[data-layout="top"] #tabs .tab[aria-selected="true"] + .tab::before { visibility: hidden; }
+[data-layout="top"] #tabs .tab:is([aria-selected="true"], .dragging) + .tab::before { visibility: hidden; }
 [data-layout="top"] .pinned { flex: none; }
 [data-layout="top"] .pinned .tab { padding: 0 9px; }
 [data-layout="top"] .new-tab { padding: 0 8px; }
@@ -241,7 +249,7 @@ svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; s
 [data-layout="top"] body.maximized :is(.new-tab, #btn-tab-search)::after { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 6px; }
 [data-layout="top"] body.maximized #btn-tab-search::after { left: -8px; }
 [data-layout="top"] body.maximized #tabs .tab .close::after { content: ""; position: absolute; z-index: 1; left: 0; right: 0; bottom: 100%; height: 11px; }
-[data-layout="top"] .new-tab, .tab .close { position: relative; }
+[data-layout="top"] .new-tab { position: relative; }
 [data-layout="top"] .new-tab span, [data-layout="top"] .foot { display: none; }
 
 /* The page area: the New Tab Page sits exactly where a page would. */
@@ -429,8 +437,9 @@ kbd { font: inherit; font-size: 12px; color: var(--muted); }
 .tab.beside:not([aria-selected="true"]) { color: var(--text); box-shadow: inset 0 0 0 1px var(--line); background: var(--hover); }
 .tab.locked .close { opacity: 1; }
 .tab.locked .close:not(:hover) { color: inherit; opacity: 0.7; }
-.dragging { z-index: 1; opacity: 0.92; }
-.tab.dragging { background: var(--raised); scale: 1.03; box-shadow: 0 0 0 1px var(--accent); }
+.dragging { z-index: 1; }
+/* The outline lies inside: around the tab it would run into its neighbors. */
+.tab.dragging { background: var(--raised); box-shadow: inset 0 0 0 1.5px var(--accent); }
 .tab.dragging .pill { display: none; }
 .tabs.pinned .tab.locked::after { content: ""; position: absolute; right: 3px; bottom: 3px; width: 5px; height: 5px; border-radius: 50%; background: var(--muted); }
 [data-layout="vertical"] .chip-group { max-width: none; margin-top: 6px; height: 24px; justify-content: space-between; }
@@ -553,7 +562,7 @@ input[type="color"] { width: 48px; height: 28px; padding: 2px; border: 1px solid
 [data-theme="light"] .ntp-drawer { color-scheme: light; }
 [data-theme="dark"] .ntp-drawer { color-scheme: dark; }
 .ntp.colored { color: var(--text); --muted: light-dark(#3d3f4e, #d4d4e2); }
-.ntp-scroll { position: relative; flex: 1; min-height: 0; overflow: hidden auto; }
+.ntp-scroll { container-type: inline-size; position: relative; flex: 1; min-height: 0; overflow: hidden auto; }
 .ntp.drawer-open .ntp-scroll { margin-right: 340px; }
 .ntp-sections { width: min(680px, 100% - 48px); margin: 0 auto; padding: clamp(20px, 15vh, 190px) 0 72px; display: grid; gap: 28px; align-items: start; }
 .ntp-sections > .off { display: none; }
@@ -697,6 +706,10 @@ input[type="date"] { padding: 4px 8px; border: 1px solid var(--line); border-rad
 .edges [data-edge="sw"] { inset: auto auto 0 0; width: 10px; height: 10px; cursor: nesw-resize; }
 body.maximized .edges, body.fullscreen .edges { display: none; }
 
+/* In a full row it goes to the next one, or it would leave the page. */
+@container (max-width: 840px) { .shortcut.add:nth-child(n + 7) { margin-right: 0 !important; } }
+@container (max-width: 740px) { .shortcut.add:nth-child(n + 6) { margin-right: 0 !important; } }
+@container (max-width: 640px) { .shortcut.add:nth-child(n + 4) { margin-right: 0 !important; } }
 @container (max-width: 700px) {
   .ntp-clock { font-size: 64px !important; }
   /* Small controls stay beside their text, which has room to wrap. */
@@ -710,15 +723,17 @@ body.maximized .edges, body.fullscreen .edges { display: none; }
 /* Things that come in. Menus, tabs and lists are moved by motion.js, which knows where
    they come from. */
 @keyframes fade { from { opacity: 0; } }
-@keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+/* Downwards: from below, a page would be longer than its window for a moment. */
+@keyframes settle { from { opacity: 0; transform: translateY(-8px); } }
 @keyframes grow { from { opacity: 0; transform: scale(0.94); } }
-@keyframes from-right { from { opacity: 0; transform: translateX(28px); } }
+@keyframes from-right { from { opacity: 0; transform: translateX(8px); } }
 .ghost { position: fixed !important; z-index: 9; margin: 0 !important; pointer-events: none; }
-.ntp-drawer:not([hidden]) { animation: from-right var(--drift); }
+.ntp-drawer:not([hidden]) { animation: fade var(--calm) linear; }
+.ntp-drawer:not([hidden]) > * { animation: from-right var(--drift); }
 /* The search box stands still: somebody may type already. */
 .ntp.enters .ntp-clock { animation: grow var(--drift); }
-.ntp.enters .ntp-sections > :not(.ntp-find, .ntp-links) { animation: rise var(--drift) backwards; }
-.ntp.enters .shortcut:not(.add) { animation: rise var(--drift) backwards; animation-delay: calc(18ms * min(sibling-index(), 10)); }
+.ntp.enters .ntp-sections > :not(.ntp-find, .ntp-links) { animation: settle var(--drift) backwards; }
+.ntp.enters .shortcut:not(.add) { animation: settle var(--drift) backwards; animation-delay: calc(18ms * min(sibling-index(), 10)); }
 .ntp.enters .ntp-corner { animation: fade 0.28s linear; }
 /* When the browser starts, its last picture is there already. What has changed since then
    comes in softly. */
@@ -737,9 +752,9 @@ details > summary > svg:last-child { transition: transform var(--glide); }
 ::view-transition-group(root) { animation-duration: 0.24s; }
 .dialog[open] { animation: grow var(--pop); }
 body.panel-open .panel:not([hidden]) > * { animation: from-right var(--drift); }
-.own:not([hidden]) > .own-body, .guide-body > section:not([hidden]) { animation: rise var(--drift); }
+.own:not([hidden]) > .own-body, .guide-body > section:not([hidden]) { animation: settle var(--drift); }
 .own:not([hidden]) > .rail { animation: fade var(--calm) linear; }
-#settings:not(.searching) .block:not([hidden]) { animation: rise var(--drift); }
+#settings:not(.searching) .block:not([hidden]) { animation: settle var(--drift); }
 
 [data-calm="true"] details::details-content { transition: none; }
 [data-calm="true"] *, [data-calm="true"] *::before, [data-calm="true"] *::after { transition: none !important; }
