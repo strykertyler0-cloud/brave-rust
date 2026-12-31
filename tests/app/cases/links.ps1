@@ -38,6 +38,13 @@ Wait-Equal 'on a tab it opens in there' { Get-Titles } 'New tab,Page 2,Page 3'
 Move-Link (Get-Place (Find-Mark 'Mark 4')) (Get-Place "document.body")
 Wait-Equal 'and on the page in this one' { Get-Titles } 'New tab,Page 2,Page 4'
 Assert-Equal 'nothing of the drag is left' (In-Interface $left) '0,true,true'
+Start-Sleep -Milliseconds 700
+$gap = Get-Place (Find-Tab 'Page 2') 0; $gap[0] -= 1
+Move-Link (Get-Place (Find-Mark 'Mark 3')) $gap
+Wait-Equal 'in the gap between two tabs it opens there' { Get-Titles } 'New tab,Page 3,Page 2,Page 4'
+Send-Command @{ cmd = 'close_tab'; tab_id = (Get-TabId 'Page 3') }
+Wait-Equal 'and can be closed' { Get-Titles } 'New tab,Page 2,Page 4'
+Send-Command @{ cmd = 'select_tab'; tab_id = (Get-TabId 'Page 4') }
 
 Move-Link (Get-Place (Find-Mark 'Mark 1')) (Get-Place (Find-Mark 'Mark 3') 0.8)
 Wait-Equal 'in the bar it changes its place' { In-Interface $marks } 'Mark 2,Mark 3,Mark 1,Mark 4'

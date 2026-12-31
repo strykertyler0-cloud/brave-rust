@@ -31,6 +31,12 @@
       const order = all('.tab');
       const column = root.dataset.layout === 'vertical';
       const under = order.find((el) => !el.hidden && within(el.getBoundingClientRect(), ev));
+      // Between two of them there is a gap.
+      const next = !under && order.find((el) => {
+        const r = el.getBoundingClientRect();
+        return !el.hidden && (column ? r.top > ev.clientY : r.left > ev.clientX);
+      });
+      if (next) return { index: order.indexOf(next), by: next, after: false };
       if (!under) return { index: order.length, by: order.findLast((el) => !el.hidden), after: true };
       const r = under.getBoundingClientRect();
       const at = column ? (ev.clientY - r.top) / r.height : (ev.clientX - r.left) / r.width;
