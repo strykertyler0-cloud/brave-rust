@@ -45,7 +45,7 @@ This is a fork of [AdhaRafi/brave-rust](https://github.com/AdhaRafi/brave-rust).
 | **Look** | One dark theme, 6 wallpapers | 13 themes in light and dark, 12 new wallpapers |
 | **Settings** | A side panel | Full pages with a search, and shortcuts you can change |
 | **Safety net** | – | Tabs come back after a crash, a daily safety copy, and a bad update undoes itself |
-| **Tests** | 52 | 197, and 23 areas tested in the real browser |
+| **Tests** | 52 | 198, and 23 areas tested in the real browser |
 
 Measured on one Windows 11 PC, both the same way, the memory with 0.10.1, which 1.0.0 matches. From the second start on, the window first shows a picture of your new tab page. You can type and click in it while the engine loads. If you want a window at once, turn on **Get ready when Windows starts** in Settings, Performance. It costs about 143 MB of memory while it waits.
 

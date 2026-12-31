@@ -68,7 +68,7 @@ Several switches of the engine that are said to save memory made no measurable d
 
 | | Result |
 |---|---|
-| Unit tests | 197 passed. Two more only draw pictures or measure and are run by hand |
+| Unit tests | 198 passed. Two more only draw pictures or measure and are run by hand |
 | Tests in the real browser | 23 areas with 433 checks, all passed on the release build |
 | Layout | Every page and pop-up in three window sizes, dark and light: no cut text, nothing on top of something else, contrast of at least 4.5 to 1, every button has a name |
 | Random clicks | 600 clicks faster than anybody could, without an error |

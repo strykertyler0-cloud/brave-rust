@@ -1,0 +1,4 @@
+# The same files everywhere: some are part of the program as they are.
+* text=auto eol=lf
+*.png binary
+*.ico binary

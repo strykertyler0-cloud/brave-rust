@@ -84,7 +84,12 @@ fn silence() -> Vec<u8> {
 
 /// The parts of `scriptlets.js`, see there.
 fn scriptlets() -> impl Iterator<Item = Resource> {
-    SCRIPTLETS.split("\n/// ").skip(1).fold(Vec::<Resource>::new(), |mut all, part| {
+    parts_of(SCRIPTLETS)
+}
+
+fn parts_of(text: &str) -> impl Iterator<Item = Resource> {
+    // Git can end the lines of a checked out file the way Windows does.
+    text.replace("\r\n", "\n").split("\n/// ").skip(1).fold(Vec::<Resource>::new(), |mut all, part| {
         let (head, code) = part.split_once('\n').unwrap_or((part, ""));
         let is_note = head == "trusted" || head.starts_with("needs: ");
         if let (true, Some(last)) = (is_note, all.last_mut()) {
@@ -121,6 +126,13 @@ pub fn all() -> Vec<Resource> {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn lines_may_end_in_either_way() {
+        let of = |text: &str| parts_of(text).map(|r| (r.name, r.content)).collect::<Vec<_>>();
+        let text = SCRIPTLETS.replace('\r', "");
+        assert_eq!(of(&text), of(&text.replace('\n', "\r\n")));
+    }
 
     #[test]
     fn every_script_is_complete_and_has_what_it_needs() {
