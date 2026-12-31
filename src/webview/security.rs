@@ -11,7 +11,8 @@ use webview2_com::{
     SetPermissionStateCompletedHandler,
 };
 use windows::Win32::Security::Cryptography::{
-    BCryptDestroyKey, BCryptGenRandom, BCryptHash, BCryptVerifySignature, CryptDecodeObjectEx,
+    BCryptCreateHash, BCryptDestroyHash, BCryptDestroyKey, BCryptFinishHash, BCryptGenRandom, BCryptHash,
+    BCryptHashData, BCryptVerifySignature, CryptDecodeObjectEx, BCRYPT_HASH_HANDLE,
     CryptImportPublicKeyInfoEx2, BCRYPT_KEY_HANDLE, BCRYPT_PAD_PKCS1, BCRYPT_PKCS1_PADDING_INFO,
     BCRYPT_SHA1_ALG_HANDLE, BCRYPT_SHA256_ALGORITHM, BCRYPT_SHA256_ALG_HANDLE, BCRYPT_USE_SYSTEM_PREFERRED_RNG, CERT_PUBLIC_KEY_INFO,
     CRYPT_IMPORT_PUBLIC_KEY_FLAGS, X509_ASN_ENCODING, X509_PUBLIC_KEY_INFO,
@@ -264,6 +265,30 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     let mut hash = [0; 32];
     let _ = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut hash) };
     hash
+}
+
+/// The SHA-256 of a file of any size, a piece at a time.
+pub fn sha256_of_file(path: &std::path::Path) -> std::io::Result<[u8; 32]> {
+    use std::io::Read;
+    struct Hash(BCRYPT_HASH_HANDLE);
+    impl Drop for Hash {
+        fn drop(&mut self) {
+            let _ = unsafe { BCryptDestroyHash(self.0) };
+        }
+    }
+    let mut file = std::fs::File::open(path)?;
+    let mut hash = Hash(BCRYPT_HASH_HANDLE::default());
+    unsafe { BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &mut hash.0, None, None, 0) }.ok()?;
+    let mut buffer = vec![0; 256 * 1024];
+    loop {
+        match file.read(&mut buffer)? {
+            0 => break,
+            read => unsafe { BCryptHashData(hash.0, &buffer[..read], 0) }.ok()?,
+        }
+    }
+    let mut out = [0; 32];
+    unsafe { BCryptFinishHash(hash.0, &mut out, 0) }.ok()?;
+    Ok(out)
 }
 
 /// Check an RSA signature (PKCS #1 v1.5) over a SHA-256 hash. `key` is DER encoded.

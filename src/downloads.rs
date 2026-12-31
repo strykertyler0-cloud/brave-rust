@@ -56,6 +56,24 @@ pub fn original_name(offered: &Path) -> String {
     plain.filter(|p| offered.with_file_name(p).exists()).unwrap_or(name)
 }
 
+/// What the user typed as a file name, if Windows takes it. The old ending is added when
+/// the new name has none, so that the file still opens.
+pub fn new_name(typed: &str, old: &str) -> Option<String> {
+    let typed = typed.trim().trim_end_matches(['.', ' ']);
+    let is_bad = |c: char| c.is_control() || "<>:\"/\\|?*".contains(c);
+    let stem = typed.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    let is_device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.ends_with(|c: char| c.is_ascii_digit()));
+    if typed.is_empty() || typed.chars().count() > 200 || typed.contains(is_bad) || is_device {
+        return None;
+    }
+    let ending = Path::new(old).extension().map(|e| e.to_string_lossy().into_owned());
+    Some(match ending {
+        Some(ending) if Path::new(typed).extension().is_none() => format!("{typed}.{ending}"),
+        _ => typed.to_string(),
+    })
+}
+
 /// `report.pdf`, or `report (1).pdf` when that is taken on disk or by a download
 /// that has not written its file yet.
 pub fn free_path(dir: &Path, name: &str, taken: &HashSet<PathBuf>) -> PathBuf {
@@ -134,6 +152,16 @@ mod tests {
         assert_eq!(category(Path::new("noending")), "other");
         assert_eq!(category_folder(Path::new("x.jpg")), "Pictures");
         assert_eq!(file_name(Path::new("")), "download");
+    }
+
+    #[test]
+    fn a_new_name_is_one_that_windows_takes() {
+        assert_eq!(new_name(" notes ", "a.pdf").as_deref(), Some("notes.pdf"));
+        assert_eq!(new_name("notes.txt", "a.pdf").as_deref(), Some("notes.txt"));
+        assert_eq!(new_name("notes", "LICENSE").as_deref(), Some("notes"));
+        for bad in ["", "  ", "...", "a/b", "..\\up", "c:x", "nul", "COM1.txt", "a\"b"] {
+            assert_eq!(new_name(bad, "a.pdf"), None, "{bad}");
+        }
     }
 
     #[test]

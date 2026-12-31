@@ -24,7 +24,7 @@ pub use games::{
 };
 pub use holder::{free_engine_folder, Holder};
 pub use resources::{process_cost, CpuMeter, EngineProcess};
-pub use security::{answer_permission, is_for_calls, random_below, random_token, sha1, sha256, verify_rsa};
+pub use security::{answer_permission, is_for_calls, random_below, random_token, sha1, sha256, sha256_of_file, verify_rsa};
 pub use windows::{
     engine_version, hide_window_outline, match_shortcut, notify, refuse_new_window, set_shortcuts,
     show_taskbar_progress, wait_for_exit,

@@ -35,7 +35,7 @@
     const button = (icon, label, action) => iconButton(icon, label, control(d, action));
     switch (d.state) {
       case 'asking': return [button('i-check', 'Download', 'accept'), button('i-close', 'Cancel', 'cancel')];
-      case 'queued': return [button('i-close', 'Cancel', 'cancel')];
+      case 'queued': return [button('i-play', 'Start now', 'start_now'), button('i-close', 'Cancel', 'cancel')];
       case 'in_progress': return [button('i-pause', 'Pause', 'pause'), button('i-close', 'Cancel', 'cancel')];
       case 'paused': return [button('i-play', 'Resume', 'resume'), button('i-close', 'Cancel', 'cancel')];
       case 'completed': return d.exists ? [button('i-folder', 'Show in folder', 'show')] : [button('i-reload', 'Download again', 'retry')];
@@ -44,17 +44,61 @@
   }
   function downloadMenu(d, x, y) {
     const isDone = d.state === 'completed' && d.exists;
+    // Dialogs need the page behind them.
+    const isOnPage = shownPages().has('downloads');
     menuAt([
       isDone && ['i-window', 'Open', control(d, 'open')],
       isDone && ['i-folder', 'Show in folder', control(d, 'show')],
       isOpenDownload(d) && ['i-check', d.open_when_done ? 'Do not open when it is done' : 'Open when it is done', control(d, 'open_when_done')],
       !isOpenDownload(d) && ['i-reload', 'Download again', control(d, 'retry')],
+      isDone && isOnPage && ['i-edit', 'Rename', () => renameDownload(d)],
+      isDone && isOnPage && ['i-shield', 'Check the file', () => checkDownload(d)],
       isWeb(d.url) && ['i-copy', 'Copy download address', () => { copyText(d.url); toast('Address copied'); }],
       '-',
       isOpenDownload(d) && ['i-close', 'Cancel', control(d, 'cancel')],
       isDone && ['i-trash', 'Delete the file', control(d, 'delete_file')],
       !isOpenDownload(d) && ['i-close', 'Remove from list', control(d, 'remove')],
     ], x, y);
+  }
+
+  function renameDownload(d) {
+    const field = $('rename-name');
+    field.value = d.filename;
+    $('rename-form').onsubmit = () => { if (field.value.trim() && field.value !== d.filename) send('rename_download', { id: d.id, name: field.value }); };
+    $('rename-cancel').onclick = () => $('rename-dialog').close();
+    showDialog($('rename-dialog'), field);
+    const dot = d.filename.lastIndexOf('.');
+    field.setSelectionRange(0, dot > 0 ? dot : d.filename.length);
+  }
+
+  /** Compare a file with the checksum its website shows. */
+  let hashed = { id: 0, sha256: '' };
+  function checkDownload(d) {
+    hashed = { id: d.id, sha256: '' };
+    setText($('check-name'), d.filename);
+    setText($('check-hash'), 'Reading the file…');
+    $('check-copy').disabled = true;
+    $('check-given').value = '';
+    compareHash();
+    $('check-given').oninput = compareHash;
+    $('check-copy').onclick = () => { copyText(hashed.sha256); toast('Checksum copied'); };
+    send('hash_download', { id: d.id });
+    showDialog($('check-dialog'), $('check-given'));
+  }
+  function downloadHashed({ id, sha256 }) {
+    if (id !== hashed.id) return;
+    hashed.sha256 = sha256 || '';
+    setText($('check-hash'), sha256 || 'The file cannot be read.');
+    $('check-copy').disabled = !sha256;
+    compareHash();
+  }
+  function compareHash() {
+    const given = $('check-given').value.replace(/^sha-?256[:=\s]*/i, '').trim().split(/\s/)[0].toLowerCase();
+    const isReady = given && hashed.sha256;
+    const isSame = given === hashed.sha256;
+    $('check-result').dataset.state = isReady ? (isSame ? 'same' : 'other') : '';
+    setText($('check-result'), !isReady ? '' : isSame ? 'They match. This is the file the website means.'
+      : given.length === 64 ? 'They differ. Do not open this file.' : 'That is not a whole SHA-256 checksum yet.');
   }
 
   /** Rows are kept and updated, so that a button stays put while numbers change. */
@@ -70,9 +114,10 @@
         const icon = h('span', { class: 'icon' });
         const actions = h('span', { class: 'actions' });
         const curve = isLarge ? speedCurve() : null;
+        const share = isLarge ? h('b', { class: 'share', 'aria-hidden': 'true' }) : null;
         const main = h('button', { class: 'entry', type: 'button' }, icon, h('span', { class: 'text' }, name, bar, status));
-        const el = h('li', { class: `download${isLarge ? ' large' : ''}` }, curve?.el, main, actions);
-        node = { el, main, name, status, bar, progress, icon, actions, curve, key: '' };
+        const el = h('li', { class: `download${isLarge ? ' large' : ''}` }, curve?.el, main, share, actions);
+        node = { el, main, name, status, bar, progress, icon, actions, curve, share, key: '' };
         nodes.set(d.id, node);
       }
       node.el.oncontextmenu = (e) => { e.preventDefault(); downloadMenu(d, e.clientX, e.clientY); };
@@ -97,6 +142,7 @@
       const parts = isLarge && d.connections > 1 && d.state === 'in_progress' ? `${d.connections} parts at once` : '';
       setText(node.status, [downloadStatus(d), parts, isLarge && d.open_when_done && 'opens when done'].filter(Boolean).join(' · '));
       node.curve?.draw(speeds.get(d.id) || []);
+      if (node.share) turnTo(node.share, d.total_bytes && d.state !== 'asking' && d.state !== 'queued' ? `${Math.floor(Math.min(1, d.received_bytes / d.total_bytes) * 100)}%` : '');
       return node.el;
     }
     return {
@@ -120,9 +166,10 @@
       el,
       draw(list) {
         const top = Math.max(...list, 1);
-        const start = SPEED_SAMPLES - list.length;
-        const points = list.map((v, i) => `${start + i} ${(100 - v / top * 82).toFixed(1)}`);
-        area.setAttribute('d', points.length > 1 ? `M${start} 100L${points.join('L')}V100z` : '');
+        // Few samples fill the whole width too.
+        const step = (SPEED_SAMPLES - 1) / Math.max(1, list.length - 1);
+        const points = list.map((v, i) => `${(i * step).toFixed(1)} ${(100 - v / top * 82).toFixed(1)}`);
+        area.setAttribute('d', points.length > 1 ? `M0 100L${points.join('L')}V100z` : '');
       },
     };
   }
@@ -156,6 +203,17 @@
   const recentRows = downloadRows(false);
   function renderRecentDownloads() {
     const open = S.downloads.filter(isOpenDownload);
+    const speed = open.reduce((n, d) => n + (d.state === 'in_progress' ? d.bytes_per_second : 0), 0);
+    setText($('recent-state'), speed ? `${bytes(speed)}/s` : '');
+    const runs = open.some((d) => d.state === 'in_progress');
+    $('recent-hold').hidden = !runs && !open.some((d) => d.state === 'paused');
+    const hold = $('recent-hold');
+    if (hold.title !== (runs ? 'Pause all' : 'Resume all')) {
+      hold.title = hold.ariaLabel = runs ? 'Pause all' : 'Resume all';
+      hold.replaceChildren(svg(runs ? 'i-pause' : 'i-play'));
+    }
+    $('recent-hold').onclick = () => send('control_all_downloads', { action: runs ? 'pause' : 'resume' });
+    $('recent-empty').hidden = S.downloads.length > 0;
     const recent = [...open, ...S.downloads.filter((d) => !isOpenDownload(d))].slice(0, Math.max(5, open.length));
     reconcile($('recent-downloads'), recent.map(recentRows.row));
     recentRows.forget();
@@ -169,6 +227,7 @@
     openPop('downloads');
     renderRecentDownloads();
   };
+  $('recent-folder').onclick = () => { closePop('downloads'); send('open_download_dir'); };
   $('downloads-all').onclick = () => openBuiltin('downloads');
 
   /** Some downloads wait for a yes: a second copy, or one sent without encryption. */
@@ -187,10 +246,17 @@
     else toast(`${filename} could not be downloaded`, 'Details', () => openBuiltin('downloads'));
   }
 
+  const SORTS = {
+    new: ['Newest first', (a, b) => b.added_at - a.added_at],
+    size: ['Largest first', (a, b) => b.received_bytes - a.received_bytes],
+    name: ['By name', (a, b) => a.filename.localeCompare(b.filename, undefined, { numeric: true })],
+  };
+
   // The page
   PAGES.downloads = () => {
     const large = downloadRows(true);
     const small = downloadRows(false);
+    let sort = 'new';
     /** Heading and list of each day. */
     const days = new Map();
 
@@ -203,12 +269,19 @@
       if (show) $('downloads-address').focus();
     };
     $('downloads-add').onclick = () => showForm($('downloads-form').hidden);
-    $('downloads-form').onkeydown = (e) => { if (e.key === 'Escape') showForm(false); };
+    $('downloads-form').onkeydown = (e) => {
+      if (e.key === 'Escape') showForm(false);
+      if (e.key === 'Enter' && !e.shiftKey && e.target.matches('textarea')) { e.preventDefault(); $('downloads-form').requestSubmit(); }
+    };
+    $('downloads-sort').replaceChildren(...Object.entries(SORTS).map(([value, [label]]) => h('option', { value }, label)));
+    $('downloads-sort').onchange = () => { sort = $('downloads-sort').value; render(); };
     $('downloads-form').onsubmit = (e) => {
       e.preventDefault();
-      const url = typedAddress($('downloads-address').value.trim());
-      if (!url) { toast('Enter the address of a file'); return; }
-      send('download_address', { url });
+      const lines = $('downloads-address').value.split(/\s+/).filter(Boolean);
+      const urls = [...new Set(lines.map(typedAddress))];
+      if (!urls.length || urls.includes(null)) { toast(lines.length > 1 ? 'One of these is not an address' : 'Enter the address of a file'); return; }
+      if (urls.length > 20) { toast('No more than 20 at a time'); return; }
+      send('download_addresses', { urls });
       $('downloads-form').reset();
       showForm(false);
     };
@@ -246,8 +319,12 @@
       setText($('downloads-speed'), speed ? `${bytes(speed)}/s` : '');
 
       const groups = new Map();
-      for (const d of list.filter((x) => !isOpenDownload(x))) {
-        const day = dayLabel(new Date(d.added_at * 1000));
+      const over = list.filter((x) => !isOpenDownload(x));
+      const there = over.filter((d) => d.state === 'completed' && d.exists);
+      $('downloads-sum').hidden = !over.length;
+      setText($('downloads-count'), there.length ? `${plural(there.length, 'file', 'files')}, ${bytes(there.reduce((n, d) => n + d.received_bytes, 0))}` : 'No files left on this PC');
+      for (const d of over.sort(SORTS[sort][1])) {
+        const day = sort === 'new' ? dayLabel(new Date(d.added_at * 1000)) : SORTS[sort][0];
         if (!groups.has(day)) groups.set(day, []);
         groups.get(day).push(d);
       }

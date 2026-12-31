@@ -17,15 +17,33 @@
         </div>
       </div>
       <form id="downloads-form" class="card address-form" hidden>
-        <div class="setting"><input id="downloads-address" class="field" type="text" spellcheck="false" placeholder="https://example.com/file.zip" aria-label="Address of the file" /><button class="btn primary" type="submit">Download</button></div>
+        <div class="setting"><textarea id="downloads-address" class="field" rows="3" spellcheck="false" placeholder="https://example.com/file.zip" aria-label="Addresses of files, one on each line"></textarea><button class="btn primary" type="submit">Download</button></div>
       </form>
       <section id="downloads-now" hidden>
         <h2 class="now-head"><span>In progress</span><small id="downloads-speed"></small></h2>
         <ul id="downloads-open" class="now-list"></ul>
       </section>
+      <div id="downloads-sum" class="sum" hidden><span id="downloads-count"></span><select id="downloads-sort" class="field short" aria-label="Order"></select></div>
       <div id="downloads-list"></div>
       <p id="downloads-empty" class="empty" hidden></p>
     </div>
   </main>
+  <dialog id="rename-dialog" class="dialog" aria-labelledby="rename-title">
+    <form id="rename-form" method="dialog">
+      <h2 id="rename-title">Rename the file</h2>
+      <input id="rename-name" class="field" type="text" maxlength="200" spellcheck="false" aria-labelledby="rename-title" required />
+      <div class="row end"><button id="rename-cancel" class="btn quiet" type="button">Cancel</button><button class="btn primary" type="submit">Rename</button></div>
+    </form>
+  </dialog>
+  <dialog id="check-dialog" class="dialog wide" aria-labelledby="check-title">
+    <form method="dialog">
+      <h2 id="check-title">Check the file</h2>
+      <p id="check-name" class="check-name"></p>
+      <label>SHA-256 of your file<output id="check-hash" class="hash"></output></label>
+      <label>The one on the website<input id="check-given" class="field" type="text" spellcheck="false" autocomplete="off" placeholder="Paste it here to compare" /></label>
+      <p id="check-result" class="check-result" role="status"></p>
+      <div class="row end"><button id="check-copy" class="btn quiet" type="button">Copy</button><button class="btn primary" type="submit">Done</button></div>
+    </form>
+  </dialog>
 </template>
 

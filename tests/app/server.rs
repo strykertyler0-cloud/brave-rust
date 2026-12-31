@@ -180,6 +180,13 @@ fn byte_at(place: u64) -> u8 {
 /// `/download?name=a.bin&kb=1000&kbps=500&ranges=0&cut=300`: a file of `kb`, at `kbps` for
 /// each connection, in one piece only without `ranges`, that breaks off after `cut`.
 fn download(mut to: TcpStream, request: &Request) -> Result<()> {
+    // Like a connection that is gone for a while: `gap` milliseconds after the `cut`.
+    static GAPS: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
+    let gap = Duration::from_millis(request.number("gap", 0));
+    let name = request.query.get("name").cloned().unwrap_or_default();
+    if GAPS.lock().unwrap().iter().any(|(n, since)| *n == name && since.elapsed() < gap) {
+        return Ok(());
+    }
     let size = request.number("kb", 100) * 1024;
     let has_ranges = request.number("ranges", 1) == 1;
     let range = request.header("range").filter(|_| has_ranges).and_then(|r| r.strip_prefix("bytes="));
@@ -194,7 +201,7 @@ fn download(mut to: TcpStream, request: &Request) -> Result<()> {
     if has_ranges {
         head += "Accept-Ranges: bytes\r\nETag: \"one\"\r\n";
     }
-    let name = request.query.get("name").map_or("file.bin", String::as_str);
+    let name = if name.is_empty() { "file.bin".to_string() } else { name };
     write!(
         to,
         "{head}Content-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"{name}\"\r\n\
@@ -208,7 +215,7 @@ fn download(mut to: TcpStream, request: &Request) -> Result<()> {
     let end = if cut > 0 && from == 0 { until.min(cut) } else { until };
     let started = Instant::now();
     let mut at = from;
-    while at < end {
+    while at < end && !GAPS.lock().unwrap().iter().any(|(n, since)| *n == name && since.elapsed() < gap) {
         let next = end.min(at + 16 * 1024);
         let part: Vec<u8> = (at..next).map(byte_at).collect();
         to.write_all(&part)?;
@@ -216,6 +223,9 @@ fn download(mut to: TcpStream, request: &Request) -> Result<()> {
         if let Some(due) = ((at - from) * 1000).checked_div(speed) {
             std::thread::sleep(Duration::from_millis(due).saturating_sub(started.elapsed()));
         }
+    }
+    if cut > 0 && from == 0 && range.is_some() && !gap.is_zero() {
+        GAPS.lock().unwrap().push((name, Instant::now()));
     }
     Ok(())
 }

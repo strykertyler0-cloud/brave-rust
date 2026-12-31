@@ -5,7 +5,7 @@ param($Program, $SitePort, $Folder)
 $files = Join-Path $Folder 'got'
 New-Item -ItemType Directory $files | Out-Null
 $all = "document.querySelectorAll('#downloads .download')"
-function Get-File([string]$Name, [string]$Options) { Send-Command @{ cmd = 'download_address'; url = (Site 1 "/download?name=$Name&$Options") } }
+function Get-File([string]$Name, [string]$Options) { Send-Command @{ cmd = 'download_addresses'; urls = @(Site 1 "/download?name=$Name&$Options") } }
 function Get-State([string]$Name) { In-Interface "[...$all].find((d) => d.querySelector('.text > span').textContent === '$Name')?.dataset.state" }
 function Press([string]$Name, [string]$Button) { In-Interface "[...$all].find((d) => d.querySelector('.text > span').textContent === '$Name').querySelector('[aria-label=$Button]').click(); 1" | Out-Null }
 # The server makes every byte from its place, so a part in the wrong place shows.

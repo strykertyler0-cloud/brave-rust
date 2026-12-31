@@ -3,7 +3,7 @@
 use super::pages::PageView;
 use super::strip::TabState;
 use super::*;
-use crate::downloads::{category, category_folder, file_name, original_name, free_path, Speed};
+use crate::downloads::{category, category_folder, file_name, free_path, new_name, original_name, Speed};
 use crate::fetch::{self, Plan, Report, Source, Transfer};
 use crate::types::{DownloadAction, DownloadItem, DownloadState};
 use crate::webview::{DownloadControl, DownloadOffer, DownloadProgress, EngineState};
@@ -11,6 +11,10 @@ use crate::webview::{DownloadControl, DownloadOffer, DownloadProgress, EngineSta
 const MAX_KEPT: usize = 500;
 /// How long after a page load its download may still be announced.
 const OFFER_WAIT: Duration = Duration::from_millis(1500);
+/// Addresses taken at once: each needs a page of its own for a moment.
+const MAX_ADDRESSES: usize = 20;
+/// How long to wait before a download whose connection was lost is tried again.
+const RECONNECT_AFTER: [u64; 8] = [5, 15, 30, 60, 120, 300, 600, 900];
 
 struct Entry {
     item: DownloadItem,
@@ -21,6 +25,9 @@ struct Entry {
     /// The page it was started from.
     referrer: String,
     transfer: Loader,
+    /// How often it was tried again without getting anywhere, while it waits for a
+    /// connection.
+    waits_for_line: Option<usize>,
 }
 
 /// Who loads the bytes.
@@ -122,6 +129,7 @@ impl Entry {
             speed: Speed::default(),
             referrer: String::new(),
             transfer: Loader::Engine,
+            waits_for_line: None,
         }
     }
 }
@@ -136,6 +144,11 @@ fn forget_notes(notes: &Path) {
         plan.discard();
     }
     let _ = std::fs::remove_file(notes);
+}
+
+/// Whether waiting may help.
+fn may_pass(why: &str) -> bool {
+    matches!(why, fetch::LOST | fetch::BUSY)
 }
 
 /// Not over yet.
@@ -389,7 +402,9 @@ impl BrowserApp {
                 if let Some(plan) = kept {
                     self.keep_parts(id, plan, &why);
                 }
-                self.finish_download(id, DownloadState::Failed, Some(why));
+                if is_paused || !may_pass(&why) || !self.wait_for_line(id, &why) {
+                    self.finish_download(id, DownloadState::Failed, Some(why));
+                }
             }
             Err(why) => {
                 log_info!("a download is left to the engine: {why}");
@@ -411,6 +426,9 @@ impl BrowserApp {
             Report::Progress { received, connections } => {
                 if item.state != DownloadState::InProgress {
                     return;
+                }
+                if received > item.received_bytes {
+                    entry.waits_for_line = None;
                 }
                 item.received_bytes = received;
                 item.connections = connections;
@@ -435,10 +453,40 @@ impl BrowserApp {
             }
             Report::Failed(why, plan) => {
                 self.keep_parts(id, plan, &why);
-                self.finish_download(id, DownloadState::Failed, Some(why));
+                if !may_pass(&why) || !self.wait_for_line(id, &why) {
+                    self.finish_download(id, DownloadState::Failed, Some(why));
+                }
             }
         }
         self.downloads_changed();
+    }
+
+    /// Go on by itself with a download whose connection was lost, a little later each
+    /// time. `false` when that has not helped for long enough.
+    fn wait_for_line(&mut self, id: u64, why: &str) -> bool {
+        let Some(entry) = self.downloads.get_mut(id).filter(|e| matches!(e.transfer, Loader::Stopped(_))) else {
+            return false;
+        };
+        let tries = entry.waits_for_line.map_or(0, |n| n + 1);
+        let Some(seconds) = RECONNECT_AFTER.get(tries) else {
+            entry.waits_for_line = None;
+            return false;
+        };
+        self.set_paused(id);
+        if let Some(entry) = self.downloads.get_mut(id) {
+            entry.waits_for_line = Some(tries);
+            entry.item.connections = 0;
+            entry.item.note = Some(format!("{why}. It goes on by itself."));
+        }
+        self.save_download(id);
+        self.after(Duration::from_secs(*seconds), move |app| {
+            let is_waiting = |e: &&mut Entry| e.waits_for_line == Some(tries) && e.item.state == DownloadState::Paused;
+            if let Some(window_id) = app.downloads.get_mut(id).filter(is_waiting).map(|e| e.window_id) {
+                app.control_download(window_id, id, DownloadAction::Resume);
+            }
+        });
+        self.start_queued_downloads();
+        true
     }
 
     /// Keep what a failed download has, unless trying again has to start from nothing.
@@ -680,6 +728,12 @@ impl BrowserApp {
                 self.downloads.is_held = false;
                 self.start_queued_downloads();
             }
+            DownloadAction::StartNow if state == DownloadState::Queued => self.start_download(id),
+            DownloadAction::Pause if state == DownloadState::Paused => {
+                // It would have gone on by itself.
+                entry.waits_for_line = None;
+                entry.item.note = None;
+            }
             DownloadAction::Pause if state == DownloadState::InProgress && is_ours => {
                 if let Loader::Parts(transfer) = &entry.transfer {
                     transfer.stop();
@@ -802,11 +856,64 @@ impl BrowserApp {
         is_loading
     }
 
-    pub(super) fn download_address(&mut self, window_id: WindowId, url: &str) {
-        let is_address = crate::passwords::origin_of(url).is_some();
-        if !is_address || !self.ask_for_file(window_id, url, Wanted::New) {
-            self.say(window_id, "That is not the address of a file");
+    pub(super) fn download_addresses(&mut self, window_id: WindowId, urls: &[String]) {
+        for url in urls.iter().take(MAX_ADDRESSES) {
+            let is_address = crate::passwords::origin_of(url).is_some();
+            if !is_address || !self.ask_for_file(window_id, url, Wanted::New) {
+                self.say(window_id, "That is not the address of a file");
+            }
         }
+    }
+
+    /// The finished download with this number, if that window may know about it.
+    fn finished(&mut self, window_id: WindowId, id: u64) -> Option<&mut Entry> {
+        let is_private = self.is_private(window_id);
+        let is_it = |e: &&mut Entry| e.is_private == is_private && e.item.state == DownloadState::Completed;
+        self.downloads.get_mut(id).filter(is_it)
+    }
+
+    pub(super) fn rename_download(&mut self, window_id: WindowId, id: u64, typed: &str) {
+        let Some(entry) = self.finished(window_id, id) else {
+            return;
+        };
+        let old = PathBuf::from(&entry.item.save_path);
+        let Some(name) = new_name(typed, &entry.item.filename) else {
+            self.say(window_id, "Windows does not allow that name");
+            return;
+        };
+        let new = old.with_file_name(&name);
+        if new == old {
+            return;
+        }
+        // Only the case may differ, which is the same file to Windows.
+        let is_same = new.to_string_lossy().to_lowercase() == old.to_string_lossy().to_lowercase();
+        if new.exists() && !is_same {
+            self.say(window_id, "There is already a file with that name");
+            return;
+        }
+        if let Err(e) = std::fs::rename(&old, &new) {
+            log_info!("a downloaded file could not be renamed: {e}");
+            self.say(window_id, "The file could not be renamed. It may be in use.");
+            return;
+        }
+        entry.item.category = category(&new).to_string();
+        entry.item.save_path = new.display().to_string();
+        entry.item.filename = name;
+        self.save_download(id);
+        self.push_downloads();
+    }
+
+    pub(super) fn hash_download(&mut self, window_id: WindowId, id: u64) {
+        let Some(path) = self.finished(window_id, id).map(|e| PathBuf::from(&e.item.save_path)) else {
+            return;
+        };
+        self.work(
+            move || webview::sha256_of_file(&path).ok(),
+            move |app, hash| {
+                let sha256 = hash.map(|h| h.iter().map(|b| format!("{b:02x}")).collect());
+                app.emit_to(window_id, &UiEvent::DownloadHashed { id, sha256 });
+            },
+        );
     }
 
     pub(super) fn control_all_downloads(&mut self, window_id: WindowId, action: DownloadAction) {

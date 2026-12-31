@@ -25,7 +25,8 @@ const SIZE_PER_CONNECTION: u64 = 2 * 1024 * 1024;
 const MIN_SPLIT: u64 = 2 * 1024 * 1024;
 const BUFFER: usize = 128 * 1024;
 const MAX_REDIRECTS: usize = 8;
-const MAX_TRIES: u32 = 10;
+/// About a dozen seconds. After that the download manager tries again more rarely.
+const MAX_TRIES: u32 = 6;
 const LONGEST_PAUSE: Duration = Duration::from_secs(8);
 const TICK: Duration = Duration::from_millis(50);
 const REPORT_EVERY: Duration = Duration::from_millis(250);
@@ -54,6 +55,9 @@ fn wait_after(length: u64) -> Duration {
     turn - now
 }
 
+/// It may well go on once the computer is online again.
+pub const LOST: &str = "The connection was lost";
+pub const BUSY: &str = "The website is busy";
 /// There is no going on with a download after this.
 pub const CHANGED: &str = "The file has changed on the website";
 
@@ -140,8 +144,9 @@ impl Problem {
         match self {
             Self::Refused(401 | 403) => "The website does not allow this download",
             Self::Refused(404 | 410) => "The file is no longer on the website",
+            Self::Refused(408 | 429 | 500..=599) => BUSY,
             Self::Refused(_) => "The website stopped the download",
-            Self::Lost => "The connection was lost",
+            Self::Lost => LOST,
             Self::Changed => CHANGED,
         }
     }
