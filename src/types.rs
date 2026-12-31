@@ -203,6 +203,20 @@ pub struct SavedLogin {
     pub id: i64,
     pub origin: String,
     pub username: String,
+    pub has_note: bool,
+    /// When the password was last changed, and last filled in by this browser.
+    pub updated_at: i64,
+    pub used_at: Option<i64>,
+}
+
+/// Logins whose password should be changed, by ID.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasswordCheckup {
+    pub weak: Vec<i64>,
+    /// Each group has the same password on different websites.
+    pub reused: Vec<Vec<i64>>,
+    /// Known from a leak. `None` until the user has asked for that check.
+    pub leaked: Option<Vec<i64>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -802,7 +816,28 @@ pub enum IpcCommand {
         url: String,
         username: String,
         password: String,
+        #[serde(default)]
+        note: String,
     },
+    EditPassword {
+        id: i64,
+        url: String,
+        username: String,
+        password: String,
+        note: String,
+    },
+    ExportPasswords,
+    CheckPasswords,
+    /// Also ask the service that knows leaked passwords.
+    CheckLeaks,
+    GeneratePassword {
+        recipe: crate::passwords::Recipe,
+    },
+    CopyMadePassword {
+        password: String,
+    },
+    /// Put the password that was suggested into the page's form for a new one.
+    UseSuggestedPassword,
     DeletePassword {
         id: i64,
     },
@@ -1141,6 +1176,15 @@ pub enum UiEvent {
     PasswordRevealed {
         id: i64,
         password: String,
+        note: String,
+    },
+    PasswordCheckup {
+        checkup: PasswordCheckup,
+        /// Why the leaks could not be asked for.
+        error: Option<String>,
+    },
+    PasswordGenerated {
+        password: String,
     },
     /// Saved logins that fit the active page.
     PageLogins {
@@ -1152,6 +1196,8 @@ pub enum UiEvent {
         tab_id: TabId,
         field: Option<FieldRect>,
         logins: Vec<SavedLogin>,
+        /// A new password, if the field is for one.
+        suggestion: Option<String>,
     },
     AskSavePassword {
         origin: String,

@@ -13,7 +13,7 @@ use webview2_com::{
 use windows::Win32::Security::Cryptography::{
     BCryptDestroyKey, BCryptGenRandom, BCryptHash, BCryptVerifySignature, CryptDecodeObjectEx,
     CryptImportPublicKeyInfoEx2, BCRYPT_KEY_HANDLE, BCRYPT_PAD_PKCS1, BCRYPT_PKCS1_PADDING_INFO,
-    BCRYPT_SHA256_ALGORITHM, BCRYPT_SHA256_ALG_HANDLE, BCRYPT_USE_SYSTEM_PREFERRED_RNG, CERT_PUBLIC_KEY_INFO,
+    BCRYPT_SHA1_ALG_HANDLE, BCRYPT_SHA256_ALGORITHM, BCRYPT_SHA256_ALG_HANDLE, BCRYPT_USE_SYSTEM_PREFERRED_RNG, CERT_PUBLIC_KEY_INFO,
     CRYPT_IMPORT_PUBLIC_KEY_FLAGS, X509_ASN_ENCODING, X509_PUBLIC_KEY_INFO,
 };
 use windows_core::{Interface, BOOL, HSTRING};
@@ -235,6 +235,29 @@ pub fn random_token() -> String {
     let status = unsafe { BCryptGenRandom(None, &mut bytes, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
     assert!(status.is_ok(), "Windows has no random numbers");
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A number below `limit`, each as likely as the next.
+pub fn random_below(limit: usize) -> usize {
+    let limit = u64::try_from(limit).unwrap_or(u64::MAX).max(1);
+    // What is left over at the top would favor the small numbers.
+    let fair = u64::MAX - u64::MAX % limit;
+    loop {
+        let mut bytes = [0; 8];
+        let status = unsafe { BCryptGenRandom(None, &mut bytes, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
+        assert!(status.is_ok(), "Windows has no random numbers");
+        let number = u64::from_ne_bytes(bytes);
+        if number < fair {
+            return (number % limit) as usize;
+        }
+    }
+}
+
+/// Only to ask a service for leaked passwords that sorts them this way.
+pub fn sha1(data: &[u8]) -> [u8; 20] {
+    let mut hash = [0; 20];
+    let _ = unsafe { BCryptHash(BCRYPT_SHA1_ALG_HANDLE, None, data, &mut hash) };
+    hash
 }
 
 pub fn sha256(data: &[u8]) -> [u8; 32] {

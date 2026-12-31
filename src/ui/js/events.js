@@ -144,11 +144,14 @@
     passwords_list(e) {
       S.passwords = e.logins;
       S.never = e.never;
-      made.settings?.renderPasswords();
+      made.settings?.renderNever();
+      made.passwords?.listed();
       askPageLogins(activeTab(), true);
     },
-    passwords_imported(e) { made.settings?.showImport(e); },
-    password_revealed(e) { S.revealed.set(e.id, e.password); made.settings?.renderPasswords(); },
+    passwords_imported(e) { made.passwords?.showImport(e); },
+    password_checkup(e) { made.passwords?.checked(e); },
+    password_generated(e) { made.passwords?.generated(e); },
+    password_revealed(e) { made.passwords?.reveal(e); },
     page_logins(e) {
       if (e.tab_id !== S.activeId) return;
       S.pageLogins = e.logins;

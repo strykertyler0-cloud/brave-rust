@@ -260,36 +260,12 @@
       <section class="block" data-section="passwords">
         <h2>Passwords</h2>
         <div class="card">
-          <div class="setting stack">
-            <b>Import from Brave</b>
-            <ol class="steps">
-              <li>In Brave, open <code>brave://password-manager/settings</code></li>
-              <li>Next to Export passwords, choose Download file</li>
-              <li>Choose that file here</li>
-            </ol>
-            <small>Files exported by Chrome, Edge and Firefox work too.</small>
-            <button id="btn-import" class="btn primary" type="button">Choose file</button>
-            <div id="import-done" class="note" role="status" hidden>
-              <p id="import-result"></p>
-              <p>The exported file still holds your passwords for anyone to read. Delete it now that they are here.</p>
-              <button id="btn-import-delete" class="btn danger" type="button">Delete the file</button>
-            </div>
-          </div>
+          <div class="setting"><span><b>Your passwords</b><small id="passwords-count"></small></span><button id="btn-open-passwords" class="btn primary" type="button">Open</button></div>
           <div class="setting"><span><b>Offer to save passwords</b><small>Never in private windows</small></span><button class="switch" type="button" role="switch" data-toggle="offer_to_save_passwords" aria-label="Offer to save passwords"></button></div>
-        </div>
-        <div class="card">
-          <div class="setting">
-            <input id="passwords-filter" class="field" type="search" placeholder="Search passwords" aria-label="Search passwords" />
-            <button id="btn-password-add" class="btn" type="button">Add password</button>
-          </div>
-          <ul id="passwords-list" class="rows logins"></ul>
-          <p id="passwords-empty" class="empty" hidden></p>
-          <div class="setting" id="passwords-foot"><small id="passwords-count"></small><button id="btn-passwords-clear" class="btn quiet" type="button">Delete all</button></div>
         </div>
         <div class="card" id="never-card" hidden>
           <div class="setting stack"><b>Sites that are never saved</b><ul id="never-list" class="rows"></ul></div>
         </div>
-        <p class="hint">Passwords are encrypted with your Windows account and stay on this PC.</p>
       </section>
 
       <section class="block" data-section="downloads">
@@ -376,14 +352,5 @@
     </div>
   </main>
 
-  <dialog id="password-dialog" class="dialog" aria-labelledby="password-title">
-    <form id="password-form" method="dialog" autocomplete="off">
-      <h2 id="password-title">Add a password</h2>
-      <label>Website<input id="password-url" class="field" type="text" spellcheck="false" placeholder="example.com" required /></label>
-      <label>Username<input id="password-user" class="field" type="text" spellcheck="false" /></label>
-      <label>Password<input id="password-value" class="field" type="password" required /></label>
-      <div class="row end"><button id="password-cancel" class="btn quiet" type="button">Cancel</button><button class="btn primary" type="submit">Save</button></div>
-    </form>
-  </dialog>
 
 </template>

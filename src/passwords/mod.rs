@@ -4,10 +4,16 @@
 
 use std::path::Path;
 
+mod checkup;
+mod strength;
+
 use url::Url;
 
 use crate::storage::Storage;
 use crate::types::UiEvent;
+
+pub use checkup::{leaked, look, Looked};
+pub use strength::{generate, strength, Recipe, USUAL_LENGTH};
 
 /// Largest export read; tens of thousands of logins fit well within it.
 pub const MAX_IMPORT_BYTES: u64 = 16 * 1024 * 1024;
@@ -17,6 +23,27 @@ pub struct ImportedLogin {
     pub origin: String,
     pub username: String,
     pub password: String,
+    pub note: String,
+}
+
+/// A login as it is kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SealedLogin {
+    pub origin: String,
+    pub username: String,
+    pub password: Vec<u8>,
+    pub note: Option<Vec<u8>>,
+}
+
+impl SealedLogin {
+    /// `None` when Windows cannot encrypt it, and then it is not kept at all.
+    pub fn new(origin: String, username: String, password: &str, note: &str) -> Option<Self> {
+        let note = match note.trim() {
+            "" => None,
+            note => Some(encrypt(note)?),
+        };
+        Some(Self { origin, username, password: encrypt(password)?, note })
+    }
 }
 
 // Never print a password, not even in a failed assertion or a debug log.
@@ -57,15 +84,42 @@ pub fn fit(saved: &str, page: &str) -> Option<Fit> {
     if saved.port().is_some() || page.port().is_some() {
         return None;
     }
-    // The public suffix list keeps `a.github.io` and `b.github.io` apart.
-    let site = |host: &str| {
-        let domain = psl::domain(host.as_bytes())?;
-        domain
-            .suffix()
-            .is_known()
-            .then(|| String::from_utf8_lossy(domain.as_bytes()).into_owned())
-    };
     (site(a)? == site(b)?).then_some(Fit::SameSite)
+}
+
+/// `example.co.uk` for `www.example.co.uk`. The public suffix list keeps `a.github.io` and
+/// `b.github.io` apart.
+fn site(host: &str) -> Option<String> {
+    let domain = psl::domain(host.as_bytes())?;
+    domain
+        .suffix()
+        .is_known()
+        .then(|| String::from_utf8_lossy(domain.as_bytes()).into_owned())
+}
+
+/// What the logins of one website have in common.
+pub fn site_of(origin: &str) -> String {
+    let host = Url::parse(origin).ok().and_then(|url| url.host_str().map(str::to_string));
+    host.map_or_else(|| origin.to_string(), |host| site(&host).unwrap_or(host))
+}
+
+/// The same kind of file, which every browser and password manager reads.
+pub fn write_export(logins: &[ImportedLogin]) -> String {
+    let cell = |text: &str| {
+        if text.contains([',', '"', '\r', '\n']) || text.trim() != text {
+            format!("\"{}\"", text.replace('"', "\"\""))
+        } else {
+            text.to_string()
+        }
+    };
+    let mut out = String::from("name,url,username,password,note\r\n");
+    for login in logins {
+        let name = login.origin.split_once("://").map_or(login.origin.as_str(), |(_, host)| host);
+        let cells = [name, &login.origin, &login.username, &login.password, &login.note].map(cell);
+        out.push_str(&cells.join(","));
+        out.push_str("\r\n");
+    }
+    out
 }
 
 /// Read the CSV that Brave, Chrome, Edge and Firefox export. Returns the logins and
@@ -87,6 +141,7 @@ pub fn parse_export(text: &str) -> Result<(Vec<ImportedLogin>, usize), String> {
         return Err("That file is not a password export: it needs url, username and password columns.".into());
     };
 
+    let note = column(&["note", "notes"]);
     let mut logins = Vec::new();
     let mut skipped = 0;
     for row in rows {
@@ -96,6 +151,7 @@ pub fn parse_export(text: &str) -> Result<(Vec<ImportedLogin>, usize), String> {
                 origin,
                 username: cell(user).to_string(),
                 password: password.to_string(),
+                note: note.map(cell).unwrap_or_default().to_string(),
             }),
             _ => skipped += 1,
         }
@@ -127,9 +183,9 @@ pub fn import_file(storage: &Storage, path: &Path) -> Result<UiEvent, String> {
             }
             Some(_) => updated += 1,
         }
-        let sealed = encrypt(&login.password)
+        let sealed = SealedLogin::new(login.origin, login.username, &login.password, &login.note)
             .ok_or("Windows could not encrypt the passwords, so nothing was imported")?;
-        changes.push((login.origin, login.username, sealed));
+        changes.push(sealed);
     }
     storage
         .save_logins(&changes)
@@ -268,6 +324,24 @@ mod tests {
         assert_eq!(logins[1].username, "");
         assert!(parse_export("a,b,c\n1,2,3").is_err());
         assert!(parse_export("").is_err());
+    }
+
+    #[test]
+    fn an_export_reads_back_the_same() {
+        let login = |origin: &str, username: &str, password: &str, note: &str| ImportedLogin {
+            origin: origin.into(),
+            username: username.into(),
+            password: password.into(),
+            note: note.into(),
+        };
+        let all = vec![
+            login("https://github.com", "ada", "p,\"q\"\r\n =1", "two\nlines"),
+            login("http://router.local:8080", "", " spaces ", ""),
+            login("https://example.com", "üser", "✓", ""),
+        ];
+        let (back, skipped) = parse_export(&write_export(&all)).unwrap();
+        assert_eq!(skipped, 0);
+        assert!(back == all);
     }
 
     #[test]

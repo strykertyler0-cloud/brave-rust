@@ -118,11 +118,29 @@ fn answer(mut to: TcpStream, request: &Request, folder: &std::path::Path, log: &
         "/named.svg" if site == 42 => return send(&mut to, "200 OK", "image/svg+xml", "", ICON.as_bytes()),
         "/" if site == 42 => ("Set-Cookie: seen=1; Max-Age=999\r\n", "<head><link rel=\"icon\" href=\"named.svg\"></head>".to_string()),
         "/form" => ("", page("Form", "<textarea id=\"text\"></textarea>")),
+        // A page with many small files, as large websites have.
+        "/many" => {
+            let pictures: String = (0..400).map(|n| format!("<img src=\"/dot.svg?{n}\" width=\"8\" height=\"8\">")).collect();
+            ("", page("Many", &pictures))
+        }
+        "/dot.svg" => return send(&mut to, "200 OK", "image/svg+xml", "Cache-Control: no-store\r\n", ICON.as_bytes()),
         // Notes when the engine takes the page for clicked.
         "/activation" => {
             let script = "<script>const marks = []; let was = null; const look = () => { const now = navigator.userActivation.isActive; if (now !== was) marks.push(`${Math.round(performance.now())}:${now}`); was = now; }; look(); setInterval(look, 5)</script>";
             ("", page("Activation", script))
         }
+        // Forms as websites have them, for the passwords.
+        "/login" => ("", page("Login", r#"<form action="/done"><input name="username"><input type="password" name="pw"><button>Log in</button></form>"#)),
+        "/login-parts" => {
+            let script = r#"<x-form></x-form><script>customElements.define("x-form", class extends HTMLElement { connectedCallback() {
+                this.attachShadow({ mode: "open" }).innerHTML = '<input name="email"><div><input type="password"></div><button>Go</button>'; } });</script>"#;
+            ("", page("Login", script))
+        }
+        "/step1" => ("", page("Step 1", r#"<form action="/step2"><input name="identifier"><button>Next</button></form>"#)),
+        "/step2" => ("", page("Step 2", r#"<form action="/done"><input type="password"><button>Log in</button></form>"#)),
+        "/signup" => ("", page("Sign up", r#"<form action="/done"><input name="email"><input type="password" maxlength="16"><input type="password"><button>Sign up</button></form>"#)),
+        "/change" => ("", page("Change", r#"<form action="/done"><input type="password"><input type="password"><input type="password"><button>Change</button></form>"#)),
+        "/done" => ("", page("Done", "")),
         // Tries what Shields are to stop.
         "/ads" => {
             let port = request.header("host").and_then(|h| h.split(':').nth(1)).unwrap_or("80");

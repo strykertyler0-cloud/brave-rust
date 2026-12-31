@@ -24,7 +24,7 @@ pub use games::{
 };
 pub use holder::{free_engine_folder, Holder};
 pub use resources::{process_cost, CpuMeter, EngineProcess};
-pub use security::{answer_permission, is_for_calls, random_token, sha256, verify_rsa};
+pub use security::{answer_permission, is_for_calls, random_below, random_token, sha1, sha256, verify_rsa};
 pub use windows::{
     engine_version, hide_window_outline, match_shortcut, notify, refuse_new_window, set_shortcuts,
     show_taskbar_progress, wait_for_exit,
@@ -142,7 +142,19 @@ struct Names {
 #[serde(untagged)]
 pub enum LoginHint {
     Sent { username: String, password: String },
-    Field { field: Option<FieldRect> },
+    /// The first of two steps, before the page asks for the password.
+    Name { first_step: String },
+    Field {
+        field: Option<FieldRect>,
+        /// The field is for a password that does not exist yet.
+        #[serde(default)]
+        is_new: bool,
+        /// The most characters it takes, if it says so.
+        #[serde(default)]
+        most: Option<usize>,
+        #[serde(default)]
+        name: String,
+    },
 }
 
 #[derive(serde::Deserialize)]
@@ -231,8 +243,14 @@ pub fn verify_user(owner: &Window, message: &str, on_done: impl FnOnce(bool) + S
     windows::verify_user(owner, message, on_done);
 }
 
-pub fn copy_secret(owner: &Window, text: &str) -> bool {
+/// Put a password into the clipboard. Returns what [`forget_copied`] needs to know.
+pub fn copy_secret(owner: &Window, text: &str) -> Option<u32> {
     windows::copy_secret(owner, text)
+}
+
+/// Empty the clipboard, unless something else was copied since.
+pub fn forget_copied(owner: &Window, copy: u32) {
+    windows::forget_copied(owner, copy);
 }
 
 pub fn open_file(path: &std::path::Path) -> bool {
@@ -776,9 +794,10 @@ impl ChildWebView {
         let _ = self.inner.set_background_color(PAGE_WHITE);
     }
 
-    /// Put a login into the page's form, but only if it is still on `origin`.
-    pub fn fill_login(&self, origin: &str, username: &str, password: &str) {
-        let args = [origin, username, password].map(|v| serde_json::Value::from(v).to_string());
+    /// Put a login into the page's form, but only if it is still on `origin`. One that
+    /// `is_new` goes where the page wants a new password, twice if it asks twice.
+    pub fn fill_login(&self, origin: &str, username: &str, password: &str, is_new: bool) {
+        let args = [origin.into(), username.into(), password.into(), serde_json::Value::from(is_new)].map(|v| v.to_string());
         let _ = self.evaluate_script(&format!("{}({})", FILL_SCRIPT.trim(), args.join(",")));
     }
 
@@ -1173,6 +1192,7 @@ pub fn builtin_page_title(url: &str) -> Option<&'static str> {
         "history" => "History",
         "downloads" => "Downloads",
         "extensions" => "Extensions",
+        "passwords" => "Passwords",
         "privacy" => "Privacy",
         _ => return None,
     })

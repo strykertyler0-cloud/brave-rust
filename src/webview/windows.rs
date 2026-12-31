@@ -736,9 +736,9 @@ pub fn verify_user(owner: &Window, message: &str, on_done: impl FnOnce(bool) + S
 }
 
 /// Copy a password, asking Windows to keep it out of clipboard history and sync.
-pub fn copy_secret(owner: &Window, text: &str) -> bool {
+pub fn copy_secret(owner: &Window, text: &str) -> Option<u32> {
     use windows::Win32::System::DataExchange::{
-        CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+        CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
     };
     use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
     const CF_UNICODETEXT: u32 = 13;
@@ -758,17 +758,29 @@ pub fn copy_secret(owner: &Window, text: &str) -> bool {
 
     let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
     unsafe {
-        if OpenClipboard(Some(HWND(owner.hwnd() as *mut c_void))).is_err() {
-            return false;
-        }
+        OpenClipboard(Some(HWND(owner.hwnd() as *mut c_void))).ok()?;
         let _ = EmptyClipboard();
         let private = RegisterClipboardFormatW(windows_core::w!(
             "ExcludeClipboardContentFromMonitorProcessing"
         ));
         put(private, &[0, 0]);
+        // These two are what the clipboard history and other PCs of the account go by.
+        for name in [windows_core::w!("CanIncludeInClipboardHistory"), windows_core::w!("CanUploadToCloudClipboard")] {
+            put(RegisterClipboardFormatW(name), &[0, 0]);
+        }
         let ok = put(CF_UNICODETEXT, &wide);
         let _ = CloseClipboard();
-        ok
+        ok.then(|| GetClipboardSequenceNumber())
+    }
+}
+
+pub fn forget_copied(owner: &Window, copy: u32) {
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber, OpenClipboard};
+    unsafe {
+        if GetClipboardSequenceNumber() == copy && OpenClipboard(Some(HWND(owner.hwnd() as *mut c_void))).is_ok() {
+            let _ = EmptyClipboard();
+            let _ = CloseClipboard();
+        }
     }
 }
 

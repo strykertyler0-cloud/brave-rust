@@ -319,8 +319,6 @@ body.maximized:not(.panel-open) .page { right: 0; }
 .steps { padding-left: 20px; display: grid; gap: 4px; }
 .steps code { user-select: text; }
 .stack .note { margin: 0; display: grid; gap: 8px; justify-items: start; padding: 12px 14px; }
-.logins { max-height: 420px; overflow-y: auto; }
-.logins .secret { max-width: 210px; padding: 0 6px; color: var(--muted); user-select: text; }
 .tool.sure { background: var(--danger); color: var(--raised); }
 .stepper { display: flex; align-items: center; gap: 4px; }
 .stepper output { min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; }

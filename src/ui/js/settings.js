@@ -218,7 +218,7 @@
         ['i-gauge', S.memory ? `${megabytes(S.memory.total_private_mb)} of memory in use` : 'Memory', S.memory ? `${plural(S.memory.active_tabs, 'tab', 'tabs')} awake, ${number(S.memory.suspended_tabs + S.memory.unloaded_tabs)} asleep` : '', 'performance'],
       ].filter(Boolean);
       $('overview-list').replaceChildren(...rows.map(([icon, title, text, section]) => h('li', null,
-        h('button', { class: 'entry', type: 'button', onclick: () => goTo(section) },
+        h('button', { class: 'entry', type: 'button', onclick: () => (section === 'passwords' ? openBuiltin(section) : goTo(section)) },
           h('span', { class: 'icon' }, svg(icon)),
           h('span', { class: 'text' }, h('span', null, title), h('small', null, text)), svg('i-next')))));
     }
@@ -505,57 +505,17 @@
       renderOverview();
     }
 
-    // Passwords
-    function renderPasswords() {
-      const matches = wordsIn($('passwords-filter'));
-      const list = S.passwords.filter((p) => matches(`${p.origin} ${p.username}`));
-      $('passwords-list').replaceChildren(...list.map((p) => {
-        const secret = S.revealed.get(p.id);
-        const remove = iconButton('i-trash', 'Delete', () => {
-          if (remove.classList.contains('sure')) { send('delete_password', { id: p.id }); return; }
-          remove.classList.add('sure');
-          remove.title = 'Press again to delete';
-          remove.setAttribute('aria-label', remove.title);
-        });
-        remove.addEventListener('blur', () => { remove.classList.remove('sure'); remove.title = 'Delete'; });
-        return h('li', null,
-          h('span', { class: 'entry' }, siteIcon(p.origin), h('span', { class: 'text' }, h('span', null, shortUrl(p.origin)), h('small', null, p.username || 'No username'))),
-          h('code', { class: 'secret' }, secret ?? '••••••••'),
-          iconButton('i-eye', secret === undefined ? 'Show password' : 'Hide password', () => {
-            if (secret === undefined) { send('reveal_password', { id: p.id }); return; }
-            S.revealed.delete(p.id);
-            renderPasswords();
-          }),
-          iconButton('i-copy', 'Copy password', () => send('copy_password', { id: p.id })),
-          remove);
-      }));
-      $('passwords-empty').hidden = list.length > 0;
-      emptyNote($('passwords-empty'), 'i-key', S.passwords.length ? 'No password matches that.' : 'No passwords yet. Import them from Brave or add one.');
-      $('passwords-foot').hidden = !S.passwords.length;
-      setText($('passwords-count'), S.passwords.length === 1 ? '1 password' : `${number(S.passwords.length)} passwords`);
+    // Passwords: they have a page of their own
+    function renderNever() {
+      const count = S.passwords.length;
+      setText($('passwords-count'), count ? `${plural(count, 'password', 'passwords')}, encrypted with your Windows account` : 'None yet. You can import them from Brave');
       $('never-card').hidden = !S.never.length;
       $('never-list').replaceChildren(...S.never.map((origin) => h('li', null,
         h('span', { class: 'entry' }, siteIcon(origin), h('span', { class: 'text' }, h('span', null, shortUrl(origin)))),
         iconButton('i-close', 'Offer to save here again', () => send('allow_password_site', { origin })))));
       renderOverview();
     }
-    $('passwords-filter').addEventListener('input', renderPasswords);
-    $('btn-import').onclick = () => { $('import-done').hidden = true; send('import_passwords'); };
-    $('btn-import-delete').onclick = () => { $('import-done').hidden = true; send('delete_import_file'); };
-    confirmTwice($('btn-passwords-clear'), 'Delete every password?', () => send('delete_all_passwords'));
-    $('btn-password-add').onclick = () => { $('password-form').reset(); showDialog($('password-dialog'), $('password-url')); };
-    $('password-cancel').onclick = () => $('password-dialog').close();
-    $('password-form').onsubmit = () => {
-      send('add_password', { url: $('password-url').value.trim(), username: $('password-user').value.trim(), password: $('password-value').value });
-      $('password-form').reset();
-    };
-
-    function showImport(e) {
-      const parts = [e.added && `${number(e.added)} added`, e.updated && `${number(e.updated)} updated`, e.unchanged && `${number(e.unchanged)} already here`, e.skipped && `${number(e.skipped)} skipped (apps and empty entries)`].filter(Boolean);
-      setText($('import-result'), parts.length ? `Passwords imported: ${parts.join(', ')}.` : 'That file had no passwords in it.');
-      $('btn-import-delete').title = e.file;
-      $('import-done').hidden = false;
-    }
+    $('btn-open-passwords').onclick = () => openBuiltin('passwords');
 
     function renderLists() {
       const { updated_at: at, is_busy: busy, has_failed: failed } = S.lists;
@@ -665,7 +625,7 @@
       opened() {
         $('settings-filter').value = '';
         renderControls();
-        renderPasswords();
+        renderNever();
         renderPermissions();
         renderFormer();
         renderLists();
@@ -676,16 +636,13 @@
         send('settings_ready');
       },
       closed() {
-        S.revealed.clear();
-        $('import-done').hidden = true;
-        renderPasswords();
         stopRecording();
         shownSection = '';
         found?.clear();
         watchResources();
       },
-      render, renderControls: renderOwnControls, renderOverview, renderPasswords, renderPermissions, renderFormer, renderLists, renderUpdate, renderDefault,
-      renderCosts, offerPrograms, showMemory, showGaming, showImport, showsCosts,
+      render, renderControls: renderOwnControls, renderOverview, renderNever, renderPermissions, renderFormer, renderLists, renderUpdate, renderDefault,
+      renderCosts, offerPrograms, showMemory, showGaming, showsCosts,
     };
   };
 

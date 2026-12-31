@@ -103,8 +103,8 @@
   const isWeb = (url) => /^https?:\/\//i.test(url || '');
   const isNewTab = (url) => !url || url === NEWTAB;
   /** Which of the browser's own pages an address names: `history` for `brave://history/x`. */
-  const pageOf = (url) => /^brave:\/\/(settings|history|downloads|extensions|privacy|welcome)(?=\/|$)/i.exec(url || '')?.[1].toLowerCase();
-  const PAGE_ICONS = { settings: 'i-settings', history: 'i-history', downloads: 'i-download', extensions: 'i-puzzle', privacy: 'i-shield', welcome: 'i-star' };
+  const pageOf = (url) => /^brave:\/\/(settings|history|downloads|extensions|passwords|privacy|welcome)(?=\/|$)/i.exec(url || '')?.[1].toLowerCase();
+  const PAGE_ICONS = { settings: 'i-settings', history: 'i-history', downloads: 'i-download', extensions: 'i-puzzle', passwords: 'i-key', privacy: 'i-shield', welcome: 'i-star' };
   const isInsecure = (url) => (url || '').startsWith(INSECURE);
   const isBuiltin = (url) => isNewTab(url) || isInsecure(url) || !!pageOf(url);
   const shortUrl = (url) => url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '');

@@ -81,6 +81,13 @@
     if (before && before.get(el).width && el.offsetWidth) glide([el], before);
   }
 
+  /** Details open below a row: they come from behind it. */
+  function slideOpen(el) {
+    if (!mayMove()) return;
+    const height = `${el.offsetHeight}px`;
+    el.animate([{ height: 0, opacity: 0, overflow: 'hidden' }, { height, opacity: 1, overflow: 'hidden' }], SPRING.glide);
+  }
+
   /** `el` starts out with the place and size of `old` and becomes itself. */
   function growFrom(el, old) {
     const now = el.getBoundingClientRect();

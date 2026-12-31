@@ -171,7 +171,7 @@ pub fn delete(root: &Path, merged: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::passwords::{decrypt, encrypt};
+    use crate::passwords::{decrypt, SealedLogin};
     use crate::shields::rules::{Level, SiteRule};
 
     #[test]
@@ -187,7 +187,7 @@ mod tests {
             r#"{"last_used":"work-1","profiles":[{"id":"default","name":"Personal"},{"id":"work-1","name":"Work"}]}"#,
         )
         .unwrap();
-        let login = |user: &str, word: &str| ("https://a.com".to_string(), user.to_string(), encrypt(word).unwrap());
+        let login = |user: &str, word: &str| SealedLogin::new("https://a.com".into(), user.into(), word, "").unwrap();
 
         let old = Storage::open(&folder.join("brave-rust.db")).unwrap();
         old.add_bookmark("Both", "https://both.com", None).unwrap();

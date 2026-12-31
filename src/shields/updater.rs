@@ -314,7 +314,7 @@ fn is_meant(condition: &str) -> bool {
     })
 }
 
-fn compact_filter_reader<R: Read>(reader: R) -> std::io::Result<String> {
+pub(super) fn compact_filter_reader<R: Read>(reader: R) -> std::io::Result<String> {
     let mut buf_reader = BufReader::new(reader);
     let mut out = String::new();
     let mut line = String::new();

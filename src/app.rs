@@ -22,6 +22,7 @@ use crate::guard::Guard;
 use crate::icons::Icons;
 use crate::instance::{self, Request};
 use crate::memory_saver::MemorySaver;
+use crate::passwords;
 use crate::shields::{self, ShieldsEngine};
 use crate::shortcuts::{BrowserShortcut, Keymap};
 use crate::storage::Storage;
@@ -792,6 +793,7 @@ impl BrowserApp {
         self.flush_stats();
         self.save_session();
         self.is_exiting = true;
+        self.forget_copied();
         let mut ids = self.window_ids();
         // Normal windows last, so that what is cleared on exit goes with them.
         ids.sort_by_key(|id| !self.is_private(*id));
@@ -1502,7 +1504,20 @@ impl BrowserApp {
                 url,
                 username,
                 password,
-            } => self.add_password(window_id, &url, username, &password),
+                note,
+            } => self.add_password(window_id, &url, username, &password, &note),
+            C::EditPassword { id, url, username, password, note } => {
+                self.edit_password(window_id, id, &url, username, &password, &note);
+            }
+            C::ExportPasswords => self.request_secret(window_id, logins::SecretAction::Export),
+            C::CheckPasswords => self.check_passwords(window_id, false),
+            C::CheckLeaks => self.check_passwords(window_id, true),
+            C::GeneratePassword { recipe } => {
+                let password = passwords::generate(recipe);
+                self.emit_to(window_id, &UiEvent::PasswordGenerated { password });
+            }
+            C::CopyMadePassword { password } => self.copy_password(window_id, &password),
+            C::UseSuggestedPassword => self.use_suggestion(window_id),
             C::DeletePassword { id } => {
                 self.stored(self.storage.delete_login(id));
                 safety::forget_copy(&self.config.db_path());

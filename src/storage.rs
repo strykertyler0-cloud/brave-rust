@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OptionalExtension, Result};
 
-use crate::passwords::decrypt;
+use crate::passwords::{decrypt, SealedLogin};
 use crate::shields::rules::{Level, SiteRule};
 use crate::types::{
     AppSettings, AutocompleteSource, AutocompleteSuggestion, Bookmark, DownloadItem, DownloadState,
@@ -21,7 +21,7 @@ const SESSION_KEY: &str = "last_session";
 /// The former profiles whose data is in here already.
 const MERGED_KEY: &str = "merged_profiles";
 /// Raise this together with a step in `migrate` when a table's columns change.
-const SCHEMA_VERSION: i64 = 9;
+const SCHEMA_VERSION: i64 = 10;
 /// The local day a time belongs to, such as 20261230.
 const DAY_OF: &str = "CAST(strftime('%Y%m%d', ?1, 'unixepoch', 'localtime') AS INTEGER)";
 const MAX_DOWNLOADS: i64 = 500;
@@ -125,7 +125,9 @@ impl Storage {
                 origin TEXT NOT NULL,
                 username TEXT NOT NULL,
                 sealed BLOB NOT NULL,
+                note BLOB,
                 updated_at INTEGER NOT NULL,
+                used_at INTEGER,
                 UNIQUE (origin, username)
             );
             CREATE TABLE IF NOT EXISTS password_never (
@@ -229,6 +231,13 @@ impl Storage {
             self.conn.execute(
                 "ALTER TABLE shields_exceptions ADD COLUMN details INTEGER NOT NULL DEFAULT 0",
                 [],
+            )?;
+        }
+        // Since 1.0 a login can have a note, and shows when it was used.
+        if self.conn.prepare("SELECT used_at FROM passwords").is_err() {
+            self.conn.execute_batch(
+                "ALTER TABLE passwords ADD COLUMN note BLOB;
+                 ALTER TABLE passwords ADD COLUMN used_at INTEGER;",
             )?;
         }
         // Since 0.10 bookmarks can be put in any order. Up to then it was the one they came in.
@@ -608,28 +617,39 @@ impl Storage {
     pub fn list_logins(&self) -> Result<Vec<SavedLogin>> {
         self.conn
             .prepare_cached(
-                "SELECT id, origin, username FROM passwords ORDER BY origin, username",
+                "SELECT id, origin, username, note IS NOT NULL, updated_at, used_at
+                 FROM passwords ORDER BY origin, username",
             )?
-            .query_map([], |row| {
-                Ok(SavedLogin {
-                    id: row.get(0)?,
-                    origin: row.get(1)?,
-                    username: row.get(2)?,
-                })
-            })?
+            .query_map([], Self::read_login)?
             .collect()
     }
 
-    pub fn get_login(&self, id: i64) -> Result<Option<(SavedLogin, Vec<u8>)>> {
+    fn read_login(row: &rusqlite::Row) -> Result<SavedLogin> {
+        Ok(SavedLogin {
+            id: row.get(0)?,
+            origin: row.get(1)?,
+            username: row.get(2)?,
+            has_note: row.get(3)?,
+            updated_at: row.get(4)?,
+            used_at: row.get(5)?,
+        })
+    }
+
+    pub fn get_login(&self, id: i64) -> Result<Option<(SavedLogin, SealedLogin)>> {
         self.conn
-            .prepare_cached("SELECT origin, username, sealed FROM passwords WHERE id = ?1")?
+            .prepare_cached(
+                "SELECT id, origin, username, note IS NOT NULL, updated_at, used_at, sealed, note
+                 FROM passwords WHERE id = ?1",
+            )?
             .query_row([id], |row| {
-                let login = SavedLogin {
-                    id,
-                    origin: row.get(0)?,
-                    username: row.get(1)?,
+                let login = Self::read_login(row)?;
+                let sealed = SealedLogin {
+                    origin: login.origin.clone(),
+                    username: login.username.clone(),
+                    password: row.get(6)?,
+                    note: row.get(7)?,
                 };
-                Ok((login, row.get(2)?))
+                Ok((login, sealed))
             })
             .optional()
     }
@@ -642,18 +662,36 @@ impl Storage {
     }
 
     /// Add logins, replacing the password where the site and username exist.
-    pub fn save_logins(&self, logins: &[(String, String, Vec<u8>)]) -> Result<()> {
+    pub fn save_logins(&self, logins: &[SealedLogin]) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
-        for (origin, username, sealed) in logins {
+        for login in logins {
             tx.prepare_cached(
-                "INSERT INTO passwords (origin, username, sealed, updated_at)
-                 VALUES (?1, ?2, ?3, unixepoch())
+                "INSERT INTO passwords (origin, username, sealed, note, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, unixepoch())
                  ON CONFLICT (origin, username)
-                 DO UPDATE SET sealed = excluded.sealed, updated_at = excluded.updated_at",
+                 DO UPDATE SET sealed = excluded.sealed, updated_at = excluded.updated_at,
+                               note = coalesce(excluded.note, note)",
             )?
-            .execute(params![origin, username, sealed])?;
+            .execute(params![login.origin, login.username, login.password, login.note])?;
         }
         tx.commit()
+    }
+
+    /// Change everything about a login. `false` if another one has this site and username.
+    pub fn change_login(&self, id: i64, login: &SealedLogin, is_new_password: bool) -> Result<bool> {
+        let changed = self
+            .conn
+            .prepare_cached(
+                "UPDATE OR IGNORE passwords SET origin = ?2, username = ?3, sealed = ?4, note = ?5,
+                        updated_at = iif(?6, unixepoch(), updated_at)
+                 WHERE id = ?1",
+            )?
+            .execute(params![id, login.origin, login.username, login.password, login.note, is_new_password])?;
+        Ok(changed > 0)
+    }
+
+    pub fn login_was_used(&self, id: i64) -> Result<()> {
+        self.conn.execute("UPDATE passwords SET used_at = unixepoch() WHERE id = ?1", [id]).map(drop)
     }
 
     pub fn delete_login(&self, id: i64) -> Result<()> {
@@ -1166,11 +1204,13 @@ impl Storage {
     /// A second password for the same user of a site is kept, marked with where it
     /// comes from.
     fn copy_logins(tx: &Connection, name: &str) -> Result<()> {
-        let rows: Vec<(String, String, Vec<u8>, i64)> = tx
-            .prepare("SELECT origin, username, sealed, updated_at FROM old.passwords ORDER BY id")?
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?
+        // Before 1.0 there were no notes.
+        let note = if tx.prepare("SELECT note FROM old.passwords").is_ok() { "note" } else { "NULL" };
+        let rows: Vec<(String, String, Vec<u8>, i64, Option<Vec<u8>>)> = tx
+            .prepare(&format!("SELECT origin, username, sealed, updated_at, {note} FROM old.passwords ORDER BY id"))?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)))?
             .collect::<Result<_>>()?;
-        for (origin, username, sealed, at) in rows {
+        for (origin, username, sealed, at, note) in rows {
             let here: Option<Vec<u8>> = tx
                 .prepare_cached("SELECT sealed FROM main.passwords WHERE origin = ?1 AND username = ?2")?
                 .query_row(params![origin, username], |row| row.get(0))
@@ -1181,10 +1221,10 @@ impl Storage {
                 Some(_) => format!("{username} ({name})").trim_start().to_string(),
             };
             tx.prepare_cached(
-                "INSERT OR IGNORE INTO main.passwords (origin, username, sealed, updated_at)
-                 VALUES (?1, ?2, ?3, ?4)",
+                "INSERT OR IGNORE INTO main.passwords (origin, username, sealed, updated_at, note)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
             )?
-            .execute(params![origin, username, sealed, at])?;
+            .execute(params![origin, username, sealed, at, note])?;
         }
         Ok(())
     }
@@ -1335,13 +1375,23 @@ mod tests {
     fn saving_a_login_again_replaces_its_password() {
         let db = Storage::open_in_memory().unwrap();
         let login = |user: &str, sealed: &[u8]| {
-            ("https://a.com".to_string(), user.to_string(), sealed.to_vec())
+            SealedLogin { origin: "https://a.com".into(), username: user.into(), password: sealed.to_vec(), note: None }
         };
         db.save_logins(&[login("ada", b"1"), login("eve", b"2")]).unwrap();
         db.save_logins(&[login("ada", b"3")]).unwrap();
         let all = db.list_logins().unwrap();
         assert_eq!(all.len(), 2);
         assert_eq!(db.find_login("https://a.com", "ada").unwrap().unwrap(), b"3");
+        // Changing one keeps its age if the password stays, and never replaces another.
+        let noted = SealedLogin { note: Some(b"n".to_vec()), ..login("ada", b"3") };
+        assert!(db.change_login(all[0].id, &noted, false).unwrap());
+        assert!(!db.change_login(all[0].id, &login("eve", b"9"), true).unwrap());
+        // Saving again leaves the note.
+        db.save_logins(&[login("ada", b"4")]).unwrap();
+        db.login_was_used(all[0].id).unwrap();
+        let (shown, sealed) = db.get_login(all[0].id).unwrap().unwrap();
+        assert_eq!((sealed.password, sealed.note), (b"4".to_vec(), Some(b"n".to_vec())));
+        assert!(shown.has_note && shown.used_at.is_some());
         db.delete_login(all[0].id).unwrap();
         assert!(db.get_login(all[0].id).unwrap().is_none());
 

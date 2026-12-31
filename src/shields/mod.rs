@@ -2,6 +2,8 @@
 //! HTTPS auto-upgrade, cleaner links, and cached `.dat` filter updater.
 
 pub mod bundled_rules;
+#[cfg(test)]
+mod cost;
 pub mod fingerprint;
 pub mod links;
 pub mod rules;

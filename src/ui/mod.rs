@@ -13,6 +13,7 @@ const PAGES_HTML: &str = concat!(
     include_str!("pages/history.html"),
     include_str!("pages/downloads.html"),
     include_str!("pages/extensions.html"),
+    include_str!("pages/passwords.html"),
     include_str!("pages/privacy.html"),
     include_str!("pages/welcome.html"),
 );
