@@ -164,5 +164,14 @@ function Open-Tab([int]$Number, [string]$Path = '/page') {
 }
 
 function Get-Titles { In-Interface "[...document.querySelectorAll('.tab .title')].map((t) => t.textContent).join()" }
-function Get-TabId([string]$Title) { [int](In-Interface "[...document.querySelectorAll('.tab')].find((t) => t.querySelector('.title').textContent === '$Title').dataset.id") }
+function Get-TabId([string]$Title) {
+    $end = [DateTime]::Now.AddSeconds(8)
+    do {
+        # A page has its title only after a moment.
+        $id = In-Interface "[...document.querySelectorAll('.tab')].find((t) => t.querySelector('.title').textContent === '$Title')?.dataset.id ?? ''"
+        if ($id) { return [int]$id }
+        Start-Sleep -Milliseconds 100
+    } while ([DateTime]::Now -lt $end)
+    throw "no tab is called $Title, only $(Get-Titles)"
+}
 function Get-Address { In-Interface "document.getElementById('omnibox-display').textContent" }

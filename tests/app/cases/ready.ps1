@@ -31,6 +31,8 @@ Wait-Equal 'with a new tab' { Get-Titles } 'New tab'
 Wait-Equal 'and the cursor in the address bar' { In-Interface 'document.activeElement.id' } 'omnibox'
 Send-Command @{ cmd = 'navigate'; input = (Site 1) }
 Wait-Equal 'websites open in it' { Get-Titles } 'Page 1'
+# With that chosen, nothing says that Windows has animations turned off, over the next message.
+Set-Settings @{ motion = 'on' }
 Set-Settings @{ ready_at_login = $true }
 Wait-Equal 'only an installed copy may start with Windows' { (In-Interface "document.getElementById('pop-toast').textContent") -match 'installed' } True
 Stop-Browser
