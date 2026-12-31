@@ -25,7 +25,7 @@ The first stable release.
 - Ad scripts that websites insist on are replaced by harmless stand-ins, so fewer pages break or complain.
 - Filter lists can now use scripts for single websites and rules that hide things by what they say.
 - Write filter rules of your own in Settings.
-- More filter lists are used. They stay quick: about 5 millionths of a second for each request.
+- More filter lists are used. They cost about 5 MB of memory and 7 millionths of a second for each request.
 
 ### Downloads
 - **A lost connection no longer ends a download.** It waits and goes on by itself, as it does when a website is busy.

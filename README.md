@@ -30,7 +30,7 @@ This is a fork of [AdhaRafi/brave-rust](https://github.com/AdhaRafi/brave-rust).
 | | Original 0.2.0 | This version, 1.0.0 |
 |---|---|---|
 | **Start: something to see and type in** | 0.87 s | **0.06 s** |
-| **Start: fully drawn** | 0.87 s | **0.43 s** |
+| **Start: fully drawn** | 0.87 s | **0.44 s** |
 | **Memory**, new tab page / YouTube | 235 / 702 MB | 230 / 694 MB, about the same |
 | **Installing** | A PowerShell script | An installer, and updates from inside the browser |
 | **Tabs** | Pin and sleep | Also groups, two pages side by side, tabs down the side, previews, search, and your tabs back after a restart |
@@ -45,15 +45,16 @@ This is a fork of [AdhaRafi/brave-rust](https://github.com/AdhaRafi/brave-rust).
 | **Look** | One dark theme, 6 wallpapers | 13 themes in light and dark, 12 new wallpapers |
 | **Settings** | A side panel | Full pages with a search, and shortcuts you can change |
 | **Safety net** | – | Tabs come back after a crash, a daily safety copy, and a bad update undoes itself |
-| **Tests** | 52 | 199, and 23 areas tested in the real browser |
+| **Tests** | 52 | 197, and 23 areas tested in the real browser |
 
-Measured on one Windows 11 PC, both the same way. From the second start on, the window first shows a picture of your new tab page. You can type and click in it while the engine loads. If you want a window at once, turn on **Get ready when Windows starts** in Settings, Performance. It costs about 143 MB of memory while it waits.
+Measured on one Windows 11 PC, both the same way, the memory with 0.10.1, which 1.0.0 matches. From the second start on, the window first shows a picture of your new tab page. You can type and click in it while the engine loads. If you want a window at once, turn on **Get ready when Windows starts** in Settings, Performance. It costs about 143 MB of memory while it waits.
 
 The [engineering report](docs/engineering-report-1.0.0.md) has all measurements, tests and known limits of this version.
 
 <img src="docs/screenshots/split-view.png" width="49%" alt="Two pages side by side and a tab group" /> <img src="docs/screenshots/side-tabs-light.png" width="49%" alt="Light theme with tabs down the side" />
 <img src="docs/screenshots/themes.png" width="49%" alt="Themes" /> <img src="docs/screenshots/privacy.png" width="49%" alt="The privacy report" />
 <img src="docs/screenshots/gaming.png" width="49%" alt="Gaming mode" /> <img src="docs/screenshots/shields.png" width="49%" alt="Shields for one site" />
+<img src="docs/screenshots/downloads.png" width="49%" alt="Downloads" /> <img src="docs/screenshots/passwords.png" width="49%" alt="The password check-up" />
 
 ## Good to know
 
