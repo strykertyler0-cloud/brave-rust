@@ -1,4 +1,4 @@
-  /** The part of Markdown that release notes use, as elements. The installer shares it. */
+  /** The part of Markdown that release notes use, as elements. */
   function markdown(text) {
     const make = (tag, content) => { const el = document.createElement(tag); if (content) el.textContent = content; return el; };
     const out = [];

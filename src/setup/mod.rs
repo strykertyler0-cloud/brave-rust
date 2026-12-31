@@ -36,12 +36,15 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     LoadIconW, MessageBoxW, IDOK, MB_ICONINFORMATION, MB_OK, MB_OKCANCEL,
 };
-use windows_core::{s, w, Interface, BOOL, HRESULT, HSTRING, PCWSTR, PWSTR};
+use windows_core::{s, w, Interface, BOOL, HRESULT, HSTRING, PCSTR, PCWSTR, PWSTR};
 
 use crate::config::AppConfig;
 use crate::former;
 use crate::{instance, webview};
 
+mod access;
+mod page;
+mod paint;
 pub mod trial;
 mod window;
 
@@ -92,12 +95,13 @@ pub fn requested(exe: &Path, args: &[String]) -> Option<Mode> {
 
 /// Returns the exit code.
 pub fn run(mode: &Mode) -> i32 {
-    if !mode.quiet && !webview::engine_version().is_empty() {
-        if let Some(exit_code) = window::run(mode) {
-            return exit_code;
+    if !mode.quiet {
+        match window::run(mode) {
+            Ok(exit_code) => return exit_code,
+            Err(e) => crate::log_error!("setup: no window: {e}"),
         }
     }
-    // Asked not to show anything, or there is no engine that could.
+    // Asked not to show anything, or Windows could not draw it.
     let result = with_com(|| match (mode.quiet, mode.uninstall) {
         _ if mode.rehearse.is_some() => Ok(()),
         (true, false) => install(Options::default(), &|_| {}).map(drop),
@@ -198,8 +202,7 @@ impl Places {
 }
 
 /// The stages of installing and removing, as the window shows them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
     /// End copies that wait in the background.
     Prepare,
@@ -215,7 +218,7 @@ impl Step {
     const ALL: [Self; 4] = [Self::Prepare, Self::Program, Self::Register, Self::Finish];
 }
 
-#[derive(Debug, Clone, Copy, Default, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Options {
     desktop_link: bool,
 }
@@ -299,7 +302,7 @@ pub fn is_default_browser() -> Option<bool> {
     Some(FILE_TYPE.ends_with(&program))
 }
 
-/// Without the engine there is no window to draw, so Windows asks the questions.
+/// If the window cannot be drawn, Windows asks the questions.
 fn install_with_dialogs() -> Result<(), String> {
     let before = installed_version();
     let title = match &before {
@@ -696,6 +699,17 @@ struct Dialog<'a> {
     check: Option<&'a str>,
 }
 
+/// A function of a system library that not every start needs, or that not every Windows
+/// has. `F` has to be its type.
+fn system_call<F: Copy>(library: PCWSTR, name: PCSTR) -> Option<F> {
+    const { assert!(size_of::<F>() == size_of::<usize>()) };
+    unsafe {
+        let library = LoadLibraryW(library).ok()?;
+        let found = GetProcAddress(library, name)?;
+        Some(std::mem::transmute_copy(&found))
+    }
+}
+
 type ShowTaskDialog =
     unsafe extern "system" fn(*const TASKDIALOGCONFIG, *mut i32, *mut i32, *mut BOOL) -> HRESULT;
 
@@ -724,10 +738,7 @@ impl<'a> Dialog<'a> {
 
     fn show_task_dialog(&self) -> Option<(i32, bool)> {
         // Looked up at run time: only the newer of the two system libraries has it.
-        let show: ShowTaskDialog = unsafe {
-            let library = LoadLibraryW(w!("comctl32.dll")).ok()?;
-            std::mem::transmute(GetProcAddress(library, s!("TaskDialogIndirect"))?)
-        };
+        let show: ShowTaskDialog = system_call(w!("comctl32.dll"), s!("TaskDialogIndirect"))?;
         let (title, text) = (HSTRING::from(self.title), HSTRING::from(self.text));
         let check = self.check.map(HSTRING::from);
         let labels: Vec<(i32, HSTRING)> =

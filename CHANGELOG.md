@@ -4,7 +4,12 @@ All notable changes to **brave-rust** are documented in this file.
 
 ## [1.0.1] - 2026-12-31
 
+### Changed
+- **The installer is new inside.** It draws its window itself instead of loading a web page, so it opens complete, about six times as fast. It now also works where WebView2 is missing, and helps to get it.
+
 ### Fixed
+- The installer no longer flashes in purple before its page appears.
+- The top of the installer had a darker strip.
 - On a busy PC, the browser could miss that a login was sent. The question whether to save the password did not appear, or a new password was kept without its user name.
 
 ## [1.0.0] - 2026-12-31

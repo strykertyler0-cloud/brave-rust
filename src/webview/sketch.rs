@@ -117,20 +117,6 @@ pub fn begin_picture(window: &Window, look: Appearance, picture: Picture, hidden
     attach(window, Sketch { picture: Some(picture), shapes, early: Early::default() });
 }
 
-/// The same for the installer: the brand beside a plain page, as in `setup.css`.
-pub fn begin_setup(window: &Window, dark: bool, stage: f64) {
-    let size = window.inner_size();
-    let (width, height) = (size.width as i32, size.height as i32);
-    let edge = (stage * window.scale_factor()).round() as i32;
-    let paper = if dark { 0x17131f } else { 0xfbfaff };
-    let brand = vec![(0.0, 0x2a0f3d), (0.55, 0x1a0a2a), (1.0, 0x12071f)];
-    let shapes = vec![
-        Shape { area: [0, 0, width, height], radius: 0, paint: flat(paper) },
-        Shape { area: [0, 0, edge, height], radius: 0, paint: brand },
-    ];
-    attach(window, Sketch { picture: None, shapes, early: Early::default() });
-}
-
 fn attach(window: &Window, sketch: Sketch) {
     let hwnd = HWND(window.hwnd() as *mut c_void);
     unsafe {

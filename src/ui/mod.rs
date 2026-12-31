@@ -44,11 +44,6 @@ const CHROME_JS: &str = concat!(
     include_str!("js/events.js"),
 );
 
-const SETUP_HTML: &str = include_str!("setup/setup.html");
-const SETUP_CSS: &str = include_str!("setup/setup.css");
-const SETUP_JS: &str = include_str!("setup/setup.js");
-const MARKDOWN_JS: &str = include_str!("js/markdown.js");
-
 const SPRINGS_SLOT: &str = "{/*springs*/}";
 const BOOT_SLOT: &str = "/*boot*/";
 /// Only the script that knows this password of the page may run.
@@ -96,36 +91,31 @@ pub fn render_chrome_page(settings: &AppSettings, is_private: bool, poses: bool)
         )
 }
 
-/// The page of the installer's window, with `start` as its first state. It borrows the
-/// styles, icons and pictures of the browser.
-pub fn render_setup_page(start: &impl serde::Serialize) -> Result<String, serde_json::Error> {
-    let icons = CHROME_HTML
-        .split_once("<svg class=\"sprite\"")
-        .and_then(|(_, rest)| rest.split_once("\n  </svg>"))
-        .map_or("", |(icons, _)| icons);
-    let icons = icons.replacen(MARK_SLOT, mark(), 1);
-    let start = sanitize_json_for_inline_script(&serde_json::to_string(start)?);
-    Ok(SETUP_HTML
-        .replacen("<!--icons-->", &format!("<svg class=\"sprite\"{icons}</svg>"), 1)
-        // Here the logo's parts move on their own, which a referenced icon cannot.
-        .replacen(MARK_SLOT, mark(), 1)
-        .replacen(
-            r#"<link rel="stylesheet" href="setup.css" />"#,
-            &format!("<style>{}{}{CHROME_CSS}{SETUP_CSS}</style>", look::css(), motion::css()),
-            1,
-        )
-        .replacen(
-            r#"<script src="setup.js"></script>"#,
-            &format!(r#"<script nonce="{NONCE_SLOT}">const START = {start};{MARKDOWN_JS}{SETUP_JS}</script>"#),
-            1,
-        )
-        .replacen(NONCE_SLOT, &crate::webview::random_token(), 2))
+/// The path of an icon, which is 20 units wide and high, for the installer. Those that are
+/// lines and not filled come with the width of the line.
+pub fn icon(name: &str) -> Option<(&'static str, Option<f32>)> {
+    let (_, rest) = CHROME_HTML.split_once(&format!(r#"id="i-{name}""#))?;
+    let (_, tag) = rest.split_once("<path")?;
+    let (tag, _) = tag.split_once("/>")?;
+    let value = |name: &str| {
+        let (_, rest) = tag.split_once(name)?;
+        Some(rest.split_once('"')?.0)
+    };
+    let line = match value(r#"stroke=""#) {
+        Some("none") => None,
+        _ => Some(value(r#"stroke-width=""#).and_then(|w| w.parse().ok()).unwrap_or(1.7)),
+    };
+    Some((value(r#" d=""#)?, line))
 }
 
-/// Tell the installer's page something.
-pub fn setup_event_script(news: &impl serde::Serialize) -> Result<String, serde_json::Error> {
-    let json = sanitize_json_for_inline_script(&serde_json::to_string(news)?);
-    Ok(format!("window.__SETUP__ && window.__SETUP__({json});"))
+/// The outline of the logo and what is dark in it, for a picture 100 units wide and high.
+pub fn lion() -> (&'static str, &'static str) {
+    let path = |of: &str| {
+        let (_, rest) = mark().split_once(of).unwrap_or_default();
+        let (_, rest) = rest.split_once(r#" d=""#).unwrap_or_default();
+        rest.split_once('"').unwrap_or_default().0
+    };
+    (path(r#"class="edge""#), path(r##"<path fill="#16161c""##))
 }
 
 /// Fill in what is new each time the page loads: the password of its script and the events
@@ -227,19 +217,18 @@ mod tests {
     }
 
     #[test]
-    fn the_installer_page_is_complete() {
-        let page = render_setup_page(&["</script>"]).unwrap();
-        assert!(!page.contains("setup.js\"") && !page.contains("setup.css\""));
-        assert!(page.contains(r#"const START = ["\u003c/script\u003e"];"#));
-        for id in all_between(SETUP_JS, "$('", '\'') {
-            assert!(SETUP_HTML.contains(&format!(r#"id="{id}""#)), "setup.js looks up missing #{id}");
+    fn the_installer_finds_its_pictures() {
+        for name in ["shield", "game", "lock", "brush", "bookmarks"] {
+            assert!(matches!(icon(name), Some((path, None)) if path.starts_with('M')), "{name}");
         }
-        for id in all_between(SETUP_HTML, "href=\"#", '"') {
-            assert!(page.contains(&format!(r#"id="{id}""#)), "missing icon #{id}");
+        for (name, width) in [("check", 2.2), ("forward", 1.7), ("close", 1.6), ("minimize", 1.7)] {
+            assert!(matches!(icon(name), Some((_, Some(line))) if line == width), "{name}");
         }
-        for icon in all_between(SETUP_JS, "'i-", '\'') {
-            assert!(page.contains(&format!(r#"id="i-{icon}""#)), "missing icon i-{icon}");
-        }
+        assert!(icon("nothing").is_none());
+        let (outline, face) = lion();
+        assert!(outline.starts_with('M') && outline.ends_with('Z') && face.matches('Z').count() == 3);
+        // What `setup::page` works with.
+        assert!(MARK_SVG.contains(r#"translate(50 50.500) scale(.95) translate(-50 -50.500)"#));
     }
 
     #[test]
