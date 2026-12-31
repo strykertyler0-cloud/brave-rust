@@ -445,6 +445,7 @@
     closePop('suggest');
     showAddress();
   }
+  omni.addEventListener('focus', () => { pageIsAhead = false; });
   omni.addEventListener('blur', () => {
     closePop('suggest');
     // Another window came to the front: what was typed is still there afterwards.

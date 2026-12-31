@@ -15,6 +15,15 @@ Wait-Equal 'an address opens' { In-Interface $focus; Get-Titles } ' Page 1'
 Send-Command @{ cmd = 'new_tab' }
 Wait-Equal 'the cursor is there in a new tab' { In-Interface $focus } 'omnibox'
 Assert-Equal 'which is empty' (In-Interface $typed) ''
+# On a slow computer the page can have the keyboard before the interface knows that it is there.
+Add-Text 'rust'
+In-Interface "(() => { const inner = window.__BRAVE_EVENT__; window.__BRAVE_EVENT__ = (e) => { if (e.event !== 'page_focused') inner(e); }; inner({ event: 'page_focused' }); return 1; })()" | Out-Null
+Send-Command @{ cmd = 'navigate'; input = (Site 2) }
+Wait-Equal 'the address bar follows a page that was quick' { In-Interface $focus; In-Interface "$typed.includes('127.0.0.2')" } ' True'
+Send-Command @{ cmd = 'new_tab' }
+Wait-Equal 'and is ready again after it' { In-Interface $focus; In-Interface $typed } 'omnibox '
+Send-Command @{ cmd = 'close_tab'; tab_id = (Get-TabId 'Page 2') }
+Wait-Equal 'and the page can be closed behind it' { Get-Titles } 'Page 1,New tab'
 
 # Windows starts the program anew for every link in another program.
 $second = Start-Process $Exe -ArgumentList '--portable', (Site 2) -WorkingDirectory $Folder -PassThru

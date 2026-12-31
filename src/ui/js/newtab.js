@@ -38,6 +38,8 @@
 
   /** The new tab that has had the focus already. */
   let ntpTab = null;
+  /** A page took the keyboard before this one heard that it is there. */
+  let pageIsAhead = false;
 
   function renderNtp() {
     const tab = shownIds().map(tabById).find((t) => t && isNewTab(t.url));
@@ -53,7 +55,9 @@
     // The address bar is ready to type in as soon as a new tab is there.
     const current = show && tab.id === S.activeId ? tab.id : null;
     const isFresh = current !== null && current !== ntpTab;
-    if (ntpTab !== null && current === null && !typed) leaveAddress();
+    // Unless something is being typed there; a page with the keyboard ends that.
+    if (ntpTab !== null && current === null && (!typed || pageIsAhead)) leaveAddress();
+    if (current === null) pageIsAhead = false;
     ntpTab = current;
     if (isFresh) {
       const focus = () => { if (ntpTab !== null) omni.focus({ preventScroll: true }); };

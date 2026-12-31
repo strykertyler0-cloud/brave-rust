@@ -177,7 +177,7 @@
     pose_over() { root.dataset.first = 'show'; },
     early_input: takeEarly,
     page_focused() {
-      if (onPage()) leaveAddress();
+      if (onPage()) leaveAddress(); else pageIsAhead = true;
       closeMenus();
     },
     popup_blocked({ url }) {
