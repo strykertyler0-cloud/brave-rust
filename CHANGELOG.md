@@ -13,6 +13,8 @@ All notable changes to **brave-rust** are documented in this file.
 - The new tab page glides aside for the side panel and the panel to customize it instead of jumping.
 - Pages, panels and messages are no longer cut off at an edge for a moment while they appear, and no scroll bar flashes up.
 - In a narrow window, the button to add a shortcut could be cut off. The lock of a locked tab lay on the end of its title.
+- Installer: "Not now" lay on top of the Update button and could not be clicked, and neither could "Keep it" and "Close" on other pages.
+- Installer: the logo stays in one piece and fills up while the program is installed, instead of coming apart.
 - A page that took the keyboard very early could leave what you had typed in the address bar instead of its address.
 - A bookmark dropped exactly in the gap between two tabs opened behind all tabs instead of there.
 

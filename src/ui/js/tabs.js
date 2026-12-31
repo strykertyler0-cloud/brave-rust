@@ -52,7 +52,9 @@
   }
 
   /** Keeps the chosen tab in sight, while it grows and in a window that gets smaller. */
-  const inSight = new ResizeObserver(() => {
+  // In the next frame: the strip may change its size by it, which has just been measured.
+  const inSight = new ResizeObserver(() => requestAnimationFrame(keepInSight));
+  function keepInSight() {
     fitStrip();
     const list = $('tabs');
     const el = [...list.children].find(isChosen);
@@ -64,7 +66,7 @@
       nearest(list.scrollLeft, list.clientWidth, el.offsetLeft - from.x, el.offsetWidth),
       nearest(list.scrollTop, list.clientHeight, el.offsetTop - from.y, el.offsetHeight),
     );
-  });
+  }
   function watchChosen(el) {
     inSight.disconnect();
     inSight.observe($('tabs'));

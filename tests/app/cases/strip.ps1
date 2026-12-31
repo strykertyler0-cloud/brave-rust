@@ -38,7 +38,7 @@ Wait-Equal 'and fades away there' { In-Interface "getComputedStyle($tab[2].query
 $watch = @'
 (async (command) => {
   const list = document.getElementById('tabs');
-  const all = () => [...document.querySelectorAll('.ghost, .tabs > *, #btn-new-tab')].filter((el) => !el.hidden);
+  const all = () => [...document.querySelectorAll('.leaving, .tabs > *, #btn-new-tab')].filter((el) => !el.hidden);
   let worst = 0, seen = 0, lost = 0;
   const cut = (el) => {
     const [, right = 0, , left = right] = (/inset\((.*?)\)/.exec(getComputedStyle(el).clipPath)?.[1] ?? '0 0 0 0').split(' ').map(parseFloat);
@@ -55,7 +55,7 @@ $watch = @'
       return { el, l: Math.max(from, r.left + left), r: Math.min(to, r.right - right) };
     })
       // The background of the chosen one moves by itself, and its text with that.
-      .filter((b) => b.el.getAttribute('aria-selected') !== 'true' || b.el.matches('.ghost'))
+      .filter((b) => b.el.getAttribute('aria-selected') !== 'true' || b.el.matches('.leaving'))
       .filter((b) => b.r - b.l > 0.5).sort((a, b) => a.l - b.l);
     boxes.slice(1).forEach((b, i) => { worst = Math.max(worst, boxes[i].r - b.l); });
     seen++;
@@ -66,8 +66,8 @@ $watch = @'
   const end = performance.now() + 5000;
   while (performance.now() < end) {
     await new Promise((r) => setTimeout(r, 4));
-    const moves = document.getAnimations().filter((a) => a.effect.target.matches('.ghost, .tabs *, #btn-new-tab') && !a.effect.target.matches('.spin'));
-    if (!moves.some((a) => a.id === 'glide' || a.effect.target.matches('.ghost'))) continue;
+    const moves = document.getAnimations().filter((a) => a.effect.target.matches('.leaving, .tabs *, #btn-new-tab') && !a.effect.target.matches('.spin'));
+    if (!moves.some((a) => a.id === 'glide' || a.effect.target.matches('.leaving'))) continue;
     for (const a of moves) a.pause();
     for (let t = 0; t < 300; t += 10) { for (const a of moves) a.currentTime = t; look(); }
     for (const a of moves) a.finish();

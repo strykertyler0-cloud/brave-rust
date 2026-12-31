@@ -21,7 +21,7 @@
     for (const part of [ghost, ...all('[id]', ghost)]) part.removeAttribute('id');
     ghost.setAttribute('aria-hidden', 'true');
     ghost.inert = true;
-    ghost.classList.add('ghost');
+    ghost.classList.add('leaving');
     ghost.classList.toggle('held', el.matches(':hover'));
     Object.assign(ghost.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
     document.body.append(ghost);

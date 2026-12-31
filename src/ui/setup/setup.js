@@ -24,7 +24,6 @@
     : { prepare: 'Get ready', program: 'Copy the program', register: 'Tell Windows about it', finish: 'Add shortcuts' };
   const order = Object.keys(WORK);
   const emblem = $('emblem');
-  const blades = [...emblem.querySelectorAll('.blade')];
 
   $('work-list').append(...order.map((id) => {
     const row = document.createElement('li');
@@ -56,9 +55,9 @@
     $('work-bar').setAttribute('aria-valuenow', share);
     $('work-bar').firstElementChild.style.transform = `translateX(${share - 100}%)`;
     $('ring').style.strokeDasharray = `${share} 100`;
-    // Removing takes the logo apart again.
-    const on = Math.round(done / order.length * blades.length);
-    blades.forEach((blade, i) => blade.classList.toggle('on', uninstall ? i >= on : i < on));
+    $('ring').style.opacity = share ? 1 : 0;
+    // From a little below the logo to a little above it. Removing empties it again.
+    $('mark').style.setProperty('--full', `${-4 + (uninstall ? 100 - share : share) * 1.08}%`);
     count(share);
   }
 
@@ -82,7 +81,7 @@
 
   function begin() {
     $('work-title').textContent = uninstall ? 'Removing Brave Rust' : before ? 'Updating Brave Rust' : 'Installing Brave Rust';
-    emblem.dataset.state = 'parts';
+    emblem.dataset.state = 'work';
     showProgress(0);
     go('work');
     if (uninstall) send('uninstall', { with_data: $('opt-data').checked });
@@ -101,13 +100,14 @@
   function finish(result) {
     if (result.event === 'failed') {
       emblem.dataset.state = 'whole';
+      $('mark').style.removeProperty('--full');
       $('failed-text').textContent = result.message;
       return go('failed');
     }
     const isFresh = !uninstall && !before && !START.has_data;
     $('done-next').hidden = !isFresh;
     if (uninstall) {
-      emblem.dataset.state = 'parts';
+      emblem.dataset.state = 'work';
       $('done-title').textContent = 'Brave Rust is removed';
       $('done-text').textContent = result.with_data ? 'Your data was deleted as well.' : 'Your bookmarks, passwords and settings are still on this PC, in case you come back.';
     } else {

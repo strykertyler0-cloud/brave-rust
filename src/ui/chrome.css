@@ -724,16 +724,16 @@ body.maximized .edges, body.fullscreen .edges { display: none; }
    they come from. */
 @keyframes fade { from { opacity: 0; } }
 /* Downwards: from below, a page would be longer than its window for a moment. */
-@keyframes settle { from { opacity: 0; transform: translateY(-8px); } }
+@keyframes come-down { from { opacity: 0; transform: translateY(-8px); } }
 @keyframes grow { from { opacity: 0; transform: scale(0.94); } }
 @keyframes from-right { from { opacity: 0; transform: translateX(8px); } }
-.ghost { position: fixed !important; z-index: 9; margin: 0 !important; pointer-events: none; }
+.leaving { position: fixed !important; z-index: 9; margin: 0 !important; pointer-events: none; }
 .ntp-drawer:not([hidden]) { animation: fade var(--calm) linear; }
 .ntp-drawer:not([hidden]) > * { animation: from-right var(--drift); }
 /* The search box stands still: somebody may type already. */
 .ntp.enters .ntp-clock { animation: grow var(--drift); }
-.ntp.enters .ntp-sections > :not(.ntp-find, .ntp-links) { animation: settle var(--drift) backwards; }
-.ntp.enters .shortcut:not(.add) { animation: settle var(--drift) backwards; animation-delay: calc(18ms * min(sibling-index(), 10)); }
+.ntp.enters .ntp-sections > :not(.ntp-find, .ntp-links) { animation: come-down var(--drift) backwards; }
+.ntp.enters .shortcut:not(.add) { animation: come-down var(--drift) backwards; animation-delay: calc(18ms * min(sibling-index(), 10)); }
 .ntp.enters .ntp-corner { animation: fade 0.28s linear; }
 /* When the browser starts, its last picture is there already. What has changed since then
    comes in softly. */
@@ -752,9 +752,9 @@ details > summary > svg:last-child { transition: transform var(--glide); }
 ::view-transition-group(root) { animation-duration: 0.24s; }
 .dialog[open] { animation: grow var(--pop); }
 body.panel-open .panel:not([hidden]) > * { animation: from-right var(--drift); }
-.own:not([hidden]) > .own-body, .guide-body > section:not([hidden]) { animation: settle var(--drift); }
+.own:not([hidden]) > .own-body, .guide-body > section:not([hidden]) { animation: come-down var(--drift); }
 .own:not([hidden]) > .rail { animation: fade var(--calm) linear; }
-#settings:not(.searching) .block:not([hidden]) { animation: settle var(--drift); }
+#settings:not(.searching) .block:not([hidden]) { animation: come-down var(--drift); }
 
 [data-calm="true"] details::details-content { transition: none; }
 [data-calm="true"] *, [data-calm="true"] *::before, [data-calm="true"] *::after { transition: none !important; }
