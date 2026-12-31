@@ -380,6 +380,7 @@ impl BrowserApp {
     ) -> Self {
         webview::set_shortcuts(Keymap::new(&settings.shortcuts));
         shields.set_default_level(settings.shields_level());
+        shields.set_own_rules(&settings.own_filters);
         shields.set_rules(storage.list_site_rules().unwrap_or_default());
         let guard = Guard::new(
             shields.clone(),
@@ -971,6 +972,9 @@ impl BrowserApp {
             file.clone_from(&new.custom_wallpaper_file);
         }
         self.shields.set_default_level(new.shields_level());
+        if new.own_filters != old.own_filters {
+            self.shields.set_own_rules(&new.own_filters);
+        }
         self.guard.apply(new);
         self.memory_saver = MemorySaver::from_settings(new);
         if new.shortcuts != old.shortcuts {

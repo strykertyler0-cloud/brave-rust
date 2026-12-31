@@ -96,6 +96,7 @@ impl DownloadSettings {
 }
 
 const MAX_GAMES: usize = 100;
+const MAX_OWN_FILTERS: usize = 100_000;
 const GAME_MODES: [&str; 4] = ["usual", "light", "strong", "off"];
 
 /// How far the browser steps aside while a game runs.
@@ -481,6 +482,8 @@ pub struct AppSettings {
     pub hide_ad_space: bool,
     /// Filter lists beyond the usual ones: `cookies`, `social`.
     pub filter_lists: Vec<String>,
+    /// Rules of the user's own, in the words of filter lists.
+    pub own_filters: String,
     pub memory_saver_enabled: bool,
     /// Closing the last window leaves the browser waiting, to open at once next time.
     pub keep_ready: bool,
@@ -595,6 +598,7 @@ impl Default for AppSettings {
             shields_level: "standard".to_string(),
             hide_ad_space: true,
             filter_lists: Vec::new(),
+            own_filters: String::new(),
             memory_saver_enabled: true,
             keep_ready: false,
             suspend_after_secs: 300,
@@ -711,6 +715,7 @@ impl AppSettings {
         }
         self.filter_lists.retain(|l| MORE_LISTS.iter().any(|(name, _)| name == l));
         self.filter_lists.sort();
+        cut(&mut self.own_filters, MAX_OWN_FILTERS);
         self.filter_lists.dedup();
         self.zoom_percent = self.zoom_percent.clamp(50, 200);
         self.max_loaded_tabs = self.max_loaded_tabs.clamp(1, 50);

@@ -5,6 +5,7 @@ pub mod bundled_rules;
 pub mod fingerprint;
 pub mod links;
 pub mod rules;
+mod stand_ins;
 pub mod updater;
 
 use std::borrow::Cow;
@@ -14,6 +15,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 
+use adblock::cosmetic_filter_cache::UrlSpecificResources;
 use adblock::request::Request;
 use adblock::Engine;
 use serde::{Deserialize, Serialize};
@@ -23,6 +25,8 @@ use rules::{Level, SiteRule};
 
 /// Runs in each page as it begins to load.
 const HIDE_SCRIPT: &str = include_str!("hide.js");
+/// For the rules that a style sheet cannot express.
+const STEPS_SCRIPT: &str = include_str!("steps.js");
 
 /// Classification for a blocked network request (used for Shields counters).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +36,28 @@ pub enum BlockKind {
     Tracker,
     /// Harmless as far as anybody knows, but the user wants no scripts of other sites here.
     Script,
+}
+
+/// A request that is not to go out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Blocked {
+    pub kind: BlockKind,
+    /// What the page gets instead, as a `data:` address. Mostly nothing.
+    pub stand_in: Option<String>,
+}
+
+impl From<BlockKind> for Blocked {
+    fn from(kind: BlockKind) -> Self {
+        Self { kind, stand_in: None }
+    }
+}
+
+/// Whether a selector has steps that no style sheet knows, see `steps.js`.
+fn has_steps(selector: &str) -> bool {
+    const STEPS: [&str; 8] = [
+        ":has-text(", ":-abp-contains(", ":upward(", ":matches-path(", ":matches-attr(", ":matches-css", ":min-text-length(", ":xpath(",
+    ];
+    selector.contains(':') && STEPS.iter().any(|step| selector.contains(step))
 }
 
 /// One-shot latch that opens once the filter engine has been loaded.
@@ -67,6 +93,8 @@ impl ReadyLatch {
 #[derive(Clone)]
 pub struct ShieldsEngine {
     engine: Arc<RwLock<Engine>>,
+    /// The user's own rules, which go before all others.
+    own: Arc<RwLock<Option<Engine>>>,
     ready: Arc<ReadyLatch>,
     /// The [`Level`] of sites without a rule of their own.
     default_level: Arc<AtomicU8>,
@@ -97,8 +125,7 @@ impl ShieldsEngine {
     /// request check waits until it is ready, so nothing is ever let through unfiltered.
     pub fn load_in_background(cache_path: PathBuf) -> Self {
         let shields = Self {
-            ready: Arc::default(),
-            ..Self::from_engine(Engine::default())
+            ..Self::empty()
         };
         let worker = shields.clone();
         let load = move || {
@@ -125,21 +152,53 @@ impl ShieldsEngine {
         Self::from_engine(engine)
     }
 
-    fn from_engine(engine: Engine) -> Self {
-        updater::apply_low_ram_policy(&engine);
-        let ready = ReadyLatch::default();
-        ready.open();
+    fn empty() -> Self {
         Self {
-            engine: Arc::new(RwLock::new(engine)),
-            ready: Arc::new(ready),
+            engine: Arc::new(RwLock::new(Engine::default())),
+            own: Arc::default(),
+            ready: Arc::default(),
             default_level: Arc::new(AtomicU8::new(Level::Standard as u8)),
             has_rules: Arc::default(),
             rules: Arc::default(),
         }
     }
 
+    #[cfg(test)]
+    fn from_engine(mut engine: Engine) -> Self {
+        updater::equip(&mut engine);
+        let shields = Self { engine: Arc::new(RwLock::new(engine)), ..Self::empty() };
+        shields.ready.open();
+        shields
+    }
+
     pub fn set_default_level(&self, level: Level) {
         self.default_level.store(level as u8, Ordering::Relaxed);
+    }
+
+    /// Rules in the words of filter lists, one in each line.
+    pub fn set_own_rules(&self, text: &str) {
+        let engine = (!text.trim().is_empty()).then(|| updater::compile_own_rules(text));
+        if let Ok(mut own) = self.own.write() {
+            *own = engine;
+        }
+    }
+
+    /// What there is to hide and to run on a page.
+    fn page_rules(&self, url: &str) -> Option<UrlSpecificResources> {
+        self.ready.wait();
+        let mut found = self.engine.read().ok()?.url_cosmetic_resources(url);
+        if let Some(own) = self.own.read().ok()?.as_ref() {
+            let more = own.url_cosmetic_resources(url);
+            found.hide_selectors.extend(more.hide_selectors);
+            found.procedural_actions.extend(more.procedural_actions);
+            found.exceptions.extend(more.exceptions);
+            // Both sets of functions are the same, and only what runs them differs.
+            if !more.injected_script.is_empty() {
+                found.injected_script.push_str(&format!("\n{{\n{}\n}}", more.injected_script));
+            }
+            found.hide_selectors.retain(|s| !found.exceptions.contains(s));
+        }
+        Some(found)
     }
 
     pub fn default_level(&self) -> Level {
@@ -215,17 +274,42 @@ impl ShieldsEngine {
         if !is_http_or_https(url) || !self.is_up(url) || self.rule(url).allow_ads {
             return None;
         }
-        self.ready.wait();
-        let found = self.engine.read().ok()?.url_cosmetic_resources(url);
-        let list = serde_json::to_string(&found.hide_selectors).ok()?;
+        let found = self.page_rules(url)?;
+        let (steps, plain): (Vec<_>, Vec<_>) = found.hide_selectors.iter().partition(|s| has_steps(s));
+        let list = serde_json::to_string(&plain).ok()?;
         let is_generic = !found.generichide;
-        let script = format!("{}({list}, {is_generic});", HIDE_SCRIPT.trim());
+        let mut script = format!("{}({list}, {is_generic});", HIDE_SCRIPT.trim());
+        // These are written as JSON already.
+        let mut rules: Vec<Cow<str>> = found.procedural_actions.iter().map(|r| r.as_str().into()).collect();
+        rules.extend(steps.iter().filter_map(|s| serde_json::to_string(s).ok()).map(Cow::Owned));
+        if !rules.is_empty() {
+            script.push_str(&format!("\n{}([{}]);", STEPS_SCRIPT.trim(), rules.join(",")));
+        }
         Some((script, is_generic.then_some(found.exceptions)))
+    }
+
+    /// What has to run on a page before its own scripts do, so that these find no ads to
+    /// show. `None` for most.
+    pub fn site_script(&self, url: &str) -> Option<String> {
+        let host = extract_host_cow(url).filter(|_| is_http_or_https(url))?;
+        if !self.is_up(url) || self.rule(url).allow_ads {
+            return None;
+        }
+        let found = self.page_rules(url)?.injected_script;
+        if found.is_empty() {
+            return None;
+        }
+        // The engine runs it in every frame, and the frames of a page are other sites.
+        let host = serde_json::to_string(host.as_ref()).ok()?;
+        Some(format!("(() => {{\nif (location.hostname !== {host}) return;\n{found}\n}})();"))
     }
 
     /// The script that hides boxes known by one of these names.
     pub fn hide_named(&self, classes: &[String], ids: &[String], except: &HashSet<String>) -> Option<String> {
-        let found = self.engine.read().ok()?.hidden_class_id_selectors(classes, ids, except);
+        let mut found = self.engine.read().ok()?.hidden_class_id_selectors(classes, ids, except);
+        if let Some(own) = self.own.read().ok()?.as_ref() {
+            found.extend(own.hidden_class_id_selectors(classes, ids, except));
+        }
         if found.is_empty() {
             return None;
         }
@@ -235,8 +319,8 @@ impl ShieldsEngine {
 
     /// Atomically swap the underlying compiled `adblock::Engine` (called by the
     /// background updater once fresh EasyList + EasyPrivacy lists are compiled).
-    pub fn swap_engine(&self, new_engine: Engine) {
-        updater::apply_low_ram_policy(&new_engine);
+    pub fn swap_engine(&self, mut new_engine: Engine) {
+        updater::equip(&mut new_engine);
         if let Ok(mut guard) = self.engine.write() {
             *guard = new_engine;
         }
@@ -262,6 +346,11 @@ impl ShieldsEngine {
         self.check_request_as(url, source_url, request_type, "get")
     }
 
+    #[cfg(test)]
+    pub fn check_request_as(&self, url: &str, source_url: &str, request_type: &str, method: &str) -> Option<BlockKind> {
+        self.look_at(url, source_url, request_type, method).map(|b| b.kind)
+    }
+
     /// Whether a request is to be blocked, and as what. Runs for every request.
     ///
     /// - `url`: Target resource URL.
@@ -270,13 +359,7 @@ impl ShieldsEngine {
     /// - `request_type`: Resource type string understood by `adblock-rust`
     ///   (e.g. `"script"`, `"image"`, `"xmlhttprequest"`, `"subdocument"`,
     ///   `"document"`, `"stylesheet"`, `"font"`, `"media"`, `"other"`).
-    pub fn check_request_as(
-        &self,
-        url: &str,
-        source_url: &str,
-        request_type: &str,
-        method: &str,
-    ) -> Option<BlockKind> {
+    pub fn look_at(&self, url: &str, source_url: &str, request_type: &str, method: &str) -> Option<Blocked> {
         // Zero-alloc pre-filter BEFORE acquiring any lock: immediately bypass
         // internal schemes (`chrome-ui://`, `brave://`, `about:`,
         // `data:`, `blob:`, `file://`, `javascript:`), CORS preflight (`OPTIONS`)
@@ -317,14 +400,13 @@ impl ShieldsEngine {
         // Messages that a page sends without waiting for an answer.
         let is_report = matches!(request_type, "ping" | "csp");
         if level == Level::Strict && is_report && request.is_third_party && !rule.allow_trackers {
-            return Some(BlockKind::Tracker);
+            return Some(BlockKind::Tracker.into());
         }
 
-        let result = {
-            let Ok(engine) = self.engine.read() else {
-                return None;
-            };
-            engine.check_network_request(&request)
+        let asked_own = self.own.read().ok()?.as_ref().map(|own| own.check_network_request_subset(&request, false, true));
+        let result = match asked_own {
+            Some(own) if own.filter.is_some() || own.exception.is_some() => own,
+            _ => self.engine.read().ok()?.check_network_request(&request),
         };
 
         let is_foreign = || rule.block_foreign_scripts && request_type == "script" && request.is_third_party;
@@ -335,10 +417,10 @@ impl ShieldsEngine {
                 (BlockKind::Ad, rule.allow_ads)
             };
             if !is_allowed {
-                return Some(kind);
+                return Some(Blocked { kind, stand_in: result.redirect });
             }
         }
-        is_foreign().then_some(BlockKind::Script)
+        is_foreign().then(|| BlockKind::Script.into())
     }
 }
 
@@ -769,6 +851,44 @@ mod tests {
         assert!(named(&except.unwrap()).is_none());
         shields.set_default_level(Level::Off);
         assert!(shields.hide_script("https://a.example/").is_none());
+    }
+
+    #[test]
+    fn a_page_gets_something_harmless_for_what_is_blocked() {
+        let shields = ShieldsEngine::from_rules(["||ads.example^$script,redirect=noopjs", "||count.example^", "||count.example/a.gif$image,redirect=1x1.gif"]);
+        let ask = |url| shields.look_at(url, "https://a.example/", "script", "get");
+        let given = ask("https://ads.example/x.js").unwrap().stand_in.unwrap();
+        assert!(given.starts_with("data:application/javascript;base64,"), "{given}");
+        assert_eq!(ask("https://count.example/x.js").unwrap().stand_in, None);
+        let dot = shields.look_at("https://count.example/a.gif", "https://a.example/", "image", "get");
+        assert!(dot.unwrap().stand_in.unwrap().starts_with("data:image/gif"));
+        assert_eq!(ask("https://fine.example/x.js"), None);
+    }
+
+    #[test]
+    fn single_sites_get_their_scripts() {
+        let shields = ShieldsEngine::from_rules(["a.example##+js(set, adsOn, false)", "a.example##+js(no-such-thing, x)", "b.example##+js(trusted-set, x, 1)"]);
+        let script = shields.site_script("https://a.example/x").unwrap();
+        assert!(script.contains("location.hostname !== \"a.example\"") && script.contains(r#"brSetConstant("adsOn", "false")"#), "{script}");
+        assert_eq!(script.matches("function brChain(").count(), 1);
+        assert_eq!(shields.site_script("https://b.example/"), None, "only for lists that are trusted");
+        shields.set_rule("a.example", SiteRule { level: Some(Level::Off), ..SiteRule::default() });
+        assert_eq!(shields.site_script("https://a.example/"), None);
+    }
+
+    #[test]
+    fn own_rules_go_first() {
+        let shields = ShieldsEngine::from_rules(["||ads.example^", "##.promo"]);
+        shields.set_own_rules("@@||ads.example/player.js\n||mine.example^\nb.example##+js(set, x, 1)\nb.example##.gone:has-text(Ad)\nb.example#@#.promo");
+        let is_blocked = |url| shields.check_request(url, "https://a.example/", "script").is_some();
+        assert!(is_blocked("https://ads.example/a.js") && !is_blocked("https://ads.example/player.js"));
+        assert!(is_blocked("https://mine.example/a.js"));
+        assert!(shields.site_script("https://b.example/").is_some());
+        let (script, except) = shields.hide_script("https://b.example/").unwrap();
+        assert!(script.contains(r#"([".gone:has-text(Ad)"]);"#), "{script}");
+        assert!(shields.hide_named(&["promo".into()], &[], &except.unwrap()).is_none());
+        shields.set_own_rules(" \n");
+        assert!(is_blocked("https://ads.example/player.js") && !is_blocked("https://mine.example/a.js"));
     }
 
     #[test]

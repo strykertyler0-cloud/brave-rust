@@ -41,6 +41,7 @@ input[type="search"]::-webkit-search-cancel-button { appearance: none; width: 14
 .rail > .find-box { margin-bottom: 10px; }
 .setting > span > b { font-size: 13px; }
 .setting > span > small { margin-top: 1px; }
+.setting.column { flex-direction: column; align-items: stretch; gap: 10px; }
 .overview .entry { padding: 10px 6px; gap: 14px; }
 .overview .entry > .icon { width: 34px; height: 34px; border-radius: 50%; background: var(--hover); color: var(--accent); }
 .overview .entry > .icon svg { width: 18px; height: 18px; }

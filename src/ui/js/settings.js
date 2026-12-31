@@ -176,6 +176,7 @@
       setText($('motion-hint'), S.settings.motion === 'system' && windowsIsCalm.matches ? 'Windows has animation effects turned off, so there are none here either' : 'Menus, tabs and pages glide into place');
     }
     function renderOwnControls() {
+      renderOwnFilters();
       showMotion();
       showGaming();
       const s = S.settings;
@@ -560,10 +561,23 @@
       const { updated_at: at, is_busy: busy, has_failed: failed } = S.lists;
       setText($('lists-text'), busy ? 'Getting the newest lists…'
         : failed ? 'The lists could not be reached. The ones from before are in use.'
-        : at ? `EasyList and EasyPrivacy, updated ${whenShort(at)}` : 'Only the short list that comes with the browser, until the others are here');
+        : at ? `EasyList, EasyPrivacy and uBlock filters, updated ${whenShort(at)}` : 'Only the short list that comes with the browser, until the others are here');
       $('btn-lists').disabled = busy;
     }
     $('btn-lists').onclick = () => send('update_filter_lists');
+
+    const own = $('own-filters');
+    function renderOwnFilters() {
+      // What is being written stays.
+      if (document.activeElement !== own) own.value = S.settings.own_filters ?? '';
+      own.oninput();
+    }
+    own.oninput = () => { $('own-filters-save').disabled = own.value === (S.settings.own_filters ?? ''); };
+    $('own-filters-form').onsubmit = (e) => {
+      e.preventDefault();
+      pushSettings({ own_filters: own.value });
+      toast('Your rules are in use');
+    };
 
     // What is left of the profiles that earlier versions had
     function renderFormer() {
@@ -655,6 +669,7 @@
         renderPermissions();
         renderFormer();
         renderLists();
+        renderOwnFilters();
         showGaming();
         renderUpdate();
         renderDefault();

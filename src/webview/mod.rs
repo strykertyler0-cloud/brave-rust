@@ -9,6 +9,7 @@ mod holder;
 pub mod read_ahead;
 mod resources;
 mod security;
+mod site_scripts;
 pub mod sketch;
 mod windows;
 
@@ -53,6 +54,7 @@ use crate::types::{
 };
 use crate::ui::look::{self, Shades};
 use crate::{scenery, timeline, ui};
+use site_scripts::SiteScripts;
 
 /// Appearance shared by the native window frame and every WebView in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -453,6 +455,8 @@ pub struct ChildWebView {
     inner: WebView,
     find: windows::FindSession,
     start_script: windows::StartScript,
+    /// Only the views of websites have them.
+    site_scripts: Option<SiteScripts>,
 }
 
 impl ChildWebView {
@@ -552,6 +556,7 @@ impl ChildWebView {
             inner: webview,
             find: windows::FindSession::default(),
             start_script: Rc::default(),
+            site_scripts: None,
         })
     }
 
@@ -643,6 +648,7 @@ impl ChildWebView {
         windows::configure_z_order(&webview, ZOrder::Top);
         windows::set_memory_usage_low(&webview, true);
         windows::attach_shields_hook(&webview, guard.clone(), Rc::clone(&report));
+        let site_scripts = Some(site_scripts::attach(&webview, guard.clone()));
         windows::attach_state_hooks(&webview, &report);
         let on_crash = Rc::clone(&report);
         engine::on_crash(&webview, move |crash| {
@@ -665,6 +671,7 @@ impl ChildWebView {
             inner: webview,
             find: windows::FindSession::new(report),
             start_script: Rc::default(),
+            site_scripts,
         })
     }
 
@@ -702,6 +709,7 @@ impl ChildWebView {
             inner: webview,
             find: windows::FindSession::default(),
             start_script: Rc::default(),
+            site_scripts: None,
         })
     }
 
@@ -771,9 +779,7 @@ impl ChildWebView {
     /// Put a login into the page's form, but only if it is still on `origin`.
     pub fn fill_login(&self, origin: &str, username: &str, password: &str) {
         let args = [origin, username, password].map(|v| serde_json::Value::from(v).to_string());
-        let _ = self
-            .inner
-            .evaluate_script(&format!("{}({})", FILL_SCRIPT.trim(), args.join(",")));
+        let _ = self.evaluate_script(&format!("{}({})", FILL_SCRIPT.trim(), args.join(",")));
     }
 
     /// Highlight `query` in the page and move to the next or previous match.
@@ -799,6 +805,7 @@ impl ChildWebView {
 
     /// Reload the page and revalidate everything it uses.
     pub fn hard_reload(&self) {
+        self.site_scripts.iter().for_each(SiteScripts::before_reload);
         windows::hard_reload(&self.inner);
     }
 
@@ -860,6 +867,7 @@ impl ChildWebView {
     }
 
     pub fn reload(&self) -> wry::Result<()> {
+        self.site_scripts.iter().for_each(SiteScripts::before_reload);
         self.inner.reload()
     }
 
@@ -906,7 +914,8 @@ impl ChildWebView {
     }
 
     pub fn evaluate_script(&self, js: &str) -> wry::Result<()> {
-        self.inner.evaluate_script(js)
+        windows::run_script(&self.inner.webview(), js, |_| {});
+        Ok(())
     }
 
     /// Soft-suspend this tab (hide + WebView2 `TrySuspend` + low memory level).

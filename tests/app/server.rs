@@ -118,6 +118,18 @@ fn answer(mut to: TcpStream, request: &Request, folder: &std::path::Path, log: &
         "/named.svg" if site == 42 => return send(&mut to, "200 OK", "image/svg+xml", "", ICON.as_bytes()),
         "/" if site == 42 => ("Set-Cookie: seen=1; Max-Age=999\r\n", "<head><link rel=\"icon\" href=\"named.svg\"></head>".to_string()),
         "/form" => ("", page("Form", "<textarea id=\"text\"></textarea>")),
+        // Notes when the engine takes the page for clicked.
+        "/activation" => {
+            let script = "<script>const marks = []; let was = null; const look = () => { const now = navigator.userActivation.isActive; if (now !== was) marks.push(`${Math.round(performance.now())}:${now}`); was = now; }; look(); setInterval(look, 5)</script>";
+            ("", page("Activation", script))
+        }
+        // Tries what Shields are to stop.
+        "/ads" => {
+            let port = request.header("host").and_then(|h| h.split(':').nth(1)).unwrap_or("80");
+            ("", include_str!("ads.html").replace("PORT", port))
+        }
+        "/ads.json" => return send(&mut to, "200 OK", "application/json", "", br#"{"video":1,"adPlacements":[1]}"#),
+        "/ad-request" => return send(&mut to, "200 OK", "text/plain", "", b"an advert"),
         _ => return send(&mut to, "404 Not Found", "text/plain", "", b""),
     };
     send(&mut to, "200 OK", "text/html; charset=utf-8", extra, page.as_bytes())

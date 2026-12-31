@@ -205,10 +205,15 @@
         </div>
         <h3>Filter lists</h3>
         <div class="card">
-          <div class="setting"><span><b>Ads and trackers</b><small id="lists-text">EasyList and EasyPrivacy</small></span><button id="btn-lists" class="btn" type="button">Update now</button></div>
+          <div class="setting"><span><b>Ads and trackers</b><small id="lists-text">EasyList, EasyPrivacy and uBlock filters</small></span><button id="btn-lists" class="btn" type="button">Update now</button></div>
           <label class="setting"><span><b>Cookie banners</b><small>Hides the notes that ask about cookies. Without an answer, sites have to do without your consent</small></span><input type="checkbox" data-list="filter_lists" value="cookies" /></label>
           <label class="setting"><span><b>Social media buttons</b><small>Blocks the like and share buttons of other sites, which see every page they are on</small></span><input type="checkbox" data-list="filter_lists" value="social" /></label>
         </div>
+        <h3>My rules</h3>
+        <form id="own-filters-form" class="card">
+          <label class="setting column"><span><b>Rules of your own</b><small>In the language of filter lists, one in each line. <code>||example.com^</code> blocks a site, <code>example.com##.banner</code> hides a part of a page, and <code>@@</code> in front makes an exception</small></span><textarea id="own-filters" class="field code" rows="5" spellcheck="false" maxlength="100000"></textarea></label>
+          <div class="setting"><small id="own-filters-note">They apply to pages that load from now on</small><button id="own-filters-save" class="btn" type="submit" disabled>Save</button></div>
+        </form>
       </section>
 
       <section class="block" data-section="security">

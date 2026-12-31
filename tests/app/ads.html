@@ -1,0 +1,65 @@
+<!doctype html>
+<html><head><title>Ads</title>
+<script>
+// Each line is a trick that a site uses, and what came of it.
+const got = {};
+const note = (name, value) => { got[name] = String(value); };
+const attempt = (name, run) => { try { note(name, run()); } catch (e) { note(name, 'stopped'); } };
+document.cookie = 'track_me=1; path=/';
+note('stored', localStorage.getItem('ad_seen'));
+localStorage.setItem('ad_seen', '1');
+adsOn = true;
+note('set', adsOn);
+note('native', /\[native code\]/.test(window.setTimeout + '') && /\[native code\]/.test(window.open + ''));
+attempt('read', () => { window.adKit = { start: 1 }; return window.adKit.start; });
+attempt('write', () => { window.adHook = 1; return 'written'; });
+attempt('stack', function adDetector() { return typeof document.elementFromPoint; });
+setTimeout(function adTimer() { note('timer', 'ran'); }, 5);
+setTimeout(function fineTimer() { note('fine', 'ran'); }, 5);
+const from = performance.now();
+setTimeout(function countDown() { note('wait', performance.now() - from < 1500 ? 'short' : 'long'); }, 2000);
+const spin = setInterval(function adSpin() { note('spin', 'ran'); clearInterval(spin); }, 5);
+document.addEventListener('click', function adClick() { note('click', 'heard'); });
+attempt('eval', () => window.eval('/* adcode */ "ran"') ?? 'nothing');
+attempt('parse', () => Object.keys(JSON.parse('{"video":1,"adPlacements":[1],"list":[{"ad":1},{"ok":1}]}')).join() + JSON.parse('{"video":1,"list":[{"ad":1},{"ok":1}]}').list.length);
+attempt('window', () => { const w = window.open('http://ads.example/pop', '_blank'); return `${typeof w} ${w?.closed}`; });
+const later = [];
+later.push(fetch('/ad-request?x').then((r) => r.text().then((t) => note('fetch', `${r.status} ${t.length}`)), () => note('fetch', 'failed')));
+later.push(fetch('/ads.json').then((r) => r.json()).then((d) => note('answer', Object.keys(d).join()), (e) => note('answer', e)));
+const ask = (name, url, read) => later.push(new Promise((done) => {
+  const x = new XMLHttpRequest();
+  x.open('GET', url);
+  x.onloadend = () => { note(name, read(x)); done(); };
+  x.send();
+}));
+ask('xhr', '/ad-request?y', (x) => `${x.status} ${x.responseText}`);
+ask('xhrAnswer', '/ads.json', (x) => Object.keys(JSON.parse(x.responseText)).join());
+</script>
+<script>note('script', 'started'); document.createElement('b'); note('script', 'ran badword');</script>
+<script>note('text', 'evilpop ran');</script>
+<script src="http://127.0.0.60:PORT/ad.js" onload="note('standIn', 'loaded')" onerror="note('standIn', 'failed')"></script>
+<script src="http://127.0.0.61:PORT/gpt.js"></script>
+</head><body>
+<div id="named" class="ad-box">An ad</div>
+<section id="card"><p><span class="label">Sponsored</span></p><p>Buy this</p></section>
+<section id="other"><p><span class="label">Friends</span></p></section>
+<main id="main" class="has-ads" onclick="note('inline', 'ran')" style="margin-top:90px">The page</main>
+<a id="link" href="http://go.example/out?to=https%3A%2F%2Fgoal.example%2F">Go</a>
+<img id="dot" src="http://127.0.0.60:PORT/dot.gif">
+<script>
+window.finished = Promise.all(later).then(() => new Promise((r) => setTimeout(r, 1200))).then(() => {
+  const shown = (id) => getComputedStyle(document.getElementById(id)).display;
+  const main = document.getElementById('main');
+  main.click();
+  note('gpt', typeof window.googletag?.pubads?.().addEventListener);
+  note('boxes', [shown('named'), shown('card'), shown('other')].join(' '));
+  note('style', getComputedStyle(main).marginTop);
+  note('class', main.className);
+  note('link', document.getElementById('link').href);
+  note('dot', document.getElementById('dot').naturalWidth);
+  note('cookie', document.cookie.includes('track_me'));
+  note('consent', document.cookie.includes('consent=necessary'));
+  return Object.entries(got).map(([k, v]) => `${k}: ${v}`).sort().join('\n');
+});
+</script>
+</body></html>

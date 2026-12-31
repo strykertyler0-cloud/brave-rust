@@ -16,13 +16,13 @@ use webview2_com::{
     take_pwstr, AcceleratorKeyPressedEventHandler,
     AddScriptToExecuteOnDocumentCreatedCompletedHandler,
     CallDevToolsProtocolMethodCompletedHandler, ClearBrowsingDataCompletedHandler,
-    ContainsFullScreenElementChangedEventHandler, ExecuteScriptCompletedHandler,
+    ContainsFullScreenElementChangedEventHandler, 
     FaviconChangedEventHandler, GetFaviconCompletedHandler,
     FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler,
     FindStartCompletedHandler, FocusChangedEventHandler, HistoryChangedEventHandler,
     NewWindowRequestedEventHandler,
     IsDocumentPlayingAudioChangedEventHandler, SourceChangedEventHandler,
-    NavigationStartingEventHandler, TrySuspendCompletedHandler, WebResourceRequestedEventHandler,
+    TrySuspendCompletedHandler, WebResourceRequestedEventHandler,
     WindowCloseRequestedEventHandler, ZoomFactorChangedEventHandler,
 };
 use windows::Win32::Foundation::{CloseHandle, FILETIME, HINSTANCE, HWND, LPARAM, WPARAM};
@@ -63,6 +63,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
+    SHCreateMemStream,
     FileOpenDialog, FileSaveDialog, IFileDialog, IShellItem, SHCreateItemFromParsingName,
     ShellExecuteW, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
 };
@@ -335,14 +336,12 @@ pub fn history(webview: &WebView, done: impl FnOnce(EngineHistory) + 'static) {
 }
 
 /// Run `script` and pass on its result as JSON. A page that hangs never answers.
+///
+/// `ExecuteScript` would be simpler, but the engine takes the page for clicked after it, and
+/// then the page may open windows and play sound.
 pub fn run_script(page: &ICoreWebView2, script: &str, done: impl FnOnce(String) + 'static) {
-    let handler = ExecuteScriptCompletedHandler::create(Box::new(move |_, json| {
-        done(json);
-        Ok(())
-    }));
-    unsafe {
-        let _ = page.ExecuteScript(&HSTRING::from(script), &handler);
-    }
+    let what = json!({ "expression": script, "userGesture": false, "silent": true, "returnByValue": true });
+    devtools(page, "Runtime.evaluate", &what, move |found| done(found["result"]["value"].to_string()));
 }
 
 /// The number of days since a fixed one and the hour, on the clock of this computer.
@@ -1216,17 +1215,6 @@ pub fn attach_shields_hook(webview: &WebView, guard: Guard, report: Rc<dyn Fn(Pa
             );
         }
 
-        let rules = guard.clone();
-        let starting = NavigationStartingEventHandler::create(Box::new(move |sender, args| {
-            if let (Some(core), Some(args)) = (sender, args) {
-                let mut uri = PWSTR::null();
-                args.Uri(&mut uri)?;
-                set_scripts_allowed(&core, rules.allows_scripts(&take_pwstr(uri)));
-            }
-            Ok(())
-        }));
-        let _ = core.add_NavigationStarting(&starting, &mut 0);
-
         let mut token: i64 = 0;
         let handler = WebResourceRequestedEventHandler::create(Box::new(move |sender, args| {
             let Some(args) = args else {
@@ -1270,17 +1258,18 @@ pub fn attach_shields_hook(webview: &WebView, guard: Guard, report: Rc<dyn Fn(Pa
             let _ = args.ResourceContext(&mut ctx);
             let request_type = map_resource_context(ctx);
 
-            let blocked = guard
-                .shields()
-                .check_request_as(&uri, &source_url, request_type, &method);
-            if let Some(kind) = blocked {
-                let reason = HSTRING::from("No Content");
-                let headers = HSTRING::from("Content-Type: text/plain\r\n");
-                if let Ok(resp) = env.CreateWebResourceResponse(None, 204, &reason, &headers) {
-                    let _ = args.SetResponse(&resp);
+            let blocked = guard.shields().look_at(&uri, &source_url, request_type, &method);
+            if let Some(blocked) = blocked {
+                let stand_in = blocked.stand_in.and_then(|file| stand_in_response(&env, &request, &file));
+                let nothing = || {
+                    let headers = windows_core::w!("Content-Type: text/plain\r\n");
+                    env.CreateWebResourceResponse(None, 204, windows_core::w!("No Content"), headers).ok()
+                };
+                if let Some(response) = stand_in.or_else(nothing) {
+                    let _ = args.SetResponse(&response);
                 }
                 let host = extract_host_slice(&uri).unwrap_or_default().to_string();
-                report(PageEvent::Blocked(kind, host));
+                report(PageEvent::Blocked(blocked.kind, host));
             } else if guard.sends_gpc() {
                 if let Ok(headers) = request.Headers() {
                     let _ = headers.SetHeader(windows_core::w!("Sec-GPC"), windows_core::w!("1"));
@@ -1292,6 +1281,32 @@ pub fn attach_shields_hook(webview: &WebView, guard: Guard, report: Rc<dyn Fn(Pa
 
         let _ = core.add_WebResourceRequested(&handler, &mut token);
     }
+}
+
+/// Larger than any of them.
+const MAX_STAND_IN: usize = 64 * 1024;
+
+/// An answer with a harmless file, given as a `data:` address.
+unsafe fn stand_in_response(
+    env: &ICoreWebView2Environment,
+    request: &ICoreWebView2WebResourceRequest,
+    file: &str,
+) -> Option<ICoreWebView2WebResourceResponse> {
+    let mime = file.strip_prefix("data:")?.split(';').next()?;
+    let bytes = decode_base64_image(file, MAX_STAND_IN).ok()?;
+    let stream = SHCreateMemStream(Some(&bytes));
+    // Scripts and requests of the page may read it, as they could the real one.
+    let origin = request.Headers().ok().map(|headers| {
+        read_text(|p| headers.GetHeader(windows_core::w!("Origin"), p))
+    });
+    let origin = origin.filter(|o| !o.is_empty() && !o.contains(['\r', '\n']));
+    let access = origin.map_or_else(String::new, |origin| {
+        format!("Access-Control-Allow-Origin: {origin}\r\nAccess-Control-Allow-Credentials: true\r\n")
+    });
+    let headers = HSTRING::from(format!(
+        "Content-Type: {mime}\r\nCache-Control: no-store\r\nCross-Origin-Resource-Policy: cross-origin\r\n{access}"
+    ));
+    env.CreateWebResourceResponse(stream.as_ref(), 200, windows_core::w!("OK"), &headers).ok()
 }
 
 /// Whether pages may run scripts. The browser's own still do.

@@ -1,22 +1,34 @@
 //! Filter-list compilation, binary `.dat` snapshot persistence (<30ms startup),
 //! and the updater for the lists.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use adblock::lists::{FilterSet, ParseOptions};
 use adblock::regex_manager::RegexManagerDiscardPolicy;
+use adblock::resources::PermissionMask;
 use adblock::Engine;
 
-use crate::shields::{bundled_rules, ShieldsEngine};
+use crate::shields::{bundled_rules, stand_ins, ShieldsEngine};
 
 /// Upstream EasyList filter URL.
 pub const EASYLIST_URL: &str = "https://easylist.to/easylist/easylist.txt";
 
 /// Upstream EasyPrivacy filter URL.
 pub const EASYPRIVACY_URL: &str = "https://easylist.to/easylist/easyprivacy.txt";
+
+/// What uBlock Origin adds to those two: ads that hide among a site's own files, video ads
+/// and repairs for sites that blocking has broken. They are fetched from where its authors
+/// publish them, and may use more of the small scripts than other lists.
+const UBLOCK_URLS: [&str; 4] = [
+    "https://ublockorigin.github.io/uAssetsCDN/filters/filters.min.txt",
+    "https://ublockorigin.github.io/uAssetsCDN/filters/privacy.min.txt",
+    "https://ublockorigin.github.io/uAssetsCDN/filters/quick-fixes.min.txt",
+    "https://ublockorigin.github.io/uAssetsCDN/filters/unbreak.min.txt",
+];
 
 /// Lists the user can add, by the name that the settings use.
 pub const MORE_LISTS: [(&str, &str); 2] = [
@@ -25,7 +37,7 @@ pub const MORE_LISTS: [(&str, &str); 2] = [
 ];
 
 /// Starts the first line of a snapshot; the lists in it follow.
-const SNAPSHOT: &str = "brave-rust-shields-2";
+const SNAPSHOT: &str = "brave-rust-shields-3";
 
 /// Skip remote download when cached `adblock.dat` is younger than 24 hours.
 pub const CACHE_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -64,6 +76,12 @@ pub(crate) fn apply_low_ram_policy(engine: &Engine) {
     });
 }
 
+/// Give an engine what is not kept in the snapshot.
+pub(crate) fn equip(engine: &mut Engine) {
+    apply_low_ram_policy(engine);
+    engine.use_resources(stand_ins::all());
+}
+
 /// Compile one or more raw filter-list text blobs into an `adblock::Engine`.
 pub fn compile_filter_lists<I, S>(lists: I) -> Engine
 where
@@ -77,6 +95,15 @@ where
     }
     let engine = Engine::new_with_filter_set(filter_set);
     apply_low_ram_policy(&engine);
+    engine
+}
+
+/// Compile what the user wrote. They know what they ask for, as far as it goes.
+pub fn compile_own_rules(text: &str) -> Engine {
+    let mut filter_set = FilterSet::new(false);
+    filter_set.add_filter_list(text.to_string(), ParseOptions { permissions: stand_ins::TRUSTED, ..ParseOptions::default() });
+    let mut engine = Engine::new_with_filter_set(filter_set);
+    equip(&mut engine);
     engine
 }
 
@@ -198,40 +225,101 @@ pub fn is_stale(cache_path: &Path, lists: &[String]) -> bool {
     !is_cache_fresh(cache_path, CACHE_MAX_AGE) || updated_at(cache_path, lists).is_none()
 }
 
+/// The marks that the servers gave the lists in the snapshot, by address.
+type Marks = BTreeMap<String, String>;
+
+fn marks_path(cache_path: &Path) -> PathBuf {
+    cache_path.with_extension("marks")
+}
+
 /// Fetch the lists, put them to work and keep them. Blocks, so call it from a worker
-/// thread. The text is dropped as soon as it is compiled.
+/// thread. The text is dropped as soon as it is compiled. When none has changed, which the
+/// servers tell in a few bytes, there is nothing to do.
 pub fn refresh(cache_path: &Path, engine: &ShieldsEngine, lists: &[String]) -> Result<(), String> {
     let agent = crate::net::agent(FETCH_TIMEOUT);
-    let opts = ParseOptions::default();
+    let more = MORE_LISTS.iter().filter(|(name, _)| lists.iter().any(|l| l == name)).map(|(_, url)| *url);
+    let urls: Vec<&str> = [EASYLIST_URL, EASYPRIVACY_URL].into_iter().chain(UBLOCK_URLS).chain(more).collect();
+
+    let is_same_choice = updated_at(cache_path, lists).is_some();
+    let old: Marks = fs::read(marks_path(cache_path))
+        .ok()
+        .filter(|_| is_same_choice)
+        .and_then(|raw| serde_json::from_slice(&raw).ok())
+        .unwrap_or_default();
+    let mut fetched = Vec::new();
+    for url in &urls {
+        fetched.push(fetch_list(&agent, url, old.get(*url).map(String::as_str))?);
+    }
+    if fetched.iter().all(Option::is_none) {
+        let file = File::options().write(true).open(cache_path);
+        return file.and_then(|f| f.set_modified(SystemTime::now())).map_err(|e| e.to_string());
+    }
+
     let mut filter_set = FilterSet::new(false);
-    filter_set.add_filter_list(bundled_rules::BUNDLED_RULES.to_string(), opts);
-    let more = MORE_LISTS.iter().filter(|(name, _)| lists.iter().any(|l| l == name));
-    for url in [EASYLIST_URL, EASYPRIVACY_URL].into_iter().chain(more.map(|(_, url)| *url)) {
-        filter_set.add_filter_list(fetch_compact_filter_list(&agent, url)?, opts);
+    filter_set.add_filter_list(bundled_rules::BUNDLED_RULES.to_string(), ParseOptions::default());
+    let mut marks = Marks::new();
+    for (url, list) in urls.into_iter().zip(fetched) {
+        let list = match list {
+            Some(list) => list,
+            None => fetch_list(&agent, url, None)?.ok_or("a list came without its text")?,
+        };
+        let is_trusted = UBLOCK_URLS.contains(&url);
+        let permissions = if is_trusted { stand_ins::TRUSTED } else { PermissionMask::default() };
+        filter_set.add_filter_list(list.text, ParseOptions { permissions, ..ParseOptions::default() });
+        marks.extend(list.mark.map(|mark| (url.to_string(), mark)));
     }
     let compiled = Engine::new_with_filter_set(filter_set);
+    // Without the marks everything is fetched again next time, which does no harm.
+    let _ = fs::remove_file(marks_path(cache_path));
     let saved = save_engine_to_cache(cache_path, &compiled, lists);
+    if saved.is_ok() {
+        let _ = serde_json::to_vec(&marks).map(|raw| fs::write(marks_path(cache_path), raw));
+    }
     engine.swap_engine(compiled);
     saved
 }
 
-/// Stream a remote filter list line-by-line, discarding empty/comment/header
-/// lines so multi-MB comment blocks never sit in RAM.
-fn fetch_compact_filter_list(agent: &ureq::Agent, url: &str) -> Result<String, String> {
-    let mut response = agent
-        .get(url)
-        .call()
-        .map_err(|e| format!("GET {url} failed: {e}"))?;
+struct FetchedList {
+    text: String,
+    mark: Option<String>,
+}
 
+/// Stream a remote filter list line-by-line, discarding empty/comment/header
+/// lines so multi-MB comment blocks never sit in RAM. `None` when it is still the one
+/// that `mark` stands for.
+fn fetch_list(agent: &ureq::Agent, url: &str, mark: Option<&str>) -> Result<Option<FetchedList>, String> {
+    let mut request = agent.get(url);
+    if let Some(mark) = mark {
+        request = request.header("If-None-Match", mark);
+    }
+    let mut response = request.call().map_err(|e| format!("GET {url} failed: {e}"))?;
+    if response.status() == 304 {
+        return Ok(None);
+    }
+    let mark = response.headers().get("etag").and_then(|v| v.to_str().ok()).map(String::from);
     let limited = response.body_mut().as_reader().take(MAX_REMOTE_LIST_BYTES);
-    compact_filter_reader(limited)
-        .map_err(|e| format!("failed reading body from {url}: {e}"))
+    let text = compact_filter_reader(limited).map_err(|e| format!("failed reading body from {url}: {e}"))?;
+    // A page of an airport's network instead of the list would leave no protection.
+    if text.lines().take(100).count() < 100 {
+        return Err(format!("{url} did not send a filter list"));
+    }
+    Ok(Some(FetchedList { text, mark }))
+}
+
+/// Whether the lines after `!#if` are meant for this browser.
+fn is_meant(condition: &str) -> bool {
+    let has = |word: &str| matches!(word, "true" | "env_chromium" | "cap_user_stylesheet");
+    condition.replace(['(', ')'], "").split("||").any(|part| {
+        part.split("&&").map(str::trim).all(|word| word.strip_prefix('!').map_or_else(|| has(word), |not| !has(not.trim())))
+    })
 }
 
 fn compact_filter_reader<R: Read>(reader: R) -> std::io::Result<String> {
     let mut buf_reader = BufReader::new(reader);
     let mut out = String::new();
     let mut line = String::new();
+    // Whether each open `!#if` applies.
+    let mut parts: Vec<bool> = Vec::new();
 
     loop {
         line.clear();
@@ -240,7 +328,17 @@ fn compact_filter_reader<R: Read>(reader: R) -> std::io::Result<String> {
             break;
         }
         let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('!') || trimmed.starts_with('[') {
+        if let Some(word) = trimmed.strip_prefix("!#") {
+            if let Some(condition) = word.strip_prefix("if ") {
+                parts.push(is_meant(condition));
+            } else if word.starts_with("else") {
+                parts.iter_mut().rev().take(1).for_each(|p| *p = !*p);
+            } else if word.starts_with("endif") {
+                parts.pop();
+            }
+            continue;
+        }
+        if parts.contains(&false) || trimmed.is_empty() || trimmed.starts_with('!') || trimmed.starts_with('[') {
             continue;
         }
         out.push_str(trimmed);
@@ -335,5 +433,12 @@ mod tests {
         let raw = b"[Adblock Plus 2.0]\n! Comment\n\n  ||ads.example^  \n! Another\n||tracker.example^\n";
         let compacted = compact_filter_reader(&raw[..]).expect("compact should succeed");
         assert_eq!(compacted, "||ads.example^\n||tracker.example^\n");
+    }
+
+    #[test]
+    fn lines_for_other_browsers_are_left_out() {
+        let raw = b"a\n!#if env_chromium\nb\n!#if !env_chromium || cap_html_filtering\nc\n!#else\nd\n!#endif\n!#endif\n!#if (env_firefox && !env_mv3)\ne\n!#endif\nf\n";
+        assert_eq!(compact_filter_reader(&raw[..]).unwrap(), "a\nb\nd\nf\n");
+        assert!(is_meant("env_chromium && !env_mv3") && !is_meant("env_mobile"));
     }
 }
