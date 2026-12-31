@@ -26,9 +26,9 @@
   const MOTION_KEY = 'brave_rust_motion_offered';
   let offersMotion = false;
   function offerMotion() {
-    if (S.isPrivate || S.settings.motion !== 'system' || !windowsIsCalm.matches || load(MOTION_KEY, false)) return;
+    if (S.isPrivate || S.settings.motion !== 'system' || !windowsIsCalm.matches || load(MOTION_KEY, false) || shownPages().has('welcome')) return;
     store(MOTION_KEY, true);
-    toast('Animations are off in Windows, so they are here', 'Turn on here', () => pushSettings({ motion: 'on' }), 20000);
+    toast('Animations are off in Windows, so they are here', 'Turn on here', () => pushSettings({ motion: 'on' }), 10000);
     offersMotion = true;
   }
 

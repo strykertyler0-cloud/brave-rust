@@ -356,6 +356,13 @@ input[type="search"]::-webkit-search-cancel-button { appearance: none; width: 14
 .looks button[aria-checked="true"] .mini { box-shadow: 0 0 0 2px var(--raised), 0 0 0 4px var(--accent); }
 .guide .looks { grid-template-columns: repeat(5, 1fr); gap: 12px 10px; margin-bottom: 18px; }
 .guide .looks .mini { width: 100%; height: 58px; }
+@media (max-height: 760px) {
+  .guide-body { padding-block: 18px; }
+  .guide .looks { gap: 8px; margin-bottom: 8px; }
+  .guide .looks .mini { height: 42px; }
+  .guide h1 + p { margin-bottom: 16px; }
+  .guide footer { padding-block: 10px 16px; }
+}
 .ntp-drawer .looks { grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .ntp-drawer .looks .mini { height: 54px; }
 

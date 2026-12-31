@@ -5,7 +5,14 @@ param($Program, $SitePort, $Folder)
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$ToolsPort --remote-allow-origins=* $EngineOptions"
 function Start-Again([string[]]$With) { $p = Start-Process $Exe -ArgumentList (@('--portable', '--no-first-run') + $With) -WorkingDirectory $Folder -PassThru; $null = $p.Handle; $p }
 # Not `MainWindowHandle`: that also finds an empty helper window.
-function Get-Window { [Native]::IsWindowVisible([Native]::FindWindow("Window Class", [NullString]::Value)) }
+function Get-Window {
+    $window = [IntPtr]::Zero; $owner = 0
+    while (($window = [Native]::FindWindowEx([IntPtr]::Zero, $window, "Window Class", [NullString]::Value)) -ne [IntPtr]::Zero) {
+        [void][Native]::GetWindowThreadProcessId($window, [ref]$owner)
+        if ($owner -eq $Browser.Id -and [Native]::IsWindowVisible($window)) { return $true }
+    }
+    $false
+}
 $script:Browser = Start-Again '--ready'
 $null = Get-Page 'chrome-ui' 30
 foreach ($i in 1..25) { if (Get-Window) { break }; Start-Sleep -Milliseconds 120 }

@@ -2,6 +2,43 @@
 
 All notable changes to **brave-rust** are documented in this file.
 
+## [1.0.0] - 2026-12-31
+
+The first stable release.
+
+### A new look
+- **Every screen drawn anew**: tabs, toolbar, menus, settings, history, downloads, passwords, privacy report, extensions, the first-start guide and the installer. The tab in use, the toolbar and the page are one surface.
+- **New icons**, all in one color. Only what is selected takes the color of your theme.
+- **13 themes** in light and dark. Rust, Aurora, Citron and Dusk are new, the others have new colors.
+- **Four new wallpapers**: Aurora, Pines, Canyon and Bloom. That makes 12.
+- **A new home page**: a large clock, a larger search box and your shortcuts in one tray, and a new arrangement called Cover.
+- **New animations** for pages, menus, the clock and the numbers of a download.
+- The menu starts with tiles for what you need most.
+
+### Passwords
+- **A page of their own**, with search and a view for each website.
+- **New passwords**, made on this PC. The browser offers one on pages that ask for it.
+- **A check-up** finds weak passwords and ones used on several websites. If you ask it to, it also checks whether one is known from a leak: the service haveibeenpwned.com gets the first five characters of a checksum, never the password.
+- Edit, export, and a Windows sign-in before a password is shown.
+
+### Shields
+- Ad scripts that websites insist on are replaced by harmless stand-ins, so fewer pages break or complain.
+- Filter lists can now use scripts for single websites and rules that hide things by what they say.
+- Write filter rules of your own in Settings.
+- The larger lists stay quick: about 5 millionths of a second for each request.
+
+### Downloads
+- **A lost connection no longer ends a download.** It waits and goes on by itself, as it does when a website is busy.
+- Start a waiting download right away, rename a finished file, enter up to 20 addresses at once, and sort the list.
+- **Check a file** against the SHA-256 checksum its website shows.
+
+### Faster
+- **Get ready when Windows starts**, in Settings, Performance: the first window then opens at once too. It is off unless you turn it on, because it holds memory from then on.
+- The tab bar answers right away when you go to a tab that was unloaded. Before, it waited for the page to be made.
+
+### Fixed
+- Pages no longer pass for clicked when they were not, which could let pop-ups through.
+
 ## [0.10.1] - 2026-12-31
 
 ### Fixed
