@@ -16,7 +16,7 @@ A small, fast browser for Windows that blocks ads and steps aside while you play
 
 ## Install
 
-1. Download `BraveRust-Setup-0.10.1.exe` from the [latest release](https://github.com/strykertyler0-cloud/brave-rust/releases/latest).
+1. Download `BraveRust-Setup-1.0.0.exe` from the [latest release](https://github.com/strykertyler0-cloud/brave-rust/releases/latest).
 2. Run it. It needs no administrator rights.
 
 Works on 64-bit Windows 10 and 11. Windows 10 may also need Microsoft's free [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/consumer/).
@@ -27,7 +27,7 @@ The program is not code signed, so Windows may warn you the first time. To use i
 
 This is a fork of [AdhaRafi/brave-rust](https://github.com/AdhaRafi/brave-rust). Compared with its version 0.2.0:
 
-| | Original 0.2.0 | This version, 0.10.1 |
+| | Original 0.2.0 | This version, 1.0.0 |
 |---|---|---|
 | **Start: something to see and type in** | 0.87 s | **0.06 s** |
 | **Start: fully drawn** | 0.87 s | **0.43 s** |
@@ -36,18 +36,20 @@ This is a fork of [AdhaRafi/brave-rust](https://github.com/AdhaRafi/brave-rust).
 | **Tabs** | Pin and sleep | Also groups, two pages side by side, tabs down the side, previews, search, and your tabs back after a restart |
 | **Sleeping tabs** | After a fixed time | Heavy ones first, and they wake when you point at them |
 | **Gaming mode** | – | Starts with your game, frees memory and limits downloads |
-| **Passwords** | – | Saved, filled in and encrypted, with import from other browsers |
-| **Ad blocking** | On or off for each site | Off, Standard or Strict for each site, and no empty spaces where ads were |
+| **Passwords** | – | Saved, filled in and encrypted, new ones made for you, a check-up, import and export |
+| **Ad blocking** | On or off for each site | Off, Standard or Strict for each site, harmless stand-ins for ad scripts, and your own rules |
 | **Privacy** | HTTPS upgrade | Also fingerprinting protection, encrypted DNS, cookie blocking and a privacy report |
 | **Bookmarks** | A list | A bar with icons, dragging into tabs, and import from other browsers |
-| **Downloads** | A list | Several parts at once, pause and resume, also after a restart |
+| **Downloads** | A list | Several parts at once, going on after a lost connection or a restart, and a checksum check |
 | **Extensions** | From a folder | Also straight from the Chrome Web Store |
-| **Look** | One dark theme, 6 wallpapers | 9 themes in light and dark, 8 new wallpapers |
+| **Look** | One dark theme, 6 wallpapers | 13 themes in light and dark, 12 new wallpapers |
 | **Settings** | A side panel | Full pages with a search, and shortcuts you can change |
 | **Safety net** | – | Tabs come back after a crash, a daily safety copy, and a bad update undoes itself |
-| **Tests** | 52 | 183, and 16 areas tested in the real browser |
+| **Tests** | 52 | 199, and 23 areas tested in the real browser |
 
-Measured on one Windows 11 PC, both the same way. From the second start on, the window first shows a picture of your new tab page. You can type and click in it while the engine loads.
+Measured on one Windows 11 PC, both the same way. From the second start on, the window first shows a picture of your new tab page. You can type and click in it while the engine loads. If you want a window at once, turn on **Get ready when Windows starts** in Settings, Performance. It costs about 143 MB of memory while it waits.
+
+The [engineering report](docs/engineering-report-1.0.0.md) has all measurements, tests and known limits of this version.
 
 <img src="docs/screenshots/split-view.png" width="49%" alt="Two pages side by side and a tab group" /> <img src="docs/screenshots/side-tabs-light.png" width="49%" alt="Light theme with tabs down the side" />
 <img src="docs/screenshots/themes.png" width="49%" alt="Themes" /> <img src="docs/screenshots/privacy.png" width="49%" alt="The privacy report" />

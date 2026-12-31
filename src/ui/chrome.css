@@ -47,7 +47,9 @@
 html, body { height: 100%; overflow: hidden; }
 body { background: var(--frame); user-select: none; cursor: default; }
 /* The tab in use, the toolbar and what is below it are one sheet. */
-[data-layout="top"] body { background: linear-gradient(var(--frame) var(--tabs-h), var(--surface) 0); }
+[data-layout="top"] body { background: var(--surface); }
+/* Not a gradient: the engine keeps a picture as large as the window for one. */
+[data-layout="top"] body::after { content: ""; position: absolute; z-index: -1; inset: 0 0 auto; height: var(--tabs-h); background: var(--frame); }
 button, input, select, output { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0; }
 ul { list-style: none; padding: 0; }
