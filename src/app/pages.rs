@@ -655,6 +655,7 @@ impl BrowserApp {
             self.show_icon(window_id, tab_id, icon);
         }
         self.record_visit(window_id, tab_id, url, title);
+        self.page_after_login(window_id, tab_id);
         self.session_dirty.set(true);
         self.flush_stats();
         self.tab_changed(window_id, tab_id);

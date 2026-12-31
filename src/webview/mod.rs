@@ -138,11 +138,21 @@ struct Names {
     ids: Vec<String>,
 }
 
+/// Not `Debug`: it holds a password.
+#[derive(serde::Deserialize)]
+pub struct Login {
+    pub username: String,
+    pub password: String,
+}
+
 /// What a page says about its login form. Not `Debug`: it can hold a password.
 #[derive(serde::Deserialize)]
 #[serde(untagged)]
 pub enum LoginHint {
     Sent { username: String, password: String },
+    /// The form is being sent. Whether that worked shows when the page goes away, but a page
+    /// that goes away may not get to say so.
+    Tried { tried: Login },
     /// The first of two steps, before the page asks for the password.
     Name { first_step: String },
     Field {

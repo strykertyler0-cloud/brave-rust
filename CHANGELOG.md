@@ -2,6 +2,11 @@
 
 All notable changes to **brave-rust** are documented in this file.
 
+## [1.0.1] - 2026-12-31
+
+### Fixed
+- On a busy PC, the browser could miss that a login was sent. The question whether to save the password did not appear, or a new password was kept without its user name.
+
 ## [1.0.0] - 2026-12-31
 
 The first stable release.

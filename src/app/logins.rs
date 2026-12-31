@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use super::BrowserApp;
 use crate::passwords::{self, Fit, ImportedLogin, Looked, Recipe, SealedLogin};
 use crate::types::{PasswordCheckup, SaveAnswer, SavedLogin, TabId, UiEvent, WindowId};
-use crate::webview::{self, LoginHint};
+use crate::webview::{self, Login, LoginHint};
 
 /// Asking Windows again for every password would make copying a few a chore.
 const VERIFIED_FOR: Duration = Duration::from_secs(60);
@@ -14,6 +14,8 @@ const VERIFIED_FOR: Duration = Duration::from_secs(60);
 const COPIED_FOR: Duration = Duration::from_secs(60);
 /// Between the first and the second step of a login, or of making an account.
 const STEPS_WITHIN: Duration = Duration::from_secs(10 * 60);
+/// So long after a login was sent the next page may take. As in `login.js`.
+const SENT_WITHIN: Duration = Duration::from_secs(10);
 
 /// What the user asked for before Windows confirmed who they are.
 #[derive(Clone, Copy)]
@@ -49,6 +51,8 @@ pub struct LoginState {
     suggestion: Option<Suggestion>,
     /// Who the user said they are, where, when the page did not ask for a password yet.
     name: Option<(String, String, Instant)>,
+    /// A login that was just sent, from which tab, where to and when.
+    tried: Option<(TabId, String, Login, Instant)>,
     /// What was put into the clipboard last.
     copied: Option<u32>,
 }
@@ -132,11 +136,29 @@ impl BrowserApp {
                 };
                 self.emit_to(window_id, &event);
             }
+            LoginHint::Tried { tried } => {
+                self.logins.tried = Some((tab_id, origin, tried, Instant::now()));
+            }
             LoginHint::Sent { username, password } => {
-                let username = if username.is_empty() { self.name_from_before(&origin) } else { username };
-                if !self.finish_suggestion(&origin, &username, &password) {
-                    self.offer_to_save(window_id, origin, username, password);
-                }
+                self.logins.tried = None;
+                self.login_sent(window_id, origin, username, password);
+            }
+        }
+    }
+
+    fn login_sent(&mut self, window_id: WindowId, origin: String, username: String, password: String) {
+        let username = if username.is_empty() { self.name_from_before(&origin) } else { username };
+        if !self.finish_suggestion(&origin, &username, &password) {
+            self.offer_to_save(window_id, origin, username, password);
+        }
+    }
+
+    /// Another page is there. If the last one sent a login and did not get to say that it
+    /// worked, this says so.
+    pub(super) fn page_after_login(&mut self, window_id: WindowId, tab_id: TabId) {
+        if let Some((_, origin, Login { username, password }, at)) = self.logins.tried.take_if(|(tab, ..)| *tab == tab_id) {
+            if at.elapsed() < SENT_WITHIN {
+                self.login_sent(window_id, origin, username, password);
             }
         }
     }

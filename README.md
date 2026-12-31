@@ -16,7 +16,7 @@ A small, fast browser for Windows that blocks ads and steps aside while you play
 
 ## Install
 
-1. Download `BraveRust-Setup-1.0.0.exe` from the [latest release](https://github.com/strykertyler0-cloud/brave-rust/releases/latest).
+1. Download `BraveRust-Setup-1.0.1.exe` from the [latest release](https://github.com/strykertyler0-cloud/brave-rust/releases/latest).
 2. Run it. It needs no administrator rights.
 
 Works on 64-bit Windows 10 and 11. Windows 10 may also need Microsoft's free [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/consumer/).
@@ -27,7 +27,7 @@ The program is not code signed, so Windows may warn you the first time. To use i
 
 This is a fork of [AdhaRafi/brave-rust](https://github.com/AdhaRafi/brave-rust). Compared with its version 0.2.0:
 
-| | Original 0.2.0 | This version, 1.0.0 |
+| | Original 0.2.0 | This version, 1.0.1 |
 |---|---|---|
 | **Start: something to see and type in** | 0.87 s | **0.06 s** |
 | **Start: fully drawn** | 0.87 s | **0.44 s** |
@@ -49,7 +49,7 @@ This is a fork of [AdhaRafi/brave-rust](https://github.com/AdhaRafi/brave-rust).
 
 Measured on one Windows 11 PC, both the same way, the memory with 0.10.1, which 1.0.0 matches. From the second start on, the window first shows a picture of your new tab page. You can type and click in it while the engine loads. If you want a window at once, turn on **Get ready when Windows starts** in Settings, Performance. It costs about 143 MB of memory while it waits.
 
-The [engineering report](docs/engineering-report-1.0.0.md) has all measurements, tests and known limits of this version.
+The [engineering report](docs/engineering-report-1.0.0.md) has all measurements, tests and known limits of 1.0.
 
 <img src="docs/screenshots/split-view.png" width="49%" alt="Two pages side by side and a tab group" /> <img src="docs/screenshots/side-tabs-light.png" width="49%" alt="Light theme with tabs down the side" />
 <img src="docs/screenshots/themes.png" width="49%" alt="Themes" /> <img src="docs/screenshots/privacy.png" width="49%" alt="The privacy report" />

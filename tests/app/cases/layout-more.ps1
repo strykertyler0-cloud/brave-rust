@@ -18,6 +18,7 @@ foreach ($round in $rounds) {
     }
     In-Interface "document.getElementById('downloads-add').click(); 1" | Out-Null; Look "addresses, $where"
     In-Interface "document.getElementById('downloads-add').click(); document.querySelector('#downloads-list .download').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 })); 1" | Out-Null; Look "download menu, $where"
+    Wait-Equal 'its menu offers a check' { In-Interface "(() => { const has = () => [...document.querySelectorAll('#pop-tab button')].some((b) => b.textContent.includes('Check')); if (!has()) document.querySelector('#downloads-list .download').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 })); return has(); })()" } True
     In-Interface "[...document.querySelectorAll('#pop-tab button')].find((b) => b.textContent.includes('Check')).click(); 1" | Out-Null; Look "checksum, $where"
     In-Interface "document.getElementById('check-dialog').close(); document.getElementById('btn-downloads').click(); 1" | Out-Null; Look "recent downloads, $where"
     Close-All

