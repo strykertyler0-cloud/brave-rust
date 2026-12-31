@@ -57,6 +57,7 @@ const CLIENT: &str = r"Software\Clients\StartMenuInternet\BraveRust";
 const APP_ID: &str = r"Software\Classes\AppUserModelId\BraveRust";
 const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\BraveRust";
 const REGISTERED: &str = r"Software\RegisteredApplications";
+const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
 const RUNTIME_PAGE: &str = "https://developer.microsoft.com/microsoft-edge/webview2/consumer/";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -261,6 +262,28 @@ pub fn choose_default_browser() {
 
 /// Whether Windows opens web pages with this browser. `None` for a copy that is not
 /// installed, which Windows does not offer.
+/// Have Windows start the installed browser, out of sight, when the user signs in, or not.
+/// `false` when this one is not installed or Windows does not allow it.
+pub fn start_with_windows(on: bool) -> bool {
+    let own = std::env::current_exe().ok();
+    let exe = Places::find().ok().map(|p| p.exe).filter(|exe| own.as_ref() == Some(exe));
+    let Some(exe) = exe else {
+        return false;
+    };
+    let (key, name) = (HSTRING::from(RUN), HSTRING::from(NAME));
+    if !on {
+        let _ = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, &key, &name) };
+        return true;
+    }
+    let value = HSTRING::from(run_command(&exe));
+    let bytes = (value.len() as u32 + 1) * 2;
+    unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &key, &name, REG_SZ.0, Some(value.as_ptr().cast()), bytes) }.is_ok()
+}
+
+fn run_command(exe: &Path) -> String {
+    format!("\"{}\" {}", exe.display(), crate::config::READY)
+}
+
 pub fn is_default_browser() -> Option<bool> {
     let own = std::env::current_exe().ok()?;
     if Places::find().ok()?.exe != own {
@@ -473,7 +496,9 @@ fn uninstall(with_data: bool, on_step: &dyn Fn(Step)) -> Result<(), String> {
         for key in [FILE_TYPE, CLIENT, APP_ID, UNINSTALL] {
             let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(key));
         }
-        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(REGISTERED), &HSTRING::from(NAME));
+        for key in [REGISTERED, RUN] {
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(NAME));
+        }
     }
     associations_changed();
     on_step(Step::Program);
@@ -753,6 +778,13 @@ impl<'a> Dialog<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_starts_it_out_of_sight() {
+        let command = run_command(Path::new(r"C:\Users\a b\BraveRust\brave-rust.exe"));
+        assert_eq!(command, "\"C:\\Users\\a b\\BraveRust\\brave-rust.exe\" --ready");
+        assert!(AppConfig::from_args_iter(["--ready"]).waits_unseen);
+    }
 
     fn mode(exe: &str, args: &[&str]) -> Option<Mode> {
         let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();

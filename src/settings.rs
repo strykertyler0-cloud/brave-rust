@@ -490,6 +490,8 @@ pub struct AppSettings {
     pub memory_saver_enabled: bool,
     /// Closing the last window leaves the browser waiting, to open at once next time.
     pub keep_ready: bool,
+    /// Wait like that from the moment the user signs in to Windows.
+    pub ready_at_login: bool,
     pub suspend_after_secs: u64,
     pub unload_after_secs: u64,
     #[serde(alias = "max_live_tabs")]
@@ -604,6 +606,7 @@ impl Default for AppSettings {
             own_filters: String::new(),
             memory_saver_enabled: true,
             keep_ready: false,
+            ready_at_login: false,
             suspend_after_secs: 300,
             unload_after_secs: 1800,
             max_loaded_tabs: 6,

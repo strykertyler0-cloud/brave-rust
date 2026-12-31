@@ -5,6 +5,8 @@ use url::{form_urlencoded, Url};
 use crate::types::{SearchEngine, SearchKeyword, EXTENSIONS_URL, NEWTAB_URL, SETTINGS_URL};
 
 const APP_DIR_NAME: &str = "brave-rust";
+/// See [`AppConfig::waits_unseen`].
+pub const READY: &str = "--ready";
 pub const MAX_WALLPAPER_BYTES: usize = 8 * 1024 * 1024; // 8 MiB
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +19,8 @@ pub struct AppConfig {
     pub restore_session: bool,
     /// Do not greet somebody who starts for the first time.
     pub skip_welcome: bool,
+    /// Started by Windows: get ready, but stay out of sight until somebody asks for a window.
+    pub waits_unseen: bool,
     /// Process that must be gone before this one may start.
     pub wait_for: Option<u32>,
 }
@@ -38,6 +42,7 @@ impl AppConfig {
         let mut new_private_window = false;
         let mut restore_session = false;
         let mut skip_welcome = false;
+        let mut waits_unseen = false;
         let mut wait_for = None;
         for arg in args {
             let value = arg.as_ref();
@@ -49,6 +54,7 @@ impl AppConfig {
                     "--private" => new_private_window = true,
                     "--restore" => restore_session = true,
                     "--no-first-run" => skip_welcome = true,
+                    READY => waits_unseen = true,
                     // Unknown flags are ignored rather than searched for.
                     _ if value.starts_with('-') => {}
                     _ => startup_urls.extend(parse_startup_url(value)),
@@ -60,6 +66,7 @@ impl AppConfig {
             new_private_window,
             restore_session,
             skip_welcome,
+            waits_unseen,
             wait_for,
             ..Self::with_portable(portable)
         }
@@ -83,6 +90,7 @@ impl AppConfig {
             new_private_window: false,
             restore_session: false,
             skip_welcome: false,
+            waits_unseen: false,
             wait_for: None,
         }
     }

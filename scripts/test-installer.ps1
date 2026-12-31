@@ -20,6 +20,8 @@ $keys = @(
     'HKCU:\Software\Clients\StartMenuInternet\BraveRust'
 )
 
+$run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+
 function Assert([bool]$Condition, [string]$What) {
     if (-not $Condition) { throw "Failed: $What" }
     Write-Host "ok  $What"
@@ -28,8 +30,8 @@ function Assert([bool]$Condition, [string]$What) {
 if (Test-Path -LiteralPath $folder) { throw "Brave Rust is already installed in $folder" }
 
 function Install([string]$When) {
-    $run = Start-Process $Setup -ArgumentList '--quiet' -Wait -PassThru
-    Assert ($run.ExitCode -eq 0) "$When finishes"
+    $done = Start-Process $Setup -ArgumentList '--quiet' -Wait -PassThru
+    Assert ($done.ExitCode -eq 0) "$When finishes"
     Assert ((Get-FileHash $exe).Hash -eq (Get-FileHash $Setup).Hash) "$When puts the program in place"
 }
 
@@ -50,6 +52,8 @@ $app.Refresh()
 Assert (-not $app.HasExited) 'the installed program starts and keeps running'
 
 Install 'updating while it runs'
+# What the setting "Get ready when Windows starts" writes.
+New-ItemProperty $run "Brave Rust" -Value "`"$exe`" --ready" -Force | Out-Null
 $refused = Start-Process $exe -ArgumentList '--uninstall', '--quiet' -Wait -PassThru
 Assert ($refused.ExitCode -ne 0) 'it is not removed while it runs'
 Assert (Test-Path $exe) 'and stays complete'
@@ -63,6 +67,7 @@ Assert ($removal.ExitCode -eq 0) 'removing finishes'
 Assert (-not (Test-Path -LiteralPath $folder)) 'the program folder is gone'
 Assert (-not (Test-Path -LiteralPath $link)) 'the Start menu entry is gone'
 foreach ($key in $keys) { Assert (-not (Test-Path $key)) "unregistered: $key" }
+Assert ($null -eq (Get-Item $run).GetValue("Brave Rust")) "Windows does not start it any more"
 
 Start-Sleep -Seconds 2
 Remove-Item -Recurse -Force -LiteralPath $work -ErrorAction SilentlyContinue

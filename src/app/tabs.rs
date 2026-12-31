@@ -249,6 +249,11 @@ impl BrowserApp {
                 to_load.push(tab.id);
             }
         }
+        if !to_load.is_empty() {
+            // The engine takes a moment to make a page, and the tab bar need not wait for it.
+            self.push_tabs(window_id);
+            self.flush_ui();
+        }
         for id in &to_load {
             self.load(window_id, *id);
         }

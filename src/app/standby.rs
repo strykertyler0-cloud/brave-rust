@@ -5,13 +5,30 @@ use super::gaming::Pace;
 use super::*;
 
 impl BrowserApp {
+    /// Windows has started us: get a window ready that nobody has asked for yet.
+    pub(super) fn wait_unseen(&mut self, target: &Target) -> Result<(), String> {
+        let window_id = self.create_window(target, false, FirstTab::Unseen)?;
+        if let Some(win) = self.windows.remove(&window_id) {
+            self.rest(window_id, win);
+        }
+        Ok(())
+    }
+
     /// The last window has closed. `true` if it stays behind.
-    pub(super) fn stand_by(&mut self, window_id: WindowId, mut win: BrowserWindow) -> bool {
+    pub(super) fn stand_by(&mut self, window_id: WindowId, win: BrowserWindow) -> bool {
         // A new version that is in place should be the one that opens next.
         let is_outdated = self.updates.is_ready();
         if !self.settings.keep_ready || self.is_exiting || win.is_private || is_outdated {
             return false;
         }
+        // What the UI held goes with the page that held it.
+        win.ui_page.replace(UiPage::Loading(Vec::new()));
+        win.chrome.reload_chrome();
+        self.rest(window_id, win);
+        true
+    }
+
+    fn rest(&mut self, window_id: WindowId, mut win: BrowserWindow) {
         win.window.set_visible(false);
         win.window.set_fullscreen(None);
         win.tabs = TabStrip::default();
@@ -22,19 +39,17 @@ impl BrowserApp {
         win.is_fullscreen = false;
         win.page_fullscreen = false;
         win.is_closing = false;
-        // What the UI held goes with the page that held it.
-        win.ui_page.replace(UiPage::Loading(Vec::new()));
-        win.chrome.reload_chrome();
         self.logins = logins::LoginState::default();
         self.previous_session = self.storage.get_session().unwrap_or_default();
         self.fingerprint_salt = RandomState::new().build_hasher().finish();
         self.standby = Some((window_id, win));
-        true
     }
 
     /// The window that waits has loaded its page: let it rest.
     pub(super) fn standby_ready(&mut self) {
         if let Some((_, win)) = &self.standby {
+            // All that a new version has to show has worked.
+            crate::setup::trial::passed();
             win.ui_page.replace(UiPage::Ready);
             win.chrome.suspend();
             self.set_pace(Pace::Hidden);
@@ -52,9 +67,16 @@ impl BrowserApp {
         for event in self.full_state(win, window_id) {
             win.emit(&event);
         }
+        if !self.keeps_lists && self.settings.start_maximized {
+            // It was made at sign-in and has never been seen.
+            win.window.set_maximized(true);
+        }
         win.window.set_visible(true);
         webview::bring_window_to_foreground(&win.window);
         self.schedule_tick();
+        if !self.keeps_lists {
+            self.settle_in(window_id);
+        }
         Some(window_id)
     }
 }

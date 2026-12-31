@@ -292,6 +292,8 @@ enum FirstTab {
     Nothing,
     /// The same, with a tab dragged out of another window.
     Detached,
+    /// Nobody sees this window yet, see `standby.rs`.
+    Unseen,
 }
 
 struct BrowserApp {
@@ -619,7 +621,8 @@ impl BrowserApp {
         let window_id = WindowId(self.next_window_id);
         self.next_window_id += 1;
 
-        let fills_screen = self.settings.start_maximized && !matches!(first, FirstTab::Detached);
+        let is_seen = !matches!(first, FirstTab::Unseen);
+        let fills_screen = self.settings.start_maximized && is_seen && !matches!(first, FirstTab::Detached);
         let builder = WindowBuilder::new()
             .with_title(if is_private {
                 "Brave Rust — Private"
@@ -629,6 +632,7 @@ impl BrowserApp {
             .with_decorations(false)
             .with_theme(self.native_theme(is_private))
             .with_resizable(true)
+            .with_visible(is_seen)
             .with_maximized(fills_screen)
             .with_inner_size(LogicalSize::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT))
             .with_min_inner_size(LogicalSize::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT));
@@ -642,7 +646,7 @@ impl BrowserApp {
             .inner_size()
             .to_logical(window.scale_factor().max(0.5));
         let shows_ntp = matches!(first, FirstTab::Open(None)) && !is_private;
-        let wanted_picture = self.sketch_window(&window, appearance, logical, shows_ntp);
+        let wanted_picture = is_seen.then(|| self.sketch_window(&window, appearance, logical, shows_ntp)).flatten();
         timeline::mark("window");
 
         let pictures = self.picture_loader();
@@ -966,6 +970,7 @@ impl BrowserApp {
             || new.gaming_auto != old.gaming_auto;
         let zoom_changed = new.zoom_percent != old.zoom_percent;
         let addons_changed = new.enabled_builtin_extensions != old.enabled_builtin_extensions;
+        let login_changed = new.ready_at_login != old.ready_at_login;
         let updates_changed = new.auto_update && !old.auto_update;
         let weather_changed = new.ntp.weather_place != old.ntp.weather_place
             || new.ntp.weather_unit != old.ntp.weather_unit;
@@ -987,6 +992,9 @@ impl BrowserApp {
             self.say(window_id, "The setting could not be saved");
         }
 
+        if login_changed {
+            self.apply_login_start(window_id);
+        }
         if layout_changed {
             let prefs = self.layout_prefs();
             for win in self.windows.values() {
@@ -1031,6 +1039,17 @@ impl BrowserApp {
         }
         self.apply_speed_limit();
         self.start_queued_downloads();
+    }
+
+    /// Tell Windows whether to start us when the user signs in.
+    fn apply_login_start(&mut self, window_id: WindowId) {
+        let wanted = self.settings.ready_at_login;
+        if (!self.config.portable && setup::start_with_windows(wanted)) || !wanted {
+            return;
+        }
+        self.settings.ready_at_login = false;
+        self.stored(self.storage.save_settings(&self.settings));
+        self.say(window_id, "Only the installed Brave Rust can start with Windows");
     }
 
     fn settings_event(&self) -> UiEvent {
@@ -1554,24 +1573,7 @@ impl BrowserApp {
                 self.after(AFTER_FIRST_PAINT, move |app| {
                     app.hand_over(window_id);
                     app.end_sketch(window_id);
-                    // After the word about the new version.
-                    app.after(Duration::from_secs(4), move |app| app.announce_merge(window_id));
-                    app.after(Duration::from_secs(1), move |app| app.announce_repair(window_id));
-                    if !std::mem::replace(&mut app.keeps_lists, true) {
-                        let data_dir = app.config.data_dir.clone();
-                        std::thread::spawn(move || {
-                            webview::read_ahead::learn(&data_dir, &webview::engine_version());
-                        });
-                        app.keep_lists_fresh();
-                        app.watch_foreground();
-                        app.apply_speed_limit();
-                        app.forget_closed_sites();
-                    }
-                    app.schedule_updates();
-                    app.refresh_weather(false);
-                    if !app.is_private(window_id) {
-                        app.load_extensions(window_id);
-                    }
+                    app.settle_in(window_id);
                 });
             }
             C::Posed => self.keep_start_picture(window_id),
@@ -1640,6 +1642,28 @@ impl BrowserApp {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// All that can wait until a window is there.
+    fn settle_in(&mut self, window_id: WindowId) {
+        // After the word about the new version.
+        self.after(Duration::from_secs(4), move |app| app.announce_merge(window_id));
+        self.after(Duration::from_secs(1), move |app| app.announce_repair(window_id));
+        if !std::mem::replace(&mut self.keeps_lists, true) {
+            let data_dir = self.config.data_dir.clone();
+            std::thread::spawn(move || {
+                webview::read_ahead::learn(&data_dir, &webview::engine_version());
+            });
+            self.keep_lists_fresh();
+            self.watch_foreground();
+            self.apply_speed_limit();
+            self.forget_closed_sites();
+        }
+        self.schedule_updates();
+        self.refresh_weather(false);
+        if !self.is_private(window_id) {
+            self.load_extensions(window_id);
         }
     }
 
@@ -1725,6 +1749,7 @@ pub fn run(config: AppConfig) -> Result<(), String> {
         urls => urls.iter().cloned().map(Request::Open).collect(),
     };
     // There is one process: hand over to the one that is already running.
+    let requests = if config.waits_unseen { Vec::new() } else { requests };
     if config.wait_for.is_none() && instance::forward(&config.data_dir, &requests) {
         return Ok(());
     }
@@ -1753,7 +1778,11 @@ pub fn run(config: AppConfig) -> Result<(), String> {
     app.instance_guard = instance::listen(&data_dir, move |request| {
         let _ = launches.send_event(AppEvent::Launch(request));
     });
-    app.open_first_windows(&event_loop)?;
+    if std::mem::take(&mut app.config.waits_unseen) {
+        app.wait_unseen(&event_loop)?;
+    } else {
+        app.open_first_windows(&event_loop)?;
+    }
     app.schedule_tick();
     let _ = std::thread::Builder::new()
         .name("timers".to_string())
