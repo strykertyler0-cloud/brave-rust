@@ -43,6 +43,16 @@ Send-Command @{ cmd = 'duplicate_tab'; tab_id = $tab }
 Wait-Equal 'a copy opens beside its page' { [int](In-Interface $here) -ne $tab } True
 Send-Command @{ cmd = 'close_tab'; tab_id = [int](In-Interface $here) }
 Wait-Equal 'closing it leads back there' { [int](In-Interface $here) } $tab
+
+# Faster than the browser can answer.
+$press = "((...titles) => { for (const title of titles) { const tab = [...document.querySelectorAll('.tab')].find((t) => t.querySelector('.title').textContent === title); for (const type of ['pointerdown', 'pointerup']) tab.dispatchEvent(new PointerEvent(type, { bubbles: true })); } return 1; })"
+$chosen = "[...document.querySelectorAll('.tab[aria-selected=true]')].map((t) => t.querySelector('.title').textContent).join()"
+In-Interface "$press('Page 2', 'Page 4', 'Page 5')" | Out-Null
+Start-Sleep -Milliseconds 700
+Wait-Equal 'of three quick presses the last one counts' { In-Interface $chosen } 'Page 5'
+In-Interface "$press('Page 2', 'Page 5')" | Out-Null
+Start-Sleep -Milliseconds 700
+Wait-Equal 'and so does a quick way back' { In-Interface $chosen } 'Page 5'
 Start-Sleep -Milliseconds 2500
 Stop-Browser
 

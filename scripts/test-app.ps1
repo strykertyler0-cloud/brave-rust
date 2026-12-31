@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-    Starts the real browser again and again and checks what it does: about a hundred checks
-    in ten areas, against websites that run on this machine only.
+    Starts the real browser again and again and checks what it does: about two hundred checks
+    in fourteen areas, against websites that run on this machine only.
 .DESCRIPTION
     Nothing appears on the screen, and no profile but the ones made for the tests is touched.
     The browsers have the rights of a normal user even if this script runs as administrator:
@@ -154,7 +154,7 @@ try {
                 $lines | ForEach-Object { Write-Host "    $_" }
                 if ($late) { Write-Host "    It took longer than $SecondsEach seconds." }
                 # Shown on the page of the run, where everybody can read it.
-                if ($env:GITHUB_ACTIONS) { Write-Host "::error title=$name::$(@($lines -notmatch "^  ok " | Select-Object -First 40) -join "%0A")" }
+                if ($env:GITHUB_ACTIONS) { Write-Host "::error title=$($test.Name)::$(@($lines -notmatch "^  ok " | Select-Object -First 40) -join "%0A")" }
             }
         }
         Start-Sleep -Milliseconds 250

@@ -35,12 +35,15 @@
     return { el, name, count };
   }
 
+  const isChosen = (el) => el.getAttribute('aria-selected') === 'true';
+
   /** The strip answers at once; the page follows as soon as the browser has it. */
   function selectTab(id) {
     send('select_tab', { tab_id: id });
     const node = nodes.get(id);
-    if (!node || id === S.activeId) return;
-    nodes.get(S.activeId)?.el.setAttribute('aria-selected', 'false');
+    if (!node || isChosen(node.el)) return;
+    // Not only the active one: the browser may not have answered the last press yet.
+    for (const el of all('.tab').filter(isChosen)) el.setAttribute('aria-selected', 'false');
     node.el.setAttribute('aria-selected', 'true');
     node.el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
@@ -112,11 +115,14 @@
     const group = groupById(tab.group);
     const beside = shown.size > 1 && shown.has(tab.id);
     const folded = !!group?.collapsed && !active;
-    const key = [active, title, tab.sleep_state, tab.is_audible, tab.is_muted, tab.is_locked, beside, folded, group?.color].join('\u0001');
-    if (node.key !== key) {
-      const wasActive = node.el.getAttribute('aria-selected') === 'true';
-      node.key = key;
+    const key = [title, tab.sleep_state, tab.is_audible, tab.is_muted, tab.is_locked, beside, folded, group?.color].join('\u0001');
+    // Compared with what is on screen, which a press may have changed already.
+    if (node.el.getAttribute('aria-selected') !== String(active)) {
       node.el.setAttribute('aria-selected', active);
+      if (active) requestAnimationFrame(() => node.el.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+    }
+    if (node.key !== key) {
+      node.key = key;
       node.el.classList.toggle('asleep', tab.sleep_state !== 'active');
       node.el.classList.toggle('locked', tab.is_locked);
       node.el.classList.toggle('beside', beside);
@@ -129,7 +135,6 @@
       relabel(node.sound, tab.is_muted ? 'Unmute tab' : 'Mute tab');
       node.close.replaceChildren(svg(tab.is_locked ? 'i-lock' : 'i-close'));
       relabel(node.close, tab.is_locked ? 'Locked. Click to unlock' : 'Close tab');
-      if (active && !wasActive) requestAnimationFrame(() => node.el.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
     }
     const iconKey = tab.is_loading ? 'loading' : `${tab.favicon || ''}|${isBuiltin(tab.url) ? tab.url : hostOf(tab.url)}`;
     if (node.iconKey !== iconKey) {
@@ -193,7 +198,7 @@
   function startTabDrag(e, id, el) {
     if (e.button !== 0 || e.target.closest('button')) return;
     const before = S.activeId;
-    if (id !== before) selectTab(id);
+    if (!isChosen(el)) selectTab(id);
     const mates = S.splits.some((s) => s.left === id || s.right === id) ? null : tabById(before);
     const canSplit = !!mates && before !== id && !(isBuiltin(mates.url) && isBuiltin(tabById(id).url));
     let side = null;
