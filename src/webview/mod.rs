@@ -31,7 +31,7 @@ pub use windows::{
 };
 
 use std::borrow::Cow;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{mpsc, Arc};
@@ -39,6 +39,7 @@ use std::time::{Duration, Instant};
 
 use tao::window::Window;
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment;
+use windows_core::HSTRING;
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::http::{Response, StatusCode};
 use wry::{NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder};
@@ -824,8 +825,10 @@ impl ChildWebView {
 
     /// Reload the page and revalidate everything it uses.
     pub fn hard_reload(&self) {
-        self.site_scripts.iter().for_each(SiteScripts::before_reload);
-        windows::hard_reload(&self.inner);
+        match &self.site_scripts {
+            Some(scripts) => scripts.when_ready_again(windows::hard_reload),
+            None => windows::hard_reload(&self.inner.webview()),
+        }
     }
 
     pub fn set_bounds(&self, rect: Rect) -> wry::Result<()> {
@@ -882,12 +885,26 @@ impl ChildWebView {
     }
 
     pub fn load_url(&self, url: &str) -> wry::Result<()> {
-        self.inner.load_url(url)
+        let Some(scripts) = &self.site_scripts else {
+            return self.inner.load_url(url);
+        };
+        let failed = Rc::new(RefCell::new(None));
+        let (to, failure) = (HSTRING::from(url), Rc::clone(&failed));
+        scripts.when_ready(url, move |core| {
+            failure.replace(unsafe { core.Navigate(&to) }.err());
+        });
+        let failed = failed.take();
+        failed.map_or(Ok(()), |e| Err(e.into()))
     }
 
     pub fn reload(&self) -> wry::Result<()> {
-        self.site_scripts.iter().for_each(SiteScripts::before_reload);
-        self.inner.reload()
+        let Some(scripts) = &self.site_scripts else {
+            return self.inner.reload();
+        };
+        scripts.when_ready_again(|core| {
+            let _ = unsafe { core.Reload() };
+        });
+        Ok(())
     }
 
     pub fn stop(&self) {

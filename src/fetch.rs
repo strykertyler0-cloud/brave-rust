@@ -690,6 +690,8 @@ mod tests {
         port: u16,
         tag: Arc<Mutex<String>>,
         asked: Arc<AtomicUsize>,
+        /// Milliseconds between two pieces of 64 KB.
+        pause: Arc<AtomicUsize>,
     }
 
     fn serve(size: u64, limit: usize) -> Server {
@@ -697,23 +699,25 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let tag = Arc::new(Mutex::new("\"one\"".to_string()));
         let (asked, open) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-        let (tag2, asked2) = (Arc::clone(&tag), Arc::clone(&asked));
+        let pause = Arc::new(AtomicUsize::new(1));
+        let (tag2, asked2, pause2) = (Arc::clone(&tag), Arc::clone(&asked), Arc::clone(&pause));
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let (tag, asked, open) = (Arc::clone(&tag2), Arc::clone(&asked2), Arc::clone(&open));
+                let pause = Arc::clone(&pause2);
                 std::thread::spawn(move || {
                     let busy = open.fetch_add(1, Ordering::SeqCst) >= limit;
                     let turn = asked.fetch_add(1, Ordering::SeqCst);
                     let tag = tag.lock().unwrap().clone();
-                    let _ = answer(stream, size, busy, &tag, turn);
+                    let _ = answer(stream, size, busy, &tag, turn, &pause);
                     open.fetch_sub(1, Ordering::SeqCst);
                 });
             }
         });
-        Server { port, tag, asked }
+        Server { port, tag, asked, pause }
     }
 
-    fn answer(mut stream: TcpStream, size: u64, busy: bool, tag: &str, turn: usize) -> io::Result<()> {
+    fn answer(mut stream: TcpStream, size: u64, busy: bool, tag: &str, turn: usize, pause: &AtomicUsize) -> io::Result<()> {
         let mut lines = BufReader::new(stream.try_clone()?).lines();
         let first = lines.next().unwrap_or(Ok(String::new()))?;
         let head: Vec<String> = lines.map_while(Result::ok).take_while(|l| !l.is_empty()).collect();
@@ -741,7 +745,7 @@ mod tests {
         let content: Vec<u8> = (from..end).map(byte).collect();
         for chunk in content.chunks(64 * 1024) {
             stream.write_all(chunk)?;
-            std::thread::sleep(Duration::from_millis(1));
+            std::thread::sleep(Duration::from_millis(pause.load(Ordering::SeqCst) as u64));
         }
         Ok(())
     }
@@ -798,7 +802,8 @@ mod tests {
     #[test]
     fn a_stopped_download_goes_on_where_it_was() {
         const SIZE: u64 = 24 * 1024 * 1024;
-        let (server, dir) = (serve(SIZE, 8), folder("stop"));
+        let (server, dir) = (serve(SIZE, 32), folder("stop"));
+        server.pause.store(100, Ordering::SeqCst);
         let (from, notes, path) = (source(&server, "/file"), dir.join("n/1.json"), dir.join("a.bin"));
         let run = |plan: Option<Plan>| {
             let (tell, reports) = mpsc::channel();
@@ -810,6 +815,7 @@ mod tests {
         while !matches!(reports.recv().unwrap(), Report::Progress { received, .. } if received > 0) {}
         transfer.stop();
         assert!(matches!(ending(&reports), Report::Stopped(_)));
+        server.pause.store(1, Ordering::SeqCst);
         let plan = Plan::load(&notes).unwrap();
         assert!(plan.received() > 0 && plan.received() < SIZE);
         assert!(!path.exists());

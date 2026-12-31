@@ -367,10 +367,10 @@ pub fn memory_in_use_percent() -> u32 {
 }
 
 /// Reload while bypassing the HTTP cache (Ctrl+Shift+R).
-pub fn hard_reload(webview: &WebView) {
+pub fn hard_reload(core: &ICoreWebView2) {
     let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
     unsafe {
-        let _ = webview.webview().CallDevToolsProtocolMethod(
+        let _ = core.CallDevToolsProtocolMethod(
             &HSTRING::from("Page.reload"),
             &HSTRING::from(r#"{"ignoreCache":true}"#),
             &handler,

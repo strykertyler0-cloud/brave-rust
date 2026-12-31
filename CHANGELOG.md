@@ -38,6 +38,8 @@ The first stable release.
 
 ### Fixed
 - Tabs no longer lie on each other or on the button for a new tab when there are more of them than fit.
+- A link opened from another program reaches the running browser also when the PC is very busy.
+- Rules for single websites are in place before a page starts, also when it comes out of the cache.
 - Pages no longer pass for clicked when they were not, which could let pop-ups through.
 
 ## [0.10.1] - 2026-12-31

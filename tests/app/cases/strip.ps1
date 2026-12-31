@@ -47,7 +47,8 @@ $watch = @'
   const look = () => {
     const box = list.getBoundingClientRect(); const [cutLeft, cutRight] = cut(list);
     const l = { left: box.left + cutLeft, right: box.right - cutRight };
-    const scrolls = getComputedStyle(list).overflowX !== 'visible';
+    const [first, last] = [list.children[0], [...list.children].findLast((el) => !el.hidden)];
+    const scrolls = last.offsetLeft + last.offsetWidth - first.offsetLeft > list.clientWidth - 17;
     const boxes = all().map((el) => {
       const r = el.getBoundingClientRect(); const [left, right] = cut(el);
       // Too many tabs for the window: they end where the strip does.
@@ -59,7 +60,7 @@ $watch = @'
       .filter((b) => b.r - b.l > 0.5).sort((a, b) => a.l - b.l);
     boxes.slice(1).forEach((b, i) => { worst = Math.max(worst, boxes[i].r - b.l); });
     seen++;
-    if (scrolls) return;
+    if (scrolls || getComputedStyle(list).overflowX === 'visible') return;
     for (const b of boxes) if (list.contains(b.el)) lost = Math.max(lost, b.r - l.right, l.left - b.l);
   };
   window.ipc.postMessage(JSON.stringify(command));

@@ -61,6 +61,19 @@ $wanted = [ordered]@{
 $got = @{}
 foreach ($line in (In-Site 5 'finished') -split "`n") { $name, $value = $line -split ': ', 2; $got[$name] = $value }
 foreach ($name in $wanted.Keys) { Assert-Equal "with rules: $name" $got[$name] $wanted[$name] }
+if ($got.set -ne 'false') {
+    # Late, or never there at all?
+    1..3 | ForEach-Object {
+        In-Site 5 "window.isOld = true; 1" | Out-Null; Send-Command @{ cmd = 'reload' }
+        Wait-Equal 'loaded once more' { In-Site 5 "!window.isOld && !!window.finished" } True
+        Assert-Equal "the scripts at try $_, engine $(In-Site 5 'navigator.userAgent')" ((In-Site 5 'finished') -match 'set: false') True
+    }
+}
+# Also in a tab that has never been there, with the page in the cache.
+Send-Command @{ cmd = 'new_tab'; url = (Site 5 '/ads?again') }
+$again = Get-Page '127\.0\.0\.5:\d+/ads\?again'
+Wait-Equal 'a new tab is there' { Invoke-Script $again '!!window.finished' } True
+Assert-Equal 'and has them from the start' ((Invoke-Script $again 'finished') -match 'set: false') True
 Assert-Equal 'and what is stopped did not run' ((@('timer', 'spin', 'click', 'inline', 'text') | Where-Object { $got.ContainsKey($_) }) -join ' ') ''
 Assert-Equal 'nor was it asked for' ((Invoke-WebRequest -UseBasicParsing (Site 1 '/log')).Content -match '127\.0\.0\.6\d') False
 

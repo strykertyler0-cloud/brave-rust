@@ -10,7 +10,9 @@ use crate::config;
 
 const LOCK_FILE: &str = "instance.lock";
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(250);
-const IO_TIMEOUT: Duration = Duration::from_millis(500);
+/// Long enough for a computer that is busy: giving up starts a second browser on the
+/// same data. A browser that is gone is noticed by the connection already.
+const IO_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long a browser without windows may take to end.
 const LEAVES_WITHIN: Duration = Duration::from_secs(2);
 const MAX_BYTES: u64 = 64 * 1024;
@@ -182,7 +184,7 @@ mod tests {
         ];
         assert!(forward(&dir, &sent));
         for want in &sent {
-            assert_eq!(rx.recv_timeout(Duration::from_secs(1)).as_ref(), Ok(want));
+            assert_eq!(rx.recv_timeout(Duration::from_secs(5)).as_ref(), Ok(want));
         }
 
         let (port, _) = read_lock(&dir).unwrap();
