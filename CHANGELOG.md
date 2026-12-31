@@ -37,6 +37,7 @@ The first stable release.
 - The tab bar answers right away when you go to a tab that was unloaded. Before, it waited for the page to be made.
 
 ### Fixed
+- Tabs no longer lie on each other or on the button for a new tab when there are more of them than fit.
 - Pages no longer pass for clicked when they were not, which could let pop-ups through.
 
 ## [0.10.1] - 2026-12-31

@@ -1206,7 +1206,8 @@ impl Storage {
     fn copy_logins(tx: &Connection, name: &str) -> Result<()> {
         // Before 1.0 there were no notes.
         let note = if tx.prepare("SELECT note FROM old.passwords").is_ok() { "note" } else { "NULL" };
-        let rows: Vec<(String, String, Vec<u8>, i64, Option<Vec<u8>>)> = tx
+        type Row = (String, String, Vec<u8>, i64, Option<Vec<u8>>);
+        let rows: Vec<Row> = tx
             .prepare(&format!("SELECT origin, username, sealed, updated_at, {note} FROM old.passwords ORDER BY id"))?
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)))?
             .collect::<Result<_>>()?;

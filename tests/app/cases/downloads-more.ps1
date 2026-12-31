@@ -38,7 +38,7 @@ Rename-To 'one.txt' 'first'
 Wait-Equal 'a new name keeps the ending' { Get-State 'first.txt' } 'completed'
 Assert-Equal 'on the disk too' (Test-Path "$files\first.txt") True
 Choose 'first.txt' 'Check the file'
-$real = (Get-FileHash "$files\first.txt").Hash.ToLower()
+$real = (Get-Sum "$files\first.txt").Replace('-', '').ToLower()
 Wait-Equal 'the checksum is that of Windows' { In-Interface "document.getElementById('check-hash').textContent" } $real
 function Compare-With([string]$Given) { In-Interface "(() => { const g = document.getElementById('check-given'); g.value = '$Given'; g.dispatchEvent(new Event('input')); return document.getElementById('check-result').dataset.state; })()" }
 Assert-Equal 'the same one matches' (Compare-With "SHA256: $($real.ToUpper())") 'same'

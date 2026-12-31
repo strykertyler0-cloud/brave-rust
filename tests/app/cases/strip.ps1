@@ -45,9 +45,9 @@ $watch = @'
     return [Math.max(0, left), Math.max(0, right)];
   };
   const look = () => {
-    const l = list.getBoundingClientRect();
-    const [first, last] = [list.children[0], [...list.children].findLast((el) => !el.hidden)];
-    const scrolls = last.offsetLeft + last.offsetWidth - first.offsetLeft > list.clientWidth;
+    const box = list.getBoundingClientRect(); const [cutLeft, cutRight] = cut(list);
+    const l = { left: box.left + cutLeft, right: box.right - cutRight };
+    const scrolls = getComputedStyle(list).overflowX !== 'visible';
     const boxes = all().map((el) => {
       const r = el.getBoundingClientRect(); const [left, right] = cut(el);
       // Too many tabs for the window: they end where the strip does.
@@ -59,7 +59,7 @@ $watch = @'
       .filter((b) => b.r - b.l > 0.5).sort((a, b) => a.l - b.l);
     boxes.slice(1).forEach((b, i) => { worst = Math.max(worst, boxes[i].r - b.l); });
     seen++;
-    if (scrolls || getComputedStyle(list).overflowX === 'visible') return;
+    if (scrolls) return;
     for (const b of boxes) if (list.contains(b.el)) lost = Math.max(lost, b.r - l.right, l.left - b.l);
   };
   window.ipc.postMessage(JSON.stringify(command));
@@ -93,6 +93,16 @@ Assert-Equal 'and opens again' (Watch @{ cmd = 'update_group'; group = $group })
 Start-Sleep -Milliseconds 700
 Assert-Equal 'also when the others become wider' (Watch @{ cmd = 'close_tab'; tab_id = (Get-TabId 'Page 7') }) 'fine'
 Assert-Equal 'or narrower' (Watch @{ cmd = 'new_tab'; url = (Site 7); background = $true }) 'fine'
+foreach ($width in 1180, 1024) {
+    $Browser.Refresh(); [void][Native]::ShowWindow($Browser.MainWindowHandle, 9)
+    [void][Native]::MoveWindow($Browser.MainWindowHandle, 20, 20, $width, 700, $true)
+    Start-Sleep -Milliseconds 700
+    Assert-Equal "with more tabs than fit into $width" (Watch @{ cmd = 'new_tab'; url = (Site 9 '/page?more'); background = $true }) 'fine'
+    Wait-Equal 'one comes' { In-Interface "[...document.querySelectorAll('.tab .title')].filter((t) => t.textContent === 'Page 9').length" } 2
+    # Nothing moves for one that is out of sight.
+    $said = Watch @{ cmd = 'close_tab'; tab_id = [int](In-Interface "[...document.querySelectorAll('.tab')].findLast((t) => t.querySelector('.title').textContent === 'Page 9').dataset.id") }
+    Assert-Equal 'and one goes' ($said -replace 'no movement', 'fine') 'fine'
+}
 
 # Held and moved a little: the outline stays within the tab.
 $at = Get-Middle "$tab[1]"

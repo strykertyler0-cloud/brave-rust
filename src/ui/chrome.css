@@ -249,6 +249,8 @@ textarea.field { height: auto; min-height: 90px; padding: 9px 11px; line-height:
 [data-layout="top"] .tabs { display: flex; gap: 3px; min-width: 0; }
 /* It cuts off what sticks out, so it has to reach up to the edge of the window. */
 [data-layout="top"] #tabs { overflow: auto hidden; scrollbar-width: none; margin-top: -2px; padding: 5px 9px 3px; margin-inline: -8px; }
+/* What scrolls ends where the buttons beside it begin. */
+[data-layout="top"] #tabs:not(.fits) { clip-path: inset(-10px 4px); }
 [data-layout] #tabs.fits { overflow: visible; }
 [data-layout="top"] #tabs .tab { flex: 0 1 auto; width: 216px; min-width: 76px; }
 [data-layout="top"] #tabs .tab[aria-selected="true"] { min-width: 112px; }

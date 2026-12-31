@@ -48,7 +48,8 @@
     const [first, last] = [[...list.children].find((el) => !el.hidden), [...list.children].findLast((el) => !el.hidden)];
     list.classList.toggle('fits', !last || (root.dataset.layout === 'vertical'
       ? last.offsetTop + last.offsetHeight - first.offsetTop + 2 <= list.clientHeight
-      : last.offsetLeft + last.offsetWidth - first.offsetLeft + 2 <= list.clientWidth));
+      // Without its padding, where the button for a new tab begins.
+      : last.offsetLeft + last.offsetWidth - first.offsetLeft <= list.clientWidth - 17));
   }
 
   /** Keeps the chosen tab in sight, while it grows and in a window that gets smaller. */
@@ -61,7 +62,9 @@
     if (!el) return;
     // Where it comes to rest, not where it is while it glides there.
     const from = el.offsetParent === list ? { x: 0, y: 0 } : { x: list.offsetLeft, y: list.offsetTop };
-    const nearest = (now, room, start, size) => Math.max(Math.min(now, start - 1), start + size + 1 - room);
+    // Tabs at the top leave room for the feet of the chosen one.
+    const edge = root.dataset.layout === 'vertical' ? 1 : 9;
+    const nearest = (now, room, start, size) => Math.max(Math.min(now, start - edge), start + size + edge - room);
     list.scrollTo(
       nearest(list.scrollLeft, list.clientWidth, el.offsetLeft - from.x, el.offsetWidth),
       nearest(list.scrollTop, list.clientHeight, el.offsetTop - from.y, el.offsetHeight),
@@ -101,6 +104,13 @@
   const isFolded = (tab) => tab.id !== S.activeId && !!groupById(tab.group)?.collapsed;
   /** Everything in the strip that can be seen, in order. */
   const strip = () => [...$('tabs-pinned').children, ...$('tabs').children, $('btn-new-tab')].filter((el) => !el.hidden);
+  /** Not cut off by a strip that scrolls: one that goes would be drawn beyond its end. */
+  function isWhole(r, list) {
+    if (list !== $('tabs') || list.classList.contains('fits')) return true;
+    const l = list.getBoundingClientRect();
+    const edge = root.dataset.layout === 'vertical' ? 0 : 4;
+    return r.left >= l.left + edge && r.right <= l.right - edge && r.top >= l.top && r.bottom <= l.bottom;
+  }
   const isGrid = (list) => root.dataset.layout === 'vertical' && !isColumn(list);
 
   function renderTabs() {
@@ -114,7 +124,7 @@
       : !!el.dataset.id && !S.tabs.some((t) => t.id === Number(el.dataset.id) && !isFolded(t)));
     const going = [];
     old.forEach((el, at) => {
-      const ghost = goes(el) && ghostOf(el);
+      const ghost = goes(el) && isWhole(before.get(el), el.parentElement) && ghostOf(el);
       if (!ghost) return;
       ghost.querySelector('.pill')?.remove(); // It moves on to the next tab.
       going.push([ghost, old.slice(0, at).findLast((other) => !goes(other)), old.slice(at + 1).find((other) => !goes(other)), el.parentElement]);

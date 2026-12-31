@@ -49,8 +49,9 @@ $rules = @'
 '@ -replace "`r", ''
 Set-Settings @{ own_filters = $rules }
 $null = Invoke-WebRequest -UseBasicParsing (Site 1 '/log')
+In-Site 5 "window.isOld = true; 1" | Out-Null
 Send-Command @{ cmd = 'reload' }
-Start-Sleep -Milliseconds 500
+Wait-Equal 'the page is loaded again' { In-Site 5 "!window.isOld && !!window.finished" } True
 $wanted = [ordered]@{
     set = 'false'; native = 'true'; read = 'stopped'; write = 'stopped'; stack = 'stopped'; fine = 'ran'; wait = 'short'; eval = 'nothing'
     parse = 'video,list1'; window = 'object false'; fetch = '200 0'; answer = 'video'; xhr = '200 xxx'; xhrAnswer = 'video,none'
