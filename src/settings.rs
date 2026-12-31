@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use crate::shields::rules::Level;
 use crate::shields::updater::MORE_LISTS;
+use crate::ui::look;
 use serde::{Deserialize, Serialize};
 
 const MAX_STARTUP_PAGES: usize = 12;
@@ -284,28 +285,32 @@ const NTP_BUILTIN: [(&str, bool); 6] = [
     ("shortcuts", true),
     ("weather", false),
     ("bookmarks", false),
-    ("frequent", true),
+    ("frequent", false),
     ("recent", false),
 ];
 const MAX_NTP_SECTIONS: usize = 24;
 const MAX_NTP_TEXT: usize = 4000;
 const MAX_NTP_LINKS: usize = 24;
 
-/// The accent colours to choose from, in light and in dark windows. The UI has the same
-/// ones in `chrome.css`.
-pub const ACCENTS: [(&str, u32, u32); 8] = [
-    ("iris", 0x4550d6, 0xa3a8ff),
-    ("oxide", 0xb0401a, 0xf0794c),
-    ("amber", 0x8a5a00, 0xe8b04a),
-    ("fern", 0x2f6b36, 0x7cc488),
-    ("tide", 0x0b6478, 0x5cc0d6),
-    ("plum", 0x7d3a86, 0xd695de),
-    ("rose", 0xb02a55, 0xff8fb0),
-    ("slate", 0x4f5a6b, 0xa9b4c6),
-];
+/// The built-in background pictures, in the order they take turns. `scenery.rs` paints them.
+pub const SCENES: [&str; 8] = ["silk", "ridge", "nebula", "dune", "fold", "horizon", "contour", "reed"];
 
-/// The built-in background pictures, in the order they take turns.
-pub const SCENES: [&str; 8] = ["dusk", "tide", "moss", "clay", "polar", "dunes", "harbor", "mist"];
+/// What became of the pictures from before 0.10.
+const FORMER_SCENES: [(&str, &str); 12] = [
+    ("dusk", "dune"),
+    ("tide", "horizon"),
+    ("moss", "contour"),
+    ("clay", "dune"),
+    ("polar", "nebula"),
+    ("dunes", "dune"),
+    ("harbor", "horizon"),
+    ("mist", "ridge"),
+    // These had other names before 0.3.
+    ("sunset", "dune"),
+    ("midnight", "horizon"),
+    ("emerald", "contour"),
+    ("sakura", "dune"),
+];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -359,14 +364,14 @@ impl Default for NtpSettings {
             layout: "center".to_string(),
             show_stats: true,
             show_clock: true,
-            show_date: true,
+            show_date: false,
             clock: "auto".to_string(),
             color: "#24304a".to_string(),
             rotate: false,
             match_time: false,
-            greeting: true,
+            greeting: false,
             name: String::new(),
-            clock_style: "thin".to_string(),
+            clock_style: "bold".to_string(),
             tiles: "soft".to_string(),
             tile_names: true,
             weather_place: None,
@@ -379,7 +384,7 @@ impl NtpSettings {
     fn sanitize(&mut self) {
         one_of(&mut self.layout, &["center", "wide", "columns"]);
         one_of(&mut self.clock, &["auto", "12", "24"]);
-        one_of(&mut self.clock_style, &["thin", "bold", "serif"]);
+        one_of(&mut self.clock_style, &["bold", "thin", "serif"]);
         one_of(&mut self.tiles, &["soft", "round", "bare"]);
         cut(&mut self.name, 40);
         one_of(&mut self.weather_unit, &["celsius", "fahrenheit"]);
@@ -430,7 +435,7 @@ pub enum SearchEngine {
 }
 
 fn default_wallpaper_preset() -> String {
-    "dusk".to_string()
+    SCENES[0].to_string()
 }
 
 fn default_wallpaper_dim() -> u8 {
@@ -441,8 +446,11 @@ fn default_theme() -> String {
     "system".to_string()
 }
 
+/// The accent colour that belongs to the theme.
+const OWN_ACCENT_OF_LOOK: &str = "look";
+
 fn default_accent() -> String {
-    "iris".to_string()
+    OWN_ACCENT_OF_LOOK.to_string()
 }
 
 fn default_tab_layout() -> String {
@@ -501,7 +509,9 @@ pub struct AppSettings {
     /// `system`, `light` or `dark`.
     #[serde(default = "default_theme")]
     pub theme: String,
-    /// `iris`, `oxide`, `amber`, `fern`, `tide` or `plum`.
+    /// One of `look::THEMES`.
+    pub look: String,
+    /// `look` for the one of the theme, one of `look::ACCENTS`, or `own`.
     #[serde(default = "default_accent")]
     pub accent: String,
     /// `vertical` (tabs in a left sidebar) or `top`.
@@ -556,7 +566,7 @@ pub struct AppSettings {
     pub defaults_version: u8,
 }
 
-const DEFAULTS_VERSION: u8 = 5;
+const DEFAULTS_VERSION: u8 = 6;
 
 /// Before 0.7 this was a switch.
 fn level_name<'de, D: serde::Deserializer<'de>>(source: D) -> Result<String, D::Error> {
@@ -600,6 +610,7 @@ impl Default for AppSettings {
             custom_wallpaper_file: None,
             wallpaper_dim: default_wallpaper_dim(),
             theme: default_theme(),
+            look: look::THEMES[0].id.to_string(),
             accent: default_accent(),
             tab_layout: default_tab_layout(),
             sidebar_collapsed: false,
@@ -668,10 +679,10 @@ impl AppSettings {
         let own = self.own_accent.as_ref().filter(|_| self.accent == "own");
         own.and_then(|pair| hex(&pair[usize::from(dark)]))
             .or_else(|| {
-                let (_, on_light, on_dark) = ACCENTS.iter().find(|(id, ..)| *id == self.accent)?;
+                let (_, on_light, on_dark) = look::ACCENTS.iter().find(|(id, ..)| *id == self.accent)?;
                 Some(if dark { *on_dark } else { *on_light })
             })
-            .unwrap_or(if dark { ACCENTS[0].2 } else { ACCENTS[0].1 })
+            .unwrap_or_else(|| look::of(&self.look, dark).accent)
     }
 
     /// The built-in picture the new tab page shows on `day` (counted from any fixed day)
@@ -680,10 +691,10 @@ impl AppSettings {
         let chosen = SCENES.iter().find(|s| **s == self.wallpaper_preset)?;
         Some(if self.ntp.match_time {
             match hour {
-                5..=8 => "mist",
-                9..=16 => "tide",
-                17..=20 => "dusk",
-                _ => "polar",
+                5..=8 => "ridge",
+                9..=16 => "fold",
+                17..=20 => "dune",
+                _ => "nebula",
             }
         } else if self.ntp.rotate {
             SCENES[(day % SCENES.len() as u64) as usize]
@@ -703,6 +714,20 @@ impl AppSettings {
         self.filter_lists.dedup();
         self.zoom_percent = self.zoom_percent.clamp(50, 200);
         self.max_loaded_tabs = self.max_loaded_tabs.clamp(1, 50);
+        if self.defaults_version == 5 {
+            // 0.10 has themes, each with an accent colour of its own, and a homepage that
+            // starts out with little on it. What the user added there stays.
+            let new = Self::default();
+            if self.accent == "iris" {
+                self.accent = new.accent;
+            }
+            self.ntp.greeting = new.ntp.greeting;
+            self.ntp.show_date = new.ntp.show_date;
+            for section in self.ntp.sections.iter_mut().filter(|s| s.kind == "frequent") {
+                section.visible = false;
+            }
+            self.defaults_version = DEFAULTS_VERSION;
+        }
         if self.defaults_version == 4 {
             // 0.5.2 keeps history, scroll position and typed text of sleeping tabs, so
             // they may sleep earlier. What the user chose stays.
@@ -718,7 +743,8 @@ impl AppSettings {
             // back to one does not load it again.
             let new = Self::default();
             self.tab_layout = new.tab_layout;
-            if self.accent == "oxide" {
+            self.ntp = NtpSettings { links: self.ntp.links.take(), ..new.ntp };
+            if matches!(self.accent.as_str(), "oxide" | "iris") {
                 self.accent = new.accent;
             }
             self.suspend_after_secs = new.suspend_after_secs;
@@ -729,17 +755,11 @@ impl AppSettings {
             }
             self.defaults_version = DEFAULTS_VERSION;
         }
-        // Presets were renamed in 0.3; map the old names so upgrades keep their look.
-        let renamed = match self.wallpaper_preset.as_str() {
-            "aurora" | "minimal" => Some("none"),
-            "sunset" => Some("dusk"),
-            "midnight" => Some("tide"),
-            "emerald" => Some("moss"),
-            "sakura" => Some("clay"),
-            _ => None,
-        };
-        if let Some(name) = renamed {
-            self.wallpaper_preset = name.to_string();
+        if matches!(self.wallpaper_preset.as_str(), "aurora" | "minimal") {
+            self.wallpaper_preset = "none".to_string();
+        }
+        if let Some((_, new)) = FORMER_SCENES.iter().find(|(old, _)| *old == self.wallpaper_preset) {
+            self.wallpaper_preset = new.to_string();
         }
         let preset = self.wallpaper_preset.as_str();
         if !matches!(preset, "none" | "color" | "custom") && !SCENES.contains(&preset) {
@@ -751,10 +771,14 @@ impl AppSettings {
         self.own_accent = self.own_accent.take().filter(|pair| pair.iter().all(|c| is_hex_color(c)));
         let is_known = match self.accent.as_str() {
             "own" => self.own_accent.is_some(),
-            id => ACCENTS.iter().any(|(name, ..)| *name == id),
+            OWN_ACCENT_OF_LOOK => true,
+            id => look::ACCENTS.iter().any(|(name, ..)| *name == id),
         };
         if !is_known {
             self.accent = default_accent();
+        }
+        if !look::THEMES.iter().any(|t| t.id == self.look) {
+            self.look = look::THEMES[0].id.to_string();
         }
         // Off for all games is the switch above it.
         one_of(&mut self.game_mode, &GAME_MODES[..3]);
@@ -819,10 +843,10 @@ mod tests {
     fn settings_patch_changes_only_named_keys_and_sanitizes() {
         let base = AppSettings::default();
         let patch =
-            serde_json::json!({"theme": "dark", "accent": "neon", "sidebar_collapsed": true});
+            serde_json::json!({"theme": "dark", "accent": "neon", "look": "bogus", "sidebar_collapsed": true});
         let merged = base.merged_with(&patch).unwrap();
         assert_eq!(merged.theme, "dark");
-        assert_eq!(merged.accent, "iris", "unknown accents fall back");
+        assert_eq!((merged.look.as_str(), merged.accent.as_str()), ("graphite", "look"), "unknown ones fall back");
         assert!(merged.sidebar_collapsed);
         assert_eq!(merged.max_loaded_tabs, base.max_loaded_tabs);
 
@@ -836,11 +860,11 @@ mod tests {
     fn the_scene_follows_the_day_or_the_hour() {
         let mut s = AppSettings::default();
         s.ntp.rotate = false;
-        assert_eq!(s.scene(3, 12), Some("dusk"));
+        assert_eq!(s.scene(3, 12), Some(SCENES[0]));
         s.ntp.rotate = true;
         assert_eq!(s.scene(9, 12), Some(SCENES[1]));
         s.ntp.match_time = true;
-        assert_eq!([6, 12, 19, 23, 2].map(|h| s.scene(9, h).unwrap()), ["mist", "tide", "dusk", "polar", "polar"]);
+        assert_eq!([6, 12, 19, 23, 2].map(|h| s.scene(9, h).unwrap()), ["ridge", "fold", "dune", "nebula", "nebula"]);
         s.wallpaper_preset = "none".to_string();
         assert_eq!(s.scene(9, 12), None);
     }
@@ -853,7 +877,7 @@ mod tests {
         for pair in [["red", "#aabbcc"], ["#11223", "#aabbcc"], ["#1;}<b>", "#aabbcc"]] {
             let patch = serde_json::json!({"accent": "own", "own_accent": pair});
             let bad = AppSettings::default().merged_with(&patch).unwrap();
-            assert_eq!((bad.accent.as_str(), bad.own_accent), ("iris", None), "{pair:?}");
+            assert_eq!((bad.accent.as_str(), bad.own_accent), ("look", None), "{pair:?}");
         }
     }
 
@@ -862,12 +886,12 @@ mod tests {
         for (old, new) in [
             ("aurora", "none"),
             ("minimal", "none"),
-            ("sunset", "dusk"),
-            ("midnight", "tide"),
-            ("emerald", "moss"),
-            ("sakura", "clay"),
+            ("sunset", "dune"),
+            ("tide", "horizon"),
+            ("moss", "contour"),
+            ("polar", "nebula"),
             ("custom", "custom"),
-            ("bogus", "dusk"),
+            ("bogus", SCENES[0]),
         ] {
             let mut s = AppSettings {
                 wallpaper_preset: old.to_string(),
@@ -876,6 +900,22 @@ mod tests {
             s.sanitize();
             assert_eq!(s.wallpaper_preset, new, "{old}");
         }
+    }
+
+    #[test]
+    fn an_update_tidies_the_homepage_once() {
+        let mut old = AppSettings { defaults_version: 5, accent: "iris".to_string(), ..AppSettings::default() };
+        old.ntp.greeting = true;
+        old.ntp.sections[4].visible = true;
+        old.ntp.sections.push(NtpSection { id: "n1".to_string(), data: "milk".to_string(), ..NtpSection::builtin("note", true) });
+        old.ntp.links = Some(vec![SiteLink { name: "A".to_string(), url: "https://a.example/".to_string() }]);
+        old.sanitize();
+        assert_eq!((old.accent.as_str(), old.ntp.greeting, old.ntp.sections[4].visible), ("look", false, false));
+        assert_eq!((old.ntp.sections[6].data.as_str(), old.ntp.links.as_ref().unwrap().len()), ("milk", 1));
+        // Whoever turns it on again keeps it.
+        old.ntp.greeting = true;
+        old.sanitize();
+        assert!(old.ntp.greeting);
     }
 
     #[test]

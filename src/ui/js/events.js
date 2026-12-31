@@ -174,6 +174,8 @@
     toast(e) { toast(e.message); },
     browsing_data_cleared(e) { toast(e.message); },
     focus_omnibox: focusAddress,
+    pose_over() { root.dataset.first = 'show'; },
+    early_input: takeEarly,
     page_focused() {
       if (onPage()) leaveAddress();
       closeMenus();
@@ -185,8 +187,34 @@
     },
   };
 
+  /** What was typed and pressed while the window showed only its picture. */
+  function takeEarly({ text, is_sent: isSent, press }) {
+    if (text) {
+      omni.focus({ preventScroll: true });
+      document.execCommand('insertText', false, text);
+      if (isSent) { send('navigate', { input: omni.value }); leaveAddress(); }
+    } else if (press) {
+      const at = [press[0] / devicePixelRatio, press[1] / devicePixelRatio];
+      document.elementFromPoint(...at)?.closest('button, a')?.click();
+    }
+  }
+
+  /** The next start shows this window at once, as a picture without what changes by itself. */
+  function pose() {
+    if (root.dataset.first !== 'pose') return;
+    const isPlain = ntpShown && S.tabs.length === 1 && S.panel === 'none' && !typed && document.activeElement === omni && Object.values(pops).every((el) => el.hidden);
+    if (!isPlain) { root.dataset.first = 'show'; return; }
+    requestAnimationFrame(() => requestAnimationFrame(() => send('posed')));
+    // Whatever happens to the picture, the time has to be there.
+    setTimeout(() => { root.dataset.first = 'show'; }, 1500);
+  }
+
   window.__BRAVE_EVENT__ = (event) => handlers[event.event]?.(event);
   BOOT.forEach(window.__BRAVE_EVENT__);
   booting = false;
-  send('ui_ready', { booted: BOOT.length > 0 });
+  // With its background if that is quick, or it would show up a moment later.
+  Promise.race([paperShown, new Promise((done) => { setTimeout(done, 150); })]).then(() => {
+    send('ui_ready', { booted: BOOT.length > 0 });
+    Promise.all([paperShown, document.fonts.ready]).then(() => setTimeout(pose, 350));
+  });
 })();

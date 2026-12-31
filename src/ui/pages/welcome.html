@@ -13,11 +13,8 @@
         <section data-step="look">
           <h1 id="welcome-title">Make it yours</h1>
           <p>You can change all of this later in Settings.</p>
-          <div class="picks" role="radiogroup" aria-label="Theme" data-setting="theme">
-            <button type="button" role="radio" data-value="system"><i class="mini system"></i>Same as Windows</button>
-            <button type="button" role="radio" data-value="light"><i class="mini light"></i>Light</button>
-            <button type="button" role="radio" data-value="dark"><i class="mini dark"></i>Dark</button>
-          </div>
+          <div class="looks" role="radiogroup" aria-label="Theme" data-setting="look"></div>
+          <div class="guide-row"><span id="lbl-w-theme">Light or dark</span><div class="seg" role="radiogroup" aria-labelledby="lbl-w-theme" data-setting="theme"><button type="button" role="radio" data-value="system">Same as Windows</button><button type="button" role="radio" data-value="light">Light</button><button type="button" role="radio" data-value="dark">Dark</button></div></div>
           <div class="guide-row"><span id="lbl-w-accent">Accent color</span><div class="swatches" role="radiogroup" aria-labelledby="lbl-w-accent" data-setting="accent"></div></div>
           <div class="guide-row"><span id="lbl-w-tabs">Tabs</span><div class="seg" role="radiogroup" aria-labelledby="lbl-w-tabs" data-setting="tab_layout"><button type="button" role="radio" data-value="top">At the top</button><button type="button" role="radio" data-value="vertical">At the side</button></div></div>
         </section>

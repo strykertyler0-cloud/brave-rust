@@ -36,7 +36,7 @@
   /** What a setting changes outside the settings page, which draws itself once it is open. */
   function renderSettings() {
     const s = S.settings;
-    const now = [s.theme, s.accent, s.own_accent, s.tint, s.corners].join();
+    const now = [s.look, s.theme, s.accent, s.own_accent, s.tint, s.corners].join();
     const isNew = look && look !== now;
     look = now;
     // One look fades into the other, instead of everything changing color at once.
@@ -46,6 +46,7 @@
   function paintSettings() {
     const s = S.settings;
     if (offersMotion && s.motion !== 'system') { offersMotion = false; closePop('toast'); }
+    root.dataset.look = s.look;
     root.dataset.theme = S.isPrivate ? 'dark' : s.theme;
     root.dataset.accent = s.accent;
     root.dataset.tint = s.tint;
@@ -73,7 +74,11 @@
 
   /** Settings that need no code of their own: the markup names them. */
   function bindControls(within) {
+    for (const box of all('.looks[data-setting]', within)) {
+      box.append(...Object.entries(LOOKS).map(([id, name]) => h('button', { type: 'button', role: 'radio', 'data-value': id }, h('i', { class: 'mini', 'data-look': id }), name)));
+    }
     for (const box of all('.swatches[data-setting]', within)) {
+      box.append(h('button', { type: 'button', role: 'radio', 'data-value': 'look', title: 'The color of the theme', 'aria-label': 'The color of the theme' }));
       box.append(...Object.keys(COLORS).map((id) => h('button', { type: 'button', role: 'radio', 'data-value': id, 'data-color': id, title: COLORS[id], 'aria-label': COLORS[id] })));
     }
     for (const group of all('[data-setting]', within)) {
@@ -104,6 +109,7 @@
       for (const group of all('[data-setting]', within)) {
         for (const btn of group.children) btn.setAttribute('aria-checked', btn.dataset.value === s[group.dataset.setting]);
       }
+      for (const own of all('.swatches [data-value="look"]', within)) own.dataset.look = s.look;
       for (const toggle of all('[data-toggle]', within)) toggle.setAttribute('aria-checked', !!s[toggle.dataset.toggle]);
       for (const select of all('[data-select]', within)) {
         const value = String(s[select.dataset.select]);
@@ -160,7 +166,7 @@
         for (let i = 0; i < 40 && contrast(light(rgb), light(parts(behind))) < 4.6; i++) rgb = rgb.map((v) => v + (toward - v) * 0.08);
         return `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
       };
-      return [until(0, '#f7f8fc'), until(255, '#2c2c3a')];
+      return [until(0, '#eeeef2'), until(255, '#33333c')];
     }
     for (const select of all('.engines')) {
       select.append(...Object.entries(ENGINES).map(([id, name]) => h('option', { value: id }, id === 'custom' ? 'Custom address' : name)));

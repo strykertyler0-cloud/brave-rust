@@ -21,7 +21,7 @@ const SESSION_KEY: &str = "last_session";
 /// The former profiles whose data is in here already.
 const MERGED_KEY: &str = "merged_profiles";
 /// Raise this together with a step in `migrate` when a table's columns change.
-const SCHEMA_VERSION: i64 = 8;
+const SCHEMA_VERSION: i64 = 9;
 /// The local day a time belongs to, such as 20261230.
 const DAY_OF: &str = "CAST(strftime('%Y%m%d', ?1, 'unixepoch', 'localtime') AS INTEGER)";
 const MAX_DOWNLOADS: i64 = 500;
@@ -67,7 +67,8 @@ impl Storage {
                 title TEXT NOT NULL,
                 url TEXT NOT NULL UNIQUE,
                 folder TEXT NOT NULL DEFAULT 'Bookmarks Bar',
-                created_at INTEGER NOT NULL
+                created_at INTEGER NOT NULL,
+                position INTEGER
             );
             CREATE INDEX IF NOT EXISTS idx_bookmarks_created
                 ON bookmarks (created_at DESC, id DESC);
@@ -228,6 +229,15 @@ impl Storage {
             self.conn.execute(
                 "ALTER TABLE shields_exceptions ADD COLUMN details INTEGER NOT NULL DEFAULT 0",
                 [],
+            )?;
+        }
+        // Since 0.10 bookmarks can be put in any order. Up to then it was the one they came in.
+        if self.conn.prepare("SELECT position FROM bookmarks").is_err() {
+            self.conn.execute_batch(
+                "ALTER TABLE bookmarks ADD COLUMN position INTEGER;
+                 UPDATE bookmarks SET position = o.nr FROM
+                    (SELECT id, row_number() OVER (ORDER BY created_at, id) AS nr FROM bookmarks) o
+                    WHERE o.id = bookmarks.id;",
             )?;
         }
         self.conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -420,8 +430,8 @@ impl Storage {
 
         {
             let mut stmt = self.conn.prepare_cached(
-                "INSERT INTO bookmarks (title, url, folder, created_at)
-                 VALUES (?1, ?2, ?3, ?4)
+                "INSERT INTO bookmarks (title, url, folder, created_at, position)
+                 VALUES (?1, ?2, ?3, ?4, (SELECT ifnull(max(position), 0) + 1 FROM bookmarks))
                  ON CONFLICT(url) DO UPDATE SET
                     title = excluded.title,
                     folder = excluded.folder",
@@ -449,7 +459,8 @@ impl Storage {
         let mut added = 0;
         {
             let mut insert = tx.prepare(
-                "INSERT OR IGNORE INTO bookmarks (title, url, folder, created_at) VALUES (?1, ?2, ?3, ?4)",
+                "INSERT OR IGNORE INTO bookmarks (title, url, folder, created_at, position)
+                    VALUES (?1, ?2, ?3, ?4, (SELECT ifnull(max(position), 0) + 1 FROM bookmarks))",
             )?;
             for b in found {
                 let title = if b.title.is_empty() { &b.url } else { &b.title };
@@ -484,11 +495,32 @@ impl Storage {
         Ok(exists.is_some())
     }
 
+    /// Put a bookmark right behind another one, or before all if there is none.
+    pub fn move_bookmark(&self, id: i64, after: Option<i64>) -> Result<bool> {
+        let mut order: Vec<i64> = self.list_bookmarks()?.iter().rev().map(|b| b.id).collect();
+        let Some(from) = order.iter().position(|known| *known == id) else {
+            return Ok(false);
+        };
+        order.remove(from);
+        let to = after.and_then(|a| order.iter().position(|known| *known == a)).map_or(0, |at| at + 1);
+        order.insert(to, id);
+        let tx = self.conn.unchecked_transaction()?;
+        {
+            let mut place = tx.prepare("UPDATE bookmarks SET position = ?2 WHERE id = ?1")?;
+            for (position, id) in (1i64..).zip(order) {
+                place.execute(params![id, position])?;
+            }
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// The last one of the bar first.
     pub fn list_bookmarks(&self) -> Result<Vec<Bookmark>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, title, url, folder, created_at
              FROM bookmarks
-             ORDER BY created_at DESC, id DESC",
+             ORDER BY position IS NULL DESC, position DESC, created_at DESC, id DESC",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok(Bookmark {
@@ -1081,8 +1113,10 @@ impl Storage {
         let mut merged = self.merged_profiles()?;
         let tx = self.conn.unchecked_transaction()?;
         tx.execute_batch(
-            "INSERT OR IGNORE INTO main.bookmarks (title, url, folder, created_at)
-                SELECT title, url, folder, created_at FROM old.bookmarks ORDER BY id;
+            "INSERT OR IGNORE INTO main.bookmarks (title, url, folder, created_at, position)
+                SELECT title, url, folder, created_at,
+                    row_number() OVER (ORDER BY id) + (SELECT ifnull(max(position), 0) FROM main.bookmarks)
+                FROM old.bookmarks ORDER BY id;
              INSERT INTO main.history (title, url, visit_count, last_visited_at)
                 SELECT title, url, visit_count, last_visited_at FROM old.history WHERE true
                 ON CONFLICT (url) DO UPDATE SET
@@ -1365,6 +1399,39 @@ mod tests {
         assert!(db.remove_bookmark(bm.id).unwrap());
         assert!(!db.is_bookmarked("https://rust-lang.org").unwrap());
         assert!(db.list_bookmarks().unwrap().is_empty());
+    }
+
+    #[test]
+    fn bookmarks_stay_where_they_are_put() {
+        let db = Storage::open_in_memory().unwrap();
+        let add = |name: &str| db.add_bookmark(name, &format!("https://{name}.example/"), None).unwrap().id;
+        let [a, b, c] = ["a", "b", "c"].map(add);
+        let bar = || db.list_bookmarks().unwrap().iter().rev().map(|b| b.title.clone()).collect::<String>();
+        assert_eq!(bar(), "abc");
+        assert!(db.move_bookmark(c, None).unwrap());
+        assert_eq!(bar(), "cab");
+        assert!(db.move_bookmark(c, Some(a)).unwrap());
+        assert_eq!(bar(), "acb");
+        assert!(db.move_bookmark(a, Some(b)).unwrap());
+        add("d");
+        assert_eq!(bar(), "cbad");
+        assert!(!db.move_bookmark(99, None).unwrap());
+    }
+
+    #[test]
+    fn bookmarks_from_before_there_was_an_order_keep_theirs() {
+        let db = Storage::open_in_memory().unwrap();
+        db.conn
+            .execute_batch(
+                "ALTER TABLE bookmarks DROP COLUMN position;
+                 INSERT INTO bookmarks (title, url, created_at) VALUES ('b', 'b', 2), ('a', 'a', 1), ('c', 'c', 2);
+                 PRAGMA user_version = 8;",
+            )
+            .unwrap();
+        db.migrate().unwrap();
+        db.add_bookmark("d", "d", None).unwrap();
+        let titles: Vec<_> = db.list_bookmarks().unwrap().into_iter().map(|b| b.title).collect();
+        assert_eq!(titles, ["d", "c", "b", "a"]);
     }
 
     /// Titles of the visits that match, newest first.
@@ -1661,7 +1728,7 @@ mod tests {
         let loaded = db.get_settings().unwrap();
         assert_eq!(loaded.search_engine, SearchEngine::Brave);
         // Settings from before 0.4 move to its look once.
-        assert_eq!(loaded.wallpaper_preset, "dusk");
+        assert_eq!(loaded.wallpaper_preset, "silk");
         assert_eq!(loaded.custom_wallpaper_file, None);
         assert_eq!(loaded.wallpaper_dim, 30);
         assert_eq!(loaded.theme, "system");

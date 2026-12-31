@@ -33,6 +33,7 @@
       ['i-private', 'New private window', () => send('new_private_window'), keyOf('private_window')],
       '-',
       ['i-tabs-side', 'Tabs and sessions', () => togglePanel('tabs'), keyOf('search_tabs')],
+      S.restorable && ['i-undo', 'Reopen tabs from last time', () => send('restore_session')],
       splitNow()
         ? ['i-split', 'Close split view', () => send('unsplit'), keyOf('split_view')]
         : ['i-split', 'Split view', () => send('split_with'), keyOf('split_view'), !page],
@@ -395,7 +396,7 @@
 
   /** Typing, the arrow keys, Enter and Escape in a box with suggestions. */
   function searchBox(input, { typing, done }) {
-    input.addEventListener('focus', () => { field = input; typed = ''; });
+    input.addEventListener('focus', () => { if (field !== input) typed = ''; field = input; });
     input.addEventListener('input', (e) => {
       typed = input.value;
       deleting = (e.inputType || '').startsWith('delete');
@@ -434,7 +435,7 @@
 
   omni.addEventListener('focus', () => {
     closePop('palette');
-    if (!isNewTab(activeTab()?.url) && !isInsecure(activeTab()?.url)) omni.value = activeTab().url;
+    if (!typed && !isNewTab(activeTab()?.url) && !isInsecure(activeTab()?.url)) omni.value = activeTab().url;
     requestAnimationFrame(() => { if (document.activeElement === omni && !typed) omni.select(); });
   });
   /** There is no blur event when the page has the keyboard already. */
@@ -444,7 +445,13 @@
     closePop('suggest');
     showAddress();
   }
-  omni.addEventListener('blur', () => { typed = ''; closePop('suggest'); showAddress(); });
+  omni.addEventListener('blur', () => {
+    closePop('suggest');
+    // Another window came to the front: what was typed is still there afterwards.
+    if (document.activeElement === omni) return;
+    typed = '';
+    showAddress();
+  });
   searchBox($('ntp-input'), { typing: () => {}, done: () => { $('ntp-input').value = ''; } });
   $('ntp-input').addEventListener('blur', () => { if (field === $('ntp-input')) closePop('suggest'); });
 

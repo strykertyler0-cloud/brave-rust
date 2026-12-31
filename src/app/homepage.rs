@@ -3,6 +3,7 @@
 use super::*;
 use crate::types::{Weather, WeatherPlace};
 use crate::weather;
+use crate::scenery::{self, Scenery};
 use crate::webview::PictureLoader;
 
 const FREQUENT_PAGES: usize = 8;
@@ -104,7 +105,11 @@ impl BrowserApp {
     pub(super) fn picture_loader(&self) -> PictureLoader {
         let (config, icons) = (self.config.clone(), self.icons.clone());
         let file = Arc::clone(&self.shared_wallpaper_file);
+        let scenery = Scenery::new(&config.data_dir);
         Arc::new(move |uri| {
+            if uri.contains(scenery::ROUTE) {
+                return scenery.load(uri).map(|picture| ("image/jpeg", picture));
+            }
             if !webview::is_wallpaper_route(uri) {
                 return icons.load(uri).map(|(kind, bytes)| (kind, bytes.to_vec()));
             }

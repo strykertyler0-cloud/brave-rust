@@ -1,18 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Brave Rust"><rect class="tile" width="100" height="100" rx="23" fill="#0b0b0d"/>
-<g transform="translate(50 50) scale(.92) translate(-50 -51)" fill="#fff">
-<path class="blade" d="M50 3L58 9L54.500 25L50 23.500L45.500 25L42 9Z"/>
-<path class="blade" d="M60.500 8.500L79 13L87 27L74.500 23.500L69.500 28.500L57.300 25.500Z"/>
-<path class="blade" d="M75 27L88.500 31L96 47L84.500 42L74.800 44L71.800 30.500Z"/>
-<path class="blade" d="M75 47L85 45.500L94.500 53.500L92.500 69L83.500 60L72.500 60.500L74.500 53Z"/>
-<path class="blade" d="M71 63.500L82 63.500L87 72L79 87L74 75.500L63 72.500Z"/>
-<path class="blade" d="M61 75L71.500 78L73.500 88L50.900 99L50.900 78.500Z"/>
-<path class="blade" d="M39 75L28.5 78L26.5 88L49.1 99L49.1 78.500Z"/>
-<path class="blade" d="M29 63.500L18 63.500L13 72L21 87L26 75.500L37 72.500Z"/>
-<path class="blade" d="M25 47L15 45.500L5.5 53.500L7.5 69L16.5 60L27.5 60.500L25.5 53Z"/>
-<path class="blade" d="M25 27L11.5 31L4 47L15.5 42L25.2 44L28.2 30.500Z"/>
-<path class="blade" d="M39.5 8.500L21 13L13 27L25.5 23.500L30.5 28.500L42.7 25.500Z"/>
-<g class="core"><path d="M50 28.500L56 29.500L58.500 38L55 46L57.500 56L50 56ZM50 28.500L44 29.500L41.5 38L45 46L42.5 56L50 56Z"/>
-<path d="M59.500 29.500L66.500 31.500L70.500 43L58.500 45.500L62 38ZM40.5 29.500L33.5 31.500L29.5 43L41.5 45.500L38 38Z"/>
-<path d="M58.500 49L71 46.200L69.800 56L61.500 67.500L53 63.500L61 58.500ZM41.5 49L29 46.200L30.2 56L38.5 67.500L47 63.500L39 58.500Z"/>
-<path d="M50 66L58 69.500L54.500 74L50 75.500ZM50 66L42 69.500L45.5 74L50 75.500Z"/></g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Brave Rust"><g transform="translate(50 50.500) scale(.95) translate(-50 -50.500)" fill="#fff">
+<path class="edge" fill="#16161c" stroke="#16161c" stroke-width="5" stroke-linejoin="round" d="M50 3L64 13L81 9L84 27L97 37L88 52L90 68L75 73L66 89L50 98L34 89L25 73L10 68L12 52L3 37L16 27L19 9L36 13Z"/>
+<path class="blade" d="M50 3L64 13L50 24L36 13Z"/>
+<path class="blade" d="M81 9L84 27L68 27L64 13Z"/>
+<path class="blade" d="M97 37L88 52L76 42L84 27Z"/>
+<path class="blade" d="M90 68L75 73L72 58L88 52Z"/>
+<path class="blade" d="M75 73L66 89L50 98L34 89L25 73L50 62Z"/>
+<path class="blade" d="M10 68L25 73L28 58L12 52Z"/>
+<path class="blade" d="M3 37L12 52L24 42L16 27Z"/>
+<path class="blade" d="M19 9L16 27L32 27L36 13Z"/>
+<g class="core"><path d="M64 13L84 27L88 52L75 73L66 86L34 86L25 73L12 52L16 27L36 13Z"/>
+<path fill="#16161c" d="M55.500 45L73 37.500L69.500 48.500L60.500 52ZM44.500 45L27 37.500L30.500 48.500L39.500 52ZM37.500 58H62.500L53.800 67.500V73.500L65 79L61.500 83.800L50 79.600L38.500 83.800L35 79L46.200 73.500V67.500Z"/></g>
 </g></svg>

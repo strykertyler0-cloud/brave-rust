@@ -4,6 +4,7 @@
 //! A paused tab keeps its page and stops running. An unloaded one keeps its address and
 //! title. Tabs on screen, pinned, playing sound, in a call or built in are left alone.
 
+use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
@@ -37,12 +38,21 @@ pub struct TabActivity {
     pub is_pinned: bool,
     /// Something was typed there that unloading would lose.
     pub has_input: bool,
+    /// What its page held when it was last measured.
+    pub weight_mb: Option<f32>,
 }
 
 impl TabActivity {
     /// Built-in pages have no page view of their own.
     fn is_loaded(&self) -> bool {
         self.state != TabSleepState::Unloaded && !is_internal_url(&self.url)
+    }
+
+    /// How much sooner than an ordinary page it should give its memory back. A video site
+    /// holds as much as five articles, so it goes long before them.
+    fn urgency(&self) -> f32 {
+        const ORDINARY_MB: f32 = 160.0;
+        self.weight_mb.map_or(1.0, |mb| (mb / ORDINARY_MB).clamp(0.6, 4.0))
     }
 
     fn may_sleep(&self) -> bool {
@@ -54,6 +64,11 @@ impl TabActivity {
 pub enum SleepAction {
     Suspend(TabId),
     Unload(TabId),
+}
+
+/// How long a tab has not been used, counted faster the more it holds.
+fn waited(now: Instant, tab: &TabActivity) -> Duration {
+    now.saturating_duration_since(tab.last_active).mul_f32(tab.urgency())
 }
 
 #[derive(Debug, Clone)]
@@ -87,16 +102,18 @@ impl MemorySaver {
             .collect()
     }
 
-    /// The background tab to give up first when there is a limit to keep.
-    pub fn longest_unused(tabs: &[TabActivity]) -> Option<SleepAction> {
+    /// The background tab to give up first when there is a limit to keep: unused for long,
+    /// heavy, or both.
+    pub fn least_missed(now: Instant, tabs: &[TabActivity]) -> Option<SleepAction> {
+        let gain = |t: &&TabActivity| waited(now, t);
         tabs.iter()
             .filter(|t| t.is_loaded() && t.may_sleep() && !t.has_input)
-            .min_by_key(|t| t.last_active)
+            .max_by(|a, b| gain(a).cmp(&gain(b)).then(b.id.0.cmp(&a.id.0)))
             .map(|t| SleepAction::Unload(t.id))
     }
 
     /// Unload what has been idle for long, then the least recently used tabs for as long
-    /// as too many are loaded. Pause what has been idle for a while. While the computer
+    /// as too many are loaded. For a heavy page time runs faster, for a light one slower. Pause what has been idle for a while. While the computer
     /// is short of memory, tabs go much earlier.
     pub fn evaluate(&self, now: Instant, tabs: &[TabActivity], room: Room) -> Vec<SleepAction> {
         if !self.is_enabled {
@@ -112,14 +129,14 @@ impl MemorySaver {
             .iter()
             .filter(|t| t.is_loaded() && t.may_sleep() && !t.has_input)
             .collect();
-        background.sort_by_key(|t| (t.last_active, t.id.0));
+        background.sort_by_key(|t| (Reverse(waited(now, t)), t.id.0));
 
         let mut unload: HashSet<TabId> = HashSet::new();
         for tab in &background {
             let left = loaded - unload.len();
             let is_in_use = room == Room::Ample && idle(tab) <= IN_USE && left <= self.most_in_use();
             let is_over = left > self.max_loaded && !is_in_use;
-            if is_over || idle(tab) > unload_after {
+            if is_over || waited(now, tab) > unload_after {
                 unload.insert(tab.id);
             }
         }
@@ -188,7 +205,29 @@ mod tests {
             is_in_call: false,
             is_pinned,
             has_input: false,
+            weight_mb: None,
         }
+    }
+
+    #[test]
+    fn heavy_pages_give_their_memory_back_first() {
+        let start = Instant::now();
+        let after = |secs| start + Duration::from_secs(secs);
+        let tab = |id, mb| TabActivity {
+            weight_mb: Some(mb),
+            ..make_tab(id, "https://bg.example", TabSleepState::Suspended, start, false, false, false)
+        };
+        let tabs = [tab(1, 60.0), tab(2, 640.0), tab(3, 160.0)];
+        let gone = |secs| {
+            let actions = strict_saver().evaluate(after(secs), &tabs, Room::Ample);
+            actions.iter().map(|a| match a { SleepAction::Unload(id) | SleepAction::Suspend(id) => id.0 }).collect::<Vec<_>>()
+        };
+        // The limit is 300 seconds for a page of the usual size.
+        assert!(gone(70).is_empty());
+        assert_eq!(gone(80), [2]);
+        assert_eq!(gone(301), [2, 3]);
+        assert_eq!(gone(501), [1, 2, 3]);
+        assert_eq!(MemorySaver::least_missed(after(10), &tabs), Some(SleepAction::Unload(TabId(2))));
     }
 
     #[test]

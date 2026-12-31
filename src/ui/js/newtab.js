@@ -3,9 +3,7 @@
   const OLD_LINKS_KEY = 'brave_rust_ntp_shortcuts_v2';
   const MAX_LINKS = 24;
   const MAX_WALLPAPER_BYTES = 8 * 1024 * 1024;
-  const SCENES = ['dusk', 'tide', 'moss', 'clay', 'polar', 'dunes', 'harbor', 'mist'];
-  /** Rough cost of one blocked request, the figure Brave uses for its estimate. */
-  const MS_PER_BLOCKED = 50;
+  const SCENES = ['silk', 'ridge', 'nebula', 'dune', 'fold', 'horizon', 'contour', 'reed'];
   const DEFAULT_LINKS = [
     { name: 'YouTube', url: 'https://www.youtube.com/' },
     { name: 'GitHub', url: 'https://github.com/' },
@@ -49,6 +47,7 @@
       $('ntp').classList.toggle('enters', !booting);
       $('ntp-input').value = '';
       renderNtpSections();
+      renderWallpaper();
       if (!booting) send('ntp_ready');
     }
     // The address bar is ready to type in as soon as a new tab is there.
@@ -108,10 +107,7 @@
     };
     list($('ntp-frequent-list'), S.frequent);
     list($('ntp-recent-list'), S.recent);
-    $('ntp-restore').hidden = !S.restorable;
-    setText($('ntp-restore-label'), S.restorable === 1 ? 'Reopen the tab from last time' : `Reopen ${S.restorable} tabs from last time`);
   }
-  $('ntp-restore').onclick = () => send('restore_session');
 
   function renderNtpBookmarks() {
     if (sectionShown('bookmarks')) renderList($('ntp-bookmarks-list'), S.bookmarks.slice(0, 12), bookmarkKey, (b) => h('li', null, entry(b.url, b.title, shortUrl(b.url), keptIcon(b.url))));
@@ -121,16 +117,11 @@
   function renderNtpStats() {
     const n = S.stats.total_blocked || 0;
     setText($('stat-blocked'), number(n));
-    setText($('stat-https'), number(S.stats.https_upgrades));
-    setText($('stat-time'), duration(n * MS_PER_BLOCKED / 1000));
-    // Three zeros say nothing, so a new profile starts without them.
-    $('ntp-stats').hidden = S.isPrivate || !ntp().show_stats || !(n + S.stats.https_upgrades);
+    relabel($('ntp-stats'), `${plural(n, 'ad or tracker', 'ads and trackers')} blocked so far`);
+    // A zero says nothing, so a new profile starts without it.
+    $('ntp-stats').hidden = S.isPrivate || !ntp().show_stats || !n;
   }
-  function duration(seconds) {
-    if (seconds < 60) return `${Math.round(seconds)} s`;
-    if (seconds < 3600) return `${Math.round(seconds / 60)} min`;
-    return `${(seconds / 3600).toFixed(1)} h`;
-  }
+  $('ntp-stats').onclick = () => openBuiltin('privacy');
 
   const GREETINGS = {
     night: ['Still up', 'Hello, night owl', 'The quiet hours'],
@@ -192,7 +183,17 @@
           ['i-window', 'Open in a new tab', () => send('new_tab', { url: link.url, background: true })],
           ['i-trash', 'Remove', () => save(list.filter((_, at) => at !== i))],
         ], e.currentTarget), 'tool small more'));
-        main.onpointerdown = (e) => dragLink(e, tile, i);
+        main.addEventListener('pointerdown', (e) => carry(e, tile, {
+          url: link.url,
+          title: link.name,
+          area: $('ntp-shortcuts'),
+          commit: () => {
+            const next = links().slice();
+            const [moved] = next.splice(i, 1);
+            next.splice(all('.shortcut', $('ntp-shortcuts')).indexOf(tile), 0, moved);
+            save(next);
+          },
+        }));
       }
       return tile;
     });
@@ -200,33 +201,6 @@
       items.push(h('div', { class: 'shortcut add' }, h('button', { type: 'button', onclick: () => editLink(-1) }, h('span', { class: 'tile' }, svg('i-plus')), h('span', { class: 'name' }, 'Add'))));
     }
     $('ntp-shortcuts').replaceChildren(...items);
-  }
-
-  function dragLink(e, tile, from) {
-    if (e.button !== 0) return;
-    const main = e.currentTarget;
-    trackDrag(e, {
-      begin: () => tile.classList.add('dragging'),
-      move: (ev) => {
-        const other = all('.shortcut:not(.add)', $('ntp-shortcuts')).find((o) => {
-          const r = o.getBoundingClientRect();
-          return o !== tile && ev.clientX > r.left && ev.clientX < r.right && ev.clientY > r.top && ev.clientY < r.bottom;
-        });
-        if (!other) return;
-        const after = tile.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING;
-        other[after ? 'after' : 'before'](tile);
-      },
-      end: (_, moved) => {
-        if (!moved) return;
-        tile.classList.remove('dragging');
-        // The release would count as a click on the shortcut.
-        main.addEventListener('click', (c) => { c.stopImmediatePropagation(); c.preventDefault(); }, { capture: true, once: true });
-        const next = links().slice();
-        const [link] = next.splice(from, 1);
-        next.splice(all('.shortcut', $('ntp-shortcuts')).indexOf(tile), 0, link);
-        setTimeout(() => pushNtp({ links: next }), 0);
-      },
-    });
   }
 
   let editedLink = -1;
@@ -409,7 +383,7 @@
 
     for (const btn of $('wallpapers').children) {
       const preset = btn.dataset.value;
-      if (SCENES.includes(preset)) btn.classList.add(`wp-${preset}`);
+      btn.classList.toggle('scene', SCENES.includes(preset));
       btn.onclick = () => {
         if (preset === 'custom' && !S.settings.custom_wallpaper_file) { $('wallpaper-file').click(); return; }
         pushSettings({ wallpaper_preset: preset });
@@ -453,10 +427,16 @@
     $('btn-weather-clear').hidden = !n.weather_place;
     const chosen = S.settings.wallpaper_preset || 'none';
     const scene = SCENES.includes(chosen);
-    for (const btn of $('wallpapers').children) btn.setAttribute('aria-checked', btn.dataset.value === chosen);
+    for (const btn of $('wallpapers').children) {
+      btn.setAttribute('aria-checked', btn.dataset.value === chosen);
+      if (!SCENES.includes(btn.dataset.value)) continue;
+      const small = `url("${sceneUrl(btn.dataset.value, 240, 150)}")`;
+      if (btn.style.backgroundImage !== small) btn.style.backgroundImage = small;
+    }
     $('dim-row').hidden = chosen !== 'custom';
     $('replace-row').hidden = !S.settings.custom_wallpaper_file;
     $('color-row').hidden = chosen !== 'color';
+    $('wallpapers').style.setProperty('--chosen', n.color || '#24304a');
     $('rotate-row').hidden = !scene || n.match_time;
     $('time-row').hidden = !scene;
     $('wallpaper-dim').value = S.settings.wallpaper_dim ?? 30;
@@ -489,26 +469,47 @@
   function sceneNow(chosen, n) {
     const now = new Date();
     const hour = now.getHours();
-    if (n.match_time) return hour < 5 ? 'polar' : hour < 9 ? 'mist' : hour < 17 ? 'tide' : hour < 21 ? 'dusk' : 'polar';
+    if (n.match_time) return hour < 5 ? 'nebula' : hour < 9 ? 'ridge' : hour < 17 ? 'fold' : hour < 21 ? 'dune' : 'nebula';
     return n.rotate ? SCENES[dayOf(now) % SCENES.length] : chosen;
   }
 
+  /** These are painted by `scenery.rs` in the accent color, the others in their own. */
+  const WEARS_ACCENT = ['silk', 'fold'];
+  function sceneUrl(scene, width, height) {
+    const accent = !WEARS_ACCENT.includes(scene) ? '000000'
+      : getComputedStyle($('ntp-wallpaper')).color.match(/\d+/g).slice(0, 3).map((v) => Number(v).toString(16).padStart(2, '0')).join('');
+    return `/scene/${scene}-${accent}-${Math.round(width)}x${Math.round(height)}`;
+  }
+
+  /** The picture that is there or on its way, and when it can be seen. */
+  let paper = '';
+  let paperShown = Promise.resolve();
   function renderWallpaper() {
     const chosen = S.settings.wallpaper_preset || 'none';
     const n = ntp();
     const scene = SCENES.includes(chosen);
-    const preset = scene ? sceneNow(chosen, n) : chosen;
-    const custom = preset === 'custom' && /^\/wallpaper\?v=\d+$/.test(S.wallpaperUrl || '');
-    const plain = preset === 'color' && !S.isPrivate;
+    const custom = chosen === 'custom' && /^\/wallpaper\?v=\d+$/.test(S.wallpaperUrl || '');
+    const plain = chosen === 'color' && !S.isPrivate;
     const picture = !S.isPrivate && (custom || scene);
     const el = $('ntp-wallpaper');
     $('ntp').classList.toggle('wallpaper', picture);
     $('ntp').style.colorScheme = plain ? (isDark(n.color) ? 'dark' : 'light') : '';
     $('ntp').classList.toggle('colored', plain);
-    el.className = `ntp-wallpaper${picture && scene ? ` wp-${preset}` : ''}`;
     el.style.backgroundColor = plain ? n.color : '';
-    const dim = (S.settings.wallpaper_dim || 0) / 100;
-    el.style.backgroundImage = picture && custom
-      ? `linear-gradient(rgb(12 16 20 / ${dim}), rgb(12 16 20 / ${dim})), url("${S.wallpaperUrl}")` : '';
+    el.style.setProperty('--dim', custom ? (S.settings.wallpaper_dim || 0) / 100 : 0);
+    // Pages that nobody sees need no picture.
+    if (picture && $('ntp').hidden) return;
+    const url = !picture ? '' : custom ? S.wallpaperUrl : sceneUrl(sceneNow(chosen, n), screen.width * devicePixelRatio, screen.height * devicePixelRatio);
+    if (url === paper) return;
+    paper = url;
+    if (!url) { el.replaceChildren(); return; }
+    const img = h('img', { alt: '', draggable: 'false', src: url });
+    paperShown = img.decode().catch(() => {}).then(() => {
+      if (paper !== url) return null;
+      const covers = el.childElementCount > 0;
+      el.append(img);
+      const fade = covers && mayMove() ? img.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 420, easing: 'ease' }).finished.catch(() => {}) : Promise.resolve();
+      // What lies below has been covered by then.
+      return fade.then(() => { if (img.parentNode) while (el.firstChild !== img) el.firstChild.remove(); });
+    });
   }
-

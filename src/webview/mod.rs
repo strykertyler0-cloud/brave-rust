@@ -6,6 +6,7 @@ mod engine;
 mod extensions;
 mod games;
 mod holder;
+pub mod read_ahead;
 mod resources;
 mod security;
 pub mod sketch;
@@ -50,65 +51,39 @@ use crate::types::{Cookie, CookieKey};
 use crate::types::{
     EngineInfo, ExtensionInfo, FieldRect, OverlayRect, CHROME_UI_ORIGIN, NEWTAB_URL,
 };
-use crate::ui;
+use crate::ui::look::{self, Shades};
+use crate::{scenery, timeline, ui};
 
 /// Appearance shared by the native window frame and every WebView in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Appearance {
     pub dark: bool,
     pub is_private: bool,
-    /// `0xRRGGBB` to mix into the frame.
-    pub tint: Option<u32>,
+    pub shades: Shades,
 }
 
-/// How much of the accent colour a tinted frame has; the same as in `chrome.css`.
-pub const TINT_FRAME: u32 = 18;
-pub const TINT_BAR: u32 = 12;
-pub const TINT_SURFACE: u32 = 5;
-const TINT_LINE: u32 = 18;
+fn rgba(color: u32) -> (u8, u8, u8, u8) {
+    let [_, r, g, b] = color.to_be_bytes();
+    (r, g, b, 255)
+}
 
 impl Appearance {
-    /// `color` with `percent` of the tint in it, like `color-mix(in srgb, …)` in CSS.
-    pub fn tinted(self, color: u32, percent: u32) -> u32 {
-        let Some(tint) = self.tint.filter(|_| !self.is_private) else {
-            return color;
-        };
-        [16, 8, 0].iter().fold(0, |mixed, shift| {
-            let part = |c: u32| (c >> shift) & 0xff;
-            let sum = part(tint) * percent + part(color) * (100 - percent);
-            mixed | ((sum + 50) / 100) << shift
-        })
-    }
-
-    /// Window frame colour; matches `--bar` in `chrome.css`.
+    /// Window frame colour, `--frame` in the style sheet.
     pub fn frame_rgba(self) -> (u8, u8, u8, u8) {
-        let base = match self {
-            Self { is_private: true, .. } => 0x281c39,
-            Self { dark: true, .. } => 0x20202b,
-            Self { dark: false, .. } => 0xeceef5,
-        };
-        let [_, r, g, b] = self.tinted(base, TINT_BAR).to_be_bytes();
-        (r, g, b, 255)
+        rgba(self.shades.frame)
     }
 
-    /// Hairline colour around the window, a little stronger than `--line` in `chrome.css`.
+    /// Hairline around the window. On light desktops it has to be a little stronger than
+    /// the lines inside.
     pub fn border_rgb(self) -> (u8, u8, u8) {
-        let base = match self {
-            Self { is_private: true, .. } => 0x453560,
-            Self { dark: true, .. } => 0x373748,
-            Self { dark: false, .. } => 0xb8bbcc,
-        };
-        let [_, r, g, b] = self.tinted(base, TINT_LINE).to_be_bytes();
+        let strength = if self.dark || self.is_private { 0 } else { 14 };
+        let (r, g, b, _) = rgba(look::mixed(self.shades.line, 0, strength));
         (r, g, b)
     }
 
     /// Colour behind a page until its first load finishes.
     pub fn page_rgba(self) -> (u8, u8, u8, u8) {
-        match self {
-            Self { is_private: true, .. } => (0x1f, 0x16, 0x30, 255),
-            Self { dark: true, .. } => (0x1a, 0x1a, 0x23, 255),
-            Self { dark: false, .. } => (255, 255, 255, 255),
-        }
+        if self.dark || self.is_private { rgba(self.shades.surface) } else { PAGE_WHITE }
     }
 }
 
@@ -118,6 +93,7 @@ impl Appearance {
 /// - a bounded 512 MB disk cache, so revisits stay fast
 /// - no advertising interfaces (Topics, Protected Audience and the like), no link pings
 /// - no prerendering, spare renderer, casting or Edge-only overlays
+/// - the older of the engine's two ways to draw, which needs 60 to 100 MB less
 ///
 /// Component updates stay on (WebView2 needs them to fetch Widevine for DRM
 /// playback) and so do SmartScreen, native occlusion and the GPU shader cache.
@@ -129,9 +105,11 @@ const BROWSER_ARGS: &str = concat!(
     "--no-first-run ",
     "--no-pings ",
     "--process-per-site ",
+    // Collect garbage soon after a page has settled, not only when more is needed.
+    "--js-flags=--gc-memory-reducer-start-delay-ms=1500 ",
     "--disk-cache-size=536870912 ",
     "--enable-features=IntensiveWakeUpThrottling ",
-    "--disable-features=SpareRendererForSitePerProcess,Prerender2,OptimizationHints,BrowsingTopics,PrivacySandboxAdsAPIs,AdInterestGroupAPI,Fledge,AttributionReporting,SharedStorageAPI,PrivateAggregationApi,FencedFrames,MediaRouter,DialMediaRouteProvider,msEdgeMouseGestureSupported,msEdgeMiniMenu,msWebOOUI,msPdfOOUI,Translate"
+    "--disable-features=SpareRendererForSitePerProcess,Prerender2,OptimizationHints,BrowsingTopics,PrivacySandboxAdsAPIs,AdInterestGroupAPI,Fledge,AttributionReporting,SharedStorageAPI,PrivateAggregationApi,FencedFrames,MediaRouter,DialMediaRouteProvider,msEdgeMouseGestureSupported,msEdgeMiniMenu,msWebOOUI,msPdfOOUI,Translate,SkiaGraphite"
 );
 
 /// Middle-clicks open links in the background, but WebView2's new-window request
@@ -274,6 +252,11 @@ pub fn local_day_and_hour() -> (u64, u32) {
     windows::local_day_and_hour()
 }
 
+/// Milliseconds since Windows made this process.
+pub fn process_age_ms() -> u64 {
+    windows::process_age_ms()
+}
+
 /// How much of the computer's memory is taken, by whatever program.
 pub fn memory_in_use_percent() -> u32 {
     windows::memory_in_use_percent()
@@ -326,6 +309,7 @@ impl WebViewProfilePool {
         if let Some(engine) = self.starting.take() {
             // Without one the view starts the engine itself, or says why it cannot.
             self.shared_env = webview2_com::wait_with_pump(engine).ok().flatten();
+            timeline::mark("engine");
         }
         let theme = self.theme.for_window(is_private);
         let mut builder = WebViewBuilder::new_with_web_context(&mut self.normal_context)
@@ -516,13 +500,16 @@ impl ChildWebView {
             .with_devtools(cfg!(debug_assertions))
             .with_hotkeys_zoom(false)
             .with_url(CHROME_UI_ORIGIN)
-            .with_custom_protocol("chrome-ui".to_string(), move |_id, request| {
+            .with_asynchronous_custom_protocol("chrome-ui".to_string(), move |_id, request, answer| {
                 let uri = request.uri().to_string();
                 if ui::is_chrome_page(&uri) {
+                    timeline::mark("asked for the page");
                     let html = Cow::Owned(page().into_bytes());
-                    return build_asset_response("text/html; charset=utf-8", html);
+                    return answer.respond(build_asset_response("text/html; charset=utf-8", html));
                 }
-                match pictures(&uri) {
+                let is_scene = uri.contains(scenery::ROUTE);
+                let pictures = Arc::clone(&pictures);
+                let find = move || match pictures(&uri) {
                     Some((mime, bytes)) => {
                         let mut response = build_asset_response(mime, Cow::Owned(bytes));
                         // An icon is named after its content, so the page can hold on to it.
@@ -533,6 +520,12 @@ impl ChildWebView {
                         response
                     }
                     None => build_not_found_response(),
+                };
+                // Painting a scene takes a tenth of a second, in which the windows must not wait.
+                if is_scene {
+                    std::thread::spawn(move || answer.respond(find()));
+                } else {
+                    answer.respond(find());
                 }
             })
             .with_navigation_handler(|url| is_chrome_ui_url(&url))
@@ -548,6 +541,7 @@ impl ChildWebView {
         builder = builder.with_default_context_menus(false);
 
         let webview = builder.build_as_child(window)?;
+        timeline::mark("view");
         pool.capture_shared_env(&webview);
 
         windows::configure_chrome_settings(&webview);
@@ -1289,7 +1283,7 @@ mod tests {
     fn private_windows_ignore_the_light_theme() {
         assert_eq!(PageTheme::from_setting("light").for_window(true), PageTheme::Dark);
         assert_eq!(PageTheme::from_setting("light").for_window(false), PageTheme::Light);
-        let light_private = Appearance { dark: false, is_private: true, tint: None };
+        let light_private = Appearance { dark: false, is_private: true, shades: look::PRIVATE };
         assert_ne!(light_private.page_rgba(), (255, 255, 255, 255));
     }
 

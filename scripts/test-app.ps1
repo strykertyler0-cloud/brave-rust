@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     Starts the real browser again and again and checks what it does: about two hundred checks
-    in fourteen areas, against websites that run on this machine only.
+    in sixteen areas, against websites that run on this machine only.
 .DESCRIPTION
     Nothing appears on the screen, and no profile but the ones made for the tests is touched.
     The browsers have the rights of a normal user even if this script runs as administrator:

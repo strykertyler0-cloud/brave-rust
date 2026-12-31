@@ -12,6 +12,7 @@ use tao::platform::run_return::EventLoopExtRunReturn;
 use tao::window::{Theme, Window, WindowBuilder};
 
 use super::{Installed, Mode, Options, Step, VERSION};
+use crate::ui::look;
 use crate::webview::{self, Appearance, ChildWebView, WebViewProfilePool};
 use crate::{notes, ui};
 
@@ -171,7 +172,7 @@ fn show(mode: &Mode, mut pool: WebViewProfilePool) -> Option<i32> {
 }
 
 fn appearance(dark: bool) -> Appearance {
-    Appearance { dark, is_private: false, tint: None }
+    Appearance { dark, is_private: false, shades: look::of("", dark) }
 }
 
 fn start_state(mode: &Mode) -> Start<'static> {

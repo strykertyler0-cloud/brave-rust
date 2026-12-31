@@ -2,6 +2,34 @@
 
 All notable changes to **brave-rust** are documented in this file.
 
+## [0.10.0] - 2026-12-30
+
+### New look
+- **Nine new themes**, each in light and dark: Graphite, Carbon, Midnight, Fjord, Pine, Ember, Blush, Orchid and Paper. They color the whole browser, and each brings an accent color of its own.
+- **Eight new backgrounds**, drawn by the browser itself for the size of your screen: Silk, Ridges, Nebula, Dunes, Folds, Horizon, Contours and Glass. Some take on the color of your theme.
+- **A simpler new tab page**: the time, the search box and your shortcuts. Everything else is there if you turn it on.
+- **Animations made anew.** Tabs, menus, panels and pages move on springs, which can be interrupted at any moment and go on from where they are.
+- **A simpler logo**: a white lion, without the black square behind it.
+
+### New
+- Drag a bookmark, a shortcut or an entry of a list to the tab strip to open it in a new tab, right where you let go. Drop it on a tab to open it there, or on the bookmarks bar to move it.
+- Point at a sleeping tab and it starts to wake before you click. If you do not, it goes back to sleep.
+
+### Faster and lighter
+- From the second start on, the window shows how it will look right away, while the engine is still starting. You can already type and click: it reaches the browser as soon as it is ready.
+- The browser remembers which parts of the engine a start needs and has Windows read them all at once. That helps most with the first start after turning on the PC.
+- Websites and the new tab page take less memory. The README has the numbers.
+- Memory Saver knows how much each tab holds. Heavy ones, such as video sites, give their memory back sooner, light ones later.
+
+### Changed
+- The question whether to reopen the tabs from last time is gone. If you want them, they are in the menu: Reopen tabs from last time.
+- Themes and backgrounds from before move to the closest new one.
+
+### Fixed
+- In a narrow window, the chosen tab could be out of sight.
+- A tab that was put to sleep twice in a row could stay awake from then on.
+- Text typed in the address bar was gone after switching to another program and back.
+
 ## [0.9.0] - 2026-12-30
 
 ### New

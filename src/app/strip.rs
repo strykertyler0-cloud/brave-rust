@@ -50,6 +50,8 @@ pub struct TabState {
     pub can_go_forward: bool,
     pub sleep_state: TabSleepState,
     pub last_active: Instant,
+    /// What its page holds, and when that was measured.
+    pub weight: Option<(f32, Instant)>,
     pub shields: PageShields,
     /// The unencrypted address behind an upgrade that has not succeeded yet.
     pub upgraded_from: Option<String>,
@@ -94,6 +96,7 @@ impl TabState {
             can_go_forward: false,
             sleep_state: TabSleepState::Active,
             last_active: Instant::now(),
+            weight: None,
             shields: PageShields::default(),
             upgraded_from: None,
             typed_as: None,

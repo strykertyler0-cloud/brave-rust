@@ -15,20 +15,30 @@ mod former;
 mod guard;
 mod icons;
 mod instance;
+mod jpeg;
 pub mod logging;
 mod memory_saver;
 mod net;
 mod notes;
 mod passwords;
+mod png;
 mod settings;
 mod safety;
+mod scenery;
 pub mod setup;
 mod shields;
 mod shortcuts;
+mod start_picture;
 mod storage;
 mod store;
+mod timeline;
 mod types;
 mod ui;
 mod updates;
 mod weather;
 mod webview;
+
+/// The first thing the program does.
+pub fn started() {
+    timeline::mark("program");
+}

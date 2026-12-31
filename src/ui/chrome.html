@@ -121,7 +121,7 @@
       </div>
       <button id="btn-add-this" class="add-this" type="button" hidden>Add to Brave Rust</button>
       <button id="btn-zoom" class="chip" type="button" title="Page zoom" aria-label="Page zoom" hidden>100%</button>
-      <button id="btn-shields" class="tool small shields" type="button" title="Shields" aria-label="Shields" aria-haspopup="dialog" hidden><svg><use href="#i-shield" /></svg><span id="shields-count" class="count" hidden></span></button>
+      <button id="btn-shields" class="tool small shields" type="button" title="Shields" aria-label="Shields" aria-haspopup="dialog" hidden><svg><use href="#i-shield" /></svg><span id="shields-count" class="count" data-live hidden></span></button>
       <div id="progress" class="progress" aria-hidden="true"></div>
     </div>
 
@@ -145,7 +145,7 @@
   <div id="bookmarks-bar" class="bookmarks-bar" role="navigation" aria-label="Bookmarks bar">
     <div id="bookmarks-bar-list"></div>
     <p id="bookmarks-bar-empty" hidden>Press the star to keep a page here.</p>
-    <button id="bookmarks-bar-all" type="button" title="All bookmarks" data-key="bookmarks"><svg><use href="#i-bookmarks" /></svg><span>All bookmarks</span></button>
+    <button id="bookmarks-bar-all" type="button" title="All bookmarks" data-key="bookmarks" aria-label="All bookmarks"><svg><use href="#i-bookmarks" /></svg></button>
   </div>
 
   <nav id="tabbar" class="tabbar" aria-label="Tabs" data-drag>
@@ -165,48 +165,42 @@
   <main id="ntp" class="page ntp" aria-label="New tab" hidden>
     <div id="ntp-wallpaper" class="ntp-wallpaper" aria-hidden="true"></div>
     <div class="ntp-scroll">
-      <header class="ntp-top">
-        <dl id="ntp-stats" class="ntp-stats">
-          <div><dd id="stat-blocked">0</dd><dt>Trackers &amp; ads blocked</dt></div>
-          <div><dd id="stat-https">0</dd><dt>Connections upgraded</dt></div>
-          <div><dd id="stat-time">0 s</dd><dt>Estimated time saved</dt></div>
-        </dl>
-        <div class="ntp-now"><time id="ntp-clock" class="ntp-clock"></time><span id="ntp-date" class="ntp-date"></span></div>
-      </header>
       <section id="ntp-private" class="ntp-private" hidden>
         <svg aria-hidden="true"><use href="#i-private" /></svg>
         <div>
           <h1>Private window</h1>
-          <p>History, cookies and site data from this window are deleted when you close it. Your network and the sites you visit can still see your activity.</p>
+          <p>Closing it deletes its history, cookies and site data. Your network and the sites you visit can still see you.</p>
         </div>
       </section>
       <div id="ntp-sections" class="ntp-sections">
         <section data-kind="search" class="ntp-find" aria-label="Search">
+          <div class="ntp-now"><time id="ntp-clock" class="ntp-clock" data-live></time><span id="ntp-date" class="ntp-date" data-live></span></div>
           <h1 id="ntp-greeting" class="ntp-greeting" hidden></h1>
           <form id="ntp-form" class="ntp-search" role="search">
             <button id="ntp-engine" class="engine" type="button" title="Change search engine" aria-haspopup="menu"><svg aria-hidden="true"><use id="ntp-engine-use" href="#e-google" /></svg><svg class="more" aria-hidden="true"><use href="#i-chevron" /></svg></button>
-            <input id="ntp-input" role="combobox" aria-expanded="false" aria-controls="suggest-list" aria-autocomplete="both" type="text" autocomplete="off" spellcheck="false" placeholder="Search or enter an address" aria-label="Search or enter an address" />
+            <input id="ntp-input" role="combobox" aria-expanded="false" aria-controls="suggest-list" aria-autocomplete="both" type="text" autocomplete="off" spellcheck="false" placeholder="Search the web" aria-label="Search or enter an address" />
             <button class="go" type="submit" title="Search" aria-label="Search"><svg aria-hidden="true"><use href="#i-search" /></svg></button>
           </form>
-          <button id="ntp-restore" class="ntp-restore" type="button" hidden><svg aria-hidden="true"><use href="#i-undo" /></svg><span id="ntp-restore-label"></span></button>
         </section>
         <section data-kind="shortcuts" class="ntp-links" aria-label="Shortcuts"><div id="ntp-shortcuts" class="ntp-shortcuts"></div></section>
-        <section data-kind="weather" class="ntp-card" aria-label="Weather"><div id="ntp-weather" class="weather"></div></section>
+        <section data-live data-kind="weather" class="ntp-card" aria-label="Weather"><div id="ntp-weather" class="weather"></div></section>
         <section data-kind="bookmarks" class="ntp-card"><h2>Bookmarks</h2><ul id="ntp-bookmarks-list" class="rows"></ul><p id="ntp-bookmarks-empty" class="quiet" hidden>Pages you bookmark show up here.</p></section>
-        <section data-kind="frequent" class="ntp-card" hidden><h2>Often visited</h2><ul id="ntp-frequent-list" class="rows"></ul></section>
-        <section data-kind="recent" class="ntp-card" hidden><h2>Recently visited</h2><ul id="ntp-recent-list" class="rows"></ul></section>
+        <section data-live data-kind="frequent" class="ntp-card" hidden><h2>Often visited</h2><ul id="ntp-frequent-list" class="rows"></ul></section>
+        <section data-live data-kind="recent" class="ntp-card" hidden><h2>Recently visited</h2><ul id="ntp-recent-list" class="rows"></ul></section>
       </div>
     </div>
-    <button id="ntp-customize" class="tool ntp-customize" type="button" title="Customize this page" aria-label="Customize this page" aria-expanded="false"><svg><use href="#i-settings" /></svg></button>
+    <button id="ntp-stats" class="ntp-corner" type="button" data-live hidden><svg aria-hidden="true"><use href="#i-shield" /></svg><span id="stat-blocked">0</span></button>
+    <button id="ntp-customize" class="ntp-corner ntp-customize" type="button" title="Customize this page" aria-label="Customize this page" aria-expanded="false"><svg><use href="#i-settings" /></svg></button>
     <aside id="ntp-drawer" class="ntp-drawer" aria-label="Customize this page" hidden>
       <header><h2>Customize</h2><button id="ntp-drawer-close" class="tool" type="button" title="Close" aria-label="Close"><svg><use href="#i-close" /></svg></button></header>
       <div id="ntp-drawer-slot" class="ntp-drawer-slot">
         <h3>Quick settings</h3>
         <div class="card">
-          <div class="setting stack"><span id="lbl-quick-theme">Theme</span>
+          <div class="setting stack"><div class="looks" role="radiogroup" aria-label="Theme" data-setting="look"></div></div>
+          <div class="setting stack"><span id="lbl-quick-theme">Light or dark</span>
             <div class="seg" role="radiogroup" aria-labelledby="lbl-quick-theme" data-setting="theme"><button type="button" role="radio" data-value="system">Windows</button><button type="button" role="radio" data-value="light">Light</button><button type="button" role="radio" data-value="dark">Dark</button></div>
           </div>
-          <div class="setting"><span>Accent color</span><div class="swatches" role="radiogroup" aria-label="Accent color" data-setting="accent"></div></div>
+          <div class="setting stack"><span>Accent color</span><div class="swatches" role="radiogroup" aria-label="Accent color" data-setting="accent"></div></div>
           <div class="setting"><span>Bookmarks bar</span><button class="switch" type="button" role="switch" data-toggle="show_bookmarks_bar" aria-label="Bookmarks bar"></button></div>
           <div class="setting"><span id="lbl-quick-shields">Shields</span><div class="seg" role="radiogroup" aria-labelledby="lbl-quick-shields" data-setting="shields_level"><button type="button" role="radio" data-value="off">Off</button><button type="button" role="radio" data-value="standard">Standard</button><button type="button" role="radio" data-value="strict">Strict</button></div></div>
         </div>
@@ -335,6 +329,8 @@
   </div>
 
   <div id="pop-drop" class="pop drop" role="status" hidden></div>
+  <div id="pop-carry" class="pop carry" aria-hidden="true" hidden></div>
+  <div id="landing" class="landing" aria-hidden="true" hidden></div>
 
   <div id="pop-find" class="pop find" role="search" aria-label="Find in page" hidden>
     <input id="find-input" type="text" spellcheck="false" autocomplete="off" placeholder="Find in page" aria-label="Find in page" />

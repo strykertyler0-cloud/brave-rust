@@ -13,6 +13,10 @@ const TICK: Duration = Duration::from_secs(15);
 const AMPLE_PERCENT: u32 = 60;
 /// Whoever comes back to a tab this soon finds it as it was, down to the last picture.
 const LEAN_AFTER: Duration = Duration::from_secs(20);
+/// A page that nobody looks at does not change much.
+const WEIGHT_LASTS: Duration = Duration::from_secs(90);
+/// So long a tab that was woken for the pointer waits to be chosen.
+const REACH_LASTS: Duration = Duration::from_secs(20);
 /// From here on the computer itself is short of memory.
 const SCARCE_PERCENT: u32 = 85;
 
@@ -28,6 +32,7 @@ fn keeps_awake(sites: &[String], url: &str) -> bool {
 
 pub fn unload(tab: &mut TabState) {
     tab.view = None;
+    tab.weight = None;
     tab.note = None;
     tab.is_asked = false;
     tab.has_input = false;
@@ -87,6 +92,7 @@ impl BrowserApp {
                     is_in_call: tab.is_in_call,
                     is_pinned: tab.is_pinned || stays_awake,
                     has_input: tab.has_input,
+                    weight_mb: tab.weight.map(|(mb, _)| mb),
                 });
             }
         }
@@ -116,14 +122,91 @@ impl BrowserApp {
         let limit = self.settings.memory_limit_mb;
         if actions.is_empty() && limit > 0 && webview::sample_process_tree_memory().2 > limit as f32 {
             // One at a time: the next tick sees what it brought.
-            actions.extend(MemorySaver::longest_unused(&tabs));
+            actions.extend(MemorySaver::least_missed(Instant::now(), &tabs));
         }
         self.put_to_sleep(&actions, false);
         self.make_lean(is_short);
+        if is_tick {
+            self.weigh_tabs();
+        }
         let settings_shown = || self.windows.values().any(|w| w.shows_builtin("Settings"));
         if !actions.is_empty() || (is_tick && settings_shown()) {
             self.push_memory();
         }
+    }
+
+    /// Find out what the tabs in the background hold, now and then.
+    fn weigh_tabs(&self) {
+        let is_due = |t: &TabState| {
+            let is_waiting = t.view.as_ref().is_some_and(|v| !v.is_shown);
+            is_waiting && t.weight.is_none_or(|(_, at)| at.elapsed() >= WEIGHT_LASTS)
+        };
+        let Some(win) = self.windows.values().find(|w| w.tabs.iter().any(is_due)) else {
+            return;
+        };
+        win.chrome.list_processes(self.then(|app, list: Vec<EngineProcess>| {
+            let frames = app.page_frames();
+            let now = Instant::now();
+            for process in &list {
+                let of_tabs: Vec<TabId> =
+                    process.main_frames.iter().filter_map(|f| frames.get(f).copied()).collect();
+                let Some((mb, _)) = webview::process_cost(process.pid).filter(|_| !of_tabs.is_empty()) else {
+                    continue;
+                };
+                for id in &of_tabs {
+                    if let Some(tab) = app.tab_mut(*id) {
+                        tab.weight = Some((mb / of_tabs.len() as f32, now));
+                    }
+                }
+            }
+        }));
+    }
+
+    fn page_frames(&self) -> HashMap<u32, TabId> {
+        self.windows
+            .values()
+            .flat_map(|w| w.tabs.iter())
+            .filter_map(|t| Some((t.view.as_ref()?.web.main_frame()?, t.id)))
+            .collect()
+    }
+
+    /// The pointer rests on a sleeping tab, so it will probably be chosen: wake it now.
+    /// The time until the click is time that nobody has to wait afterwards.
+    pub(super) fn reach_for(&mut self, window_id: WindowId, tab_id: TabId) {
+        let Some(tab) = self.windows.get(&window_id).and_then(|w| w.tabs.get(tab_id)) else {
+            return;
+        };
+        let (state, last_used) = (tab.sleep_state, tab.last_active);
+        match (state, &tab.view) {
+            (TabSleepState::Suspended, Some(view)) => {
+                view.web.wake();
+                if let Some(tab) = self.tab_mut(tab_id) {
+                    tab.sleep_state = TabSleepState::Active;
+                    tab.note = None;
+                }
+            }
+            (TabSleepState::Unloaded, None) if self.may_load_ahead() => self.load(window_id, tab_id),
+            _ => return,
+        }
+        self.push_tab(window_id, tab_id);
+        self.after(REACH_LASTS, move |app| {
+            let is_unused = |t: &mut TabState| {
+                t.last_active == last_used && t.view.as_ref().is_some_and(|v| !v.is_shown)
+            };
+            match app.tab_mut(tab_id).is_some_and(is_unused) {
+                true if state == TabSleepState::Suspended => app.pause_tab(tab_id),
+                true => app.unload_tab(tab_id, false),
+                false => {}
+            }
+        });
+    }
+
+    /// Only with memory to spare, and one at a time: the pointer may be passing by.
+    fn may_load_ahead(&self) -> bool {
+        let is_busy = |t: &TabState| t.is_loading && t.view.as_ref().is_some_and(|v| !v.is_shown);
+        self.pace == Pace::Full
+            && webview::memory_in_use_percent() < AMPLE_PERCENT
+            && !self.windows.values().flat_map(|w| w.tabs.iter()).any(is_busy)
     }
 
     /// Have the engine hold less for tabs in the background.
@@ -200,12 +283,7 @@ impl BrowserApp {
             (memory, cpu.get(&pid).copied().unwrap_or(0.0))
         };
 
-        let frames: HashMap<u32, TabId> = self
-            .windows
-            .values()
-            .flat_map(|w| w.tabs.iter())
-            .filter_map(|t| Some((t.view.as_ref()?.web.main_frame()?, t.id)))
-            .collect();
+        let frames = self.page_frames();
         let ui_frames: HashSet<u32> = self
             .windows
             .values()

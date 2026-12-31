@@ -29,7 +29,7 @@ body { display: flex; background: var(--paper); font-size: 14px; }
 .emblem svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .emblem .mark { inset: 34px; width: 140px; height: 140px; overflow: visible; filter: drop-shadow(0 14px 26px rgb(10 0 25 / 0.5)); animation: land 0.8s var(--out) backwards; }
 @keyframes land { from { transform: translateY(26px) scale(0.8); opacity: 0; } }
-.mark .tile { display: none; }
+.mark .edge { display: none; }
 .blade { transform-origin: 50px 50px; transition: transform 0.75s var(--out), opacity 0.4s ease-out; }
 .core { transform-origin: 50px 50px; transition: transform 0.6s var(--out); }
 .ring circle { fill: none; stroke: rgb(255 255 255 / 0.13); stroke-width: 3; }

@@ -8,7 +8,7 @@ pub use crate::settings::*;
 /// Shared layout constants (logical px). `chrome.css` declares the same values so
 /// the page WebView and the browser UI always line up.
 pub const TOOLBAR_HEIGHT: u32 = 44;
-pub const TOP_TABS_HEIGHT: u32 = 38;
+pub const TOP_TABS_HEIGHT: u32 = 40;
 pub const BOOKMARKS_BAR_HEIGHT: u32 = 32;
 pub const SIDEBAR_WIDTH: u32 = 224;
 pub const SIDEBAR_COLLAPSED_WIDTH: u32 = 48;
@@ -470,6 +470,13 @@ pub enum IpcCommand {
         url: Option<String>,
         #[serde(default)]
         background: bool,
+        /// Where it goes in the strip, at the end by default.
+        #[serde(default)]
+        index: Option<usize>,
+    },
+    OpenInTab {
+        tab_id: TabId,
+        url: String,
     },
     CloseTab {
         tab_id: TabId,
@@ -670,6 +677,11 @@ pub enum IpcCommand {
     RemoveBookmark {
         id: i64,
     },
+    /// Behind the bookmark `after` in the bar, or to its start.
+    MoveBookmark {
+        id: i64,
+        after: Option<i64>,
+    },
     ToggleCurrentBookmark,
     ListBookmarks,
 
@@ -834,7 +846,13 @@ pub enum IpcCommand {
         /// The page already holds the state it was served with.
         booted: bool,
     },
+    /// The page stands still for `first_look.rs`.
+    Posed,
     NtpReady,
+    /// The pointer rests on a sleeping tab.
+    ReachFor {
+        tab_id: TabId,
+    },
     /// The user is about to go somewhere: have a page ready. With an address, they are
     /// pressing a link to it.
     WarmUp {
@@ -861,6 +879,14 @@ pub struct EngineInfo {
 // Built once per window and written out as JSON right away, never kept or moved around.
 #[allow(clippy::large_enum_variant)]
 pub enum UiEvent {
+    /// The picture for the next start is taken.
+    PoseOver,
+    /// What the user did before the UI was there.
+    EarlyInput {
+        text: String,
+        is_sent: bool,
+        press: Option<(i32, i32)>,
+    },
     /// The icon of a site is there now.
     IconKept {
         host: String,

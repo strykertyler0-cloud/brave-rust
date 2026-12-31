@@ -11,6 +11,8 @@
     ecosia: 'Ecosia', startpage: 'Startpage', custom: 'your search engine',
   };
   const COLORS = { iris: 'Iris', oxide: 'Orange', amber: 'Amber', fern: 'Fern', tide: 'Tide', plum: 'Plum', rose: 'Rose', slate: 'Slate' };
+  /** The themes, whose colors come from `look.rs`. */
+  const LOOKS = { graphite: 'Graphite', carbon: 'Carbon', midnight: 'Midnight', fjord: 'Fjord', pine: 'Pine', ember: 'Ember', blush: 'Blush', orchid: 'Orchid', paper: 'Paper' };
 
   const S = {
     isPrivate: false,
@@ -238,34 +240,6 @@
     send('adopt_icons', { icons: old });
   }
 
-  // ---------------------------------------------------------------- movement
-
-  const isCalm = () => root.dataset.calm === 'true';
-  const SETTLE = 'cubic-bezier(0, 0, 0, 1)';
-  const GLIDE = { duration: 200, easing: SETTLE };
-
-  /** Something new comes into view where it is. */
-  function arrive(el, from = { opacity: 0, transform: 'scale(0.7)' }) {
-    if (!isCalm() && !booting) el.animate([from, { opacity: 1, transform: 'none' }], GLIDE);
-  }
-
-  /** A nod to a press that did something. */
-  const nod = (el) => { if (!isCalm() && !booting) el.animate({ scale: [1, 1.28, 1] }, { duration: 260, easing: 'ease-out' }); };
-
-  /** With more than this, measuring them costs more than the movement is worth. */
-  const MOST_GLIDING = 60;
-  const placesOf = (els) => new Map(els.map((el) => [el, el.getBoundingClientRect()]));
-  /** Elements slide from where they were; `enter` says how far away a new one starts. */
-  function glide(els, before, enter = [0, 0]) {
-    for (const el of els) for (const a of el.getAnimations()) if (a.id === 'glide') a.cancel();
-    const moves = els.map((el) => [el, before.get(el), el.getBoundingClientRect()]);
-    for (const [el, old, now] of moves) {
-      const [x, y] = old ? [old.left - now.left, old.top - now.top] : enter;
-      if (old && !x && !y) continue;
-      el.animate([{ transform: `translate(${x}px, ${y}px)`, ...(!old && { opacity: 0 }) }, { transform: 'none' }], GLIDE).id = 'glide';
-    }
-  }
-
   /** Put `wanted` into `list` in order, moving as little as possible. */
   function reconcile(list, wanted) {
     wanted.forEach((el, at) => { if (list.children[at] !== el) list.insertBefore(el, list.children[at] || null); });
@@ -289,7 +263,7 @@
     const wanted = [...now.values()];
     drawn.set(box, now);
     if (!changed && wanted.every((el, at) => box.children[at] === el)) return;
-    const slides = moves && old?.size && !booting && !isCalm() && box.offsetParent && wanted.length <= MOST_GLIDING;
+    const slides = moves && old?.size && mayMove() && box.offsetParent && wanted.length <= MOST_GLIDING;
     const before = slides && placesOf([...box.children]);
     reconcile(box, wanted);
     if (before) glide(wanted, before, enter);
@@ -457,6 +431,7 @@
     group: $('pop-group'),
     preview: $('pop-preview'),
     drop: $('pop-drop'),
+    carry: $('pop-carry'),
     find: $('pop-find'),
     zoom: $('pop-zoom'),
     palette: $('pop-palette'),
@@ -571,14 +546,20 @@
     showPop(name);
     anchors[name]?.setAttribute('aria-expanded', 'true');
   }
+  /** These follow the pointer or the typing: they have to be there at once. */
+  const INSTANT = new Set(['suggest', 'drop', 'preview', 'carry']);
   function showPop(name) {
+    const isNew = pops[name].hidden;
     pops[name].hidden = false;
     place(name);
     syncOverlays();
+    if (isNew && !INSTANT.has(name)) unfold(pops[name], name === 'toast' ? 'translateY(10px)' : undefined);
   }
 
   function closePop(name) {
     if (pops[name].hidden) return;
+    // Above a website nothing can fade: its picture is back at once.
+    if (!INSTANT.has(name) && !onPage() && !splitNow()) leave(pops[name]);
     pops[name].hidden = true;
     anchors[name]?.setAttribute('aria-expanded', 'false');
     if (name === 'suggest') field.setAttribute('aria-expanded', 'false');

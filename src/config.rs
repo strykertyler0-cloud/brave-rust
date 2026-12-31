@@ -164,13 +164,16 @@ impl AppConfig {
         Ok(filename)
     }
 
+    pub fn wallpaper_path(&self, filename: &str) -> PathBuf {
+        self.wallpapers_dir().join(filename)
+    }
+
     /// Load a previously saved custom wallpaper by safe filename, returning `(mime, bytes)`.
     pub fn load_custom_wallpaper(&self, filename: &str) -> Option<(&'static str, Vec<u8>)> {
         if !is_safe_wallpaper_filename(filename) {
             return None;
         }
-        let path = self.wallpapers_dir().join(filename);
-        let bytes = std::fs::read(&path).ok()?;
+        let bytes = std::fs::read(self.wallpaper_path(filename)).ok()?;
         if bytes.len() > MAX_WALLPAPER_BYTES {
             return None;
         }

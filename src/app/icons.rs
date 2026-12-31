@@ -48,6 +48,17 @@ impl SiteIcons {
     pub fn of(&self, url: &str) -> Option<String> {
         self.known.get(&host_of(url)?).cloned()
     }
+
+    /// The one the UI draws for a kept address: that of its website or, without one, of a
+    /// part of it, like `iconOf` in `core.js`.
+    pub fn shown_for(&self, url: &str) -> Option<&String> {
+        let host = host_of(url)?;
+        self.known.get(&host).or_else(|| {
+            let ending = format!(".{host}");
+            let parts = self.known.iter().filter(|(known, _)| known.ends_with(&ending));
+            parts.min().map(|(_, icon)| icon)
+        })
+    }
 }
 
 /// The name icons are kept by: the host without `www.`, as in `hostOf` of the UI.

@@ -34,10 +34,12 @@ use crate::webview::{
     self, Appearance, ChildWebView, Crash, PageEvent, PageTheme, WebViewProfilePool, ZOrder,
 };
 use crate::safety::{self, Repair};
-use crate::{engine_prefs, log_error, log_info, setup, shortcuts, ui, updates as releases};
+use crate::ui::look;
+use crate::{engine_prefs, log_error, log_info, setup, shortcuts, timeline, ui, updates as releases};
 
 mod downloads;
 mod extensions;
+mod first_look;
 mod feed;
 mod homepage;
 mod icons;
@@ -124,6 +126,8 @@ struct BrowserWindow {
     ui_page: RefCell<UiPage>,
     /// The state that the UI's page starts with, taken when the page is served.
     boot: Arc<Mutex<String>>,
+    /// The picture kept for the next start is out of date; this is what a new one shows.
+    wanted_picture: Option<crate::start_picture::Key>,
 }
 
 fn unix_now() -> i64 {
@@ -241,7 +245,11 @@ impl BrowserWindow {
 
     /// Give the page or, when there is none, the browser UI keyboard focus.
     fn focus_content(&self) {
-        let _ = self.active_view().unwrap_or(&self.chrome).focus();
+        let view = self.active_view();
+        // What is typed before the UI can listen is kept by the window, see `sketch.rs`.
+        if view.is_some() || matches!(*self.ui_page.borrow(), UiPage::Ready) {
+            let _ = view.unwrap_or(&self.chrome).focus();
+        }
     }
 
     fn active_view(&self) -> Option<&ChildWebView> {
@@ -577,10 +585,11 @@ impl BrowserApp {
             "dark" => true,
             _ => window.theme() == Theme::Dark,
         };
+        let tint = self.settings.tint.then(|| self.settings.accent_rgb(dark));
         Appearance {
             dark: dark || is_private,
             is_private,
-            tint: self.settings.tint.then(|| self.settings.accent_rgb(dark)),
+            shades: look::for_window(&self.settings.look, dark, is_private, tint),
         }
     }
 
@@ -631,12 +640,13 @@ impl BrowserApp {
             .inner_size()
             .to_logical(window.scale_factor().max(0.5));
         let shows_ntp = matches!(first, FirstTab::Open(None)) && !is_private;
-        self.sketch_window(&window, appearance, logical, shows_ntp);
+        let wanted_picture = self.sketch_window(&window, appearance, logical, shows_ntp);
+        timeline::mark("window");
 
         let pictures = self.picture_loader();
         let (ipc, keys) = (self.proxy.clone(), self.proxy.clone());
         let boot: Arc<Mutex<String>> = Arc::default();
-        let (page, state) = (ui::render_chrome_page(&self.settings, is_private), Arc::clone(&boot));
+        let (page, state) = (ui::render_chrome_page(&self.settings, is_private, wanted_picture.is_some()), Arc::clone(&boot));
         let chrome = ChildWebView::create_chrome(
             &window,
             &mut self.pool,
@@ -682,6 +692,7 @@ impl BrowserApp {
                 modifiers: ModifiersState::empty(),
                 ui_page: RefCell::new(UiPage::Loading(Vec::new())),
                 boot,
+                wanted_picture,
             },
         );
         if let FirstTab::Open(input) = first {
@@ -689,23 +700,6 @@ impl BrowserApp {
         }
         self.prepare_boot(window_id);
         Ok(window_id)
-    }
-
-    /// Show the shape of the browser at once; its UI takes the engine's start to draw.
-    fn sketch_window(
-        &self,
-        window: &Window,
-        look: Appearance,
-        size: LogicalSize<f64>,
-        shows_ntp: bool,
-    ) {
-        let prefs = self.layout_prefs();
-        let (w, h) = (size.width, size.height);
-        let page = compute_content_bounds(w, h, prefs, false, window.is_maximized());
-        let tabs_height = if prefs.vertical_tabs { 0.0 } else { f64::from(TOP_TABS_HEIGHT) };
-        let (day, hour) = webview::local_day_and_hour();
-        let scene = self.settings.scene(day, hour).filter(|_| shows_ntp && !look.is_private);
-        webview::sketch::begin(window, look, tabs_height, page, scene, prefs.corner);
     }
 
     fn new_window(&mut self, target: &Target, is_private: bool, input: Option<String>) {
@@ -961,6 +955,7 @@ impl BrowserApp {
         let lists_changed = new.filter_lists != old.filter_lists;
         let scripts_changed = shields_changed || new.privacy != old.privacy;
         let theme_changed = new.theme != old.theme
+            || new.look != old.look
             || new.tint != old.tint
             || (new.tint && (new.accent != old.accent || new.own_accent != old.own_accent));
         let games_changed = new.games != old.games
@@ -1239,7 +1234,16 @@ impl BrowserApp {
                 webview::set_shortcuts(Keymap::new(&self.settings.shortcuts));
             }
 
-            C::NewTab { url, background } => self.open_or_switch(window_id, url, !background),
+            C::NewTab { url: Some(url), index: Some(index), .. } => {
+                let url = self.address(&url);
+                self.open_page(window_id, url, true, index);
+            }
+            C::NewTab { url, background, .. } => self.open_or_switch(window_id, url, !background),
+            C::OpenInTab { tab_id, url } => {
+                let url = self.address(&url);
+                self.go_to(window_id, tab_id, url);
+                self.select_tab(window_id, tab_id);
+            }
             C::CloseTab { tab_id } => self.close_tab(window_id, tab_id),
             C::SelectTab { tab_id } => self.select_tab(window_id, tab_id),
             C::TogglePinTab { tab_id } => self.toggle_pin(window_id, tab_id),
@@ -1375,6 +1379,12 @@ impl BrowserApp {
             C::RemoveBookmark { id } => {
                 if !self.is_private(window_id) {
                     self.stored(self.storage.remove_bookmark(id));
+                }
+                self.bookmarks_changed(window_id);
+            }
+            C::MoveBookmark { id, after } => {
+                if !self.is_private(window_id) {
+                    self.stored(self.storage.move_bookmark(id, after));
                 }
                 self.bookmarks_changed(window_id);
             }
@@ -1516,14 +1526,21 @@ impl BrowserApp {
             }
 
             C::UiReady { booted } => {
+                timeline::finish();
                 self.ui_ready(window_id, booted);
+                self.hand_over(window_id);
                 // The rest can wait until the window has been drawn.
                 self.after(AFTER_FIRST_PAINT, move |app| {
+                    app.hand_over(window_id);
                     app.end_sketch(window_id);
                     // After the word about the new version.
                     app.after(Duration::from_secs(4), move |app| app.announce_merge(window_id));
                     app.after(Duration::from_secs(1), move |app| app.announce_repair(window_id));
                     if !std::mem::replace(&mut app.keeps_lists, true) {
+                        let data_dir = app.config.data_dir.clone();
+                        std::thread::spawn(move || {
+                            webview::read_ahead::learn(&data_dir, &webview::engine_version());
+                        });
                         app.keep_lists_fresh();
                         app.watch_foreground();
                         app.apply_speed_limit();
@@ -1536,10 +1553,12 @@ impl BrowserApp {
                     }
                 });
             }
+            C::Posed => self.keep_start_picture(window_id),
             C::NtpReady => {
                 self.push_ntp_data(window_id);
                 self.refresh_weather(false);
             }
+            C::ReachFor { tab_id } => self.reach_for(window_id, tab_id),
             C::WarmUp { url } => {
                 let win = self.windows.get(&window_id);
                 let tab = win.and_then(|w| w.tabs.active_tab());
@@ -1677,6 +1696,7 @@ pub fn run(config: AppConfig) -> Result<(), String> {
     if let Some(pid) = config.wait_for {
         webview::wait_for_exit(pid);
     }
+    webview::read_ahead::begin(config.data_dir.clone());
     let requests: Vec<Request> = match config.startup_urls.as_slice() {
         [] => vec![Request::NewWindow {
             private: config.new_private_window,
@@ -1699,7 +1719,9 @@ pub fn run(config: AppConfig) -> Result<(), String> {
         return Ok(());
     }
 
+    timeline::mark("alone");
     let prepared = prepare(&config)?;
+    timeline::mark("settings");
     let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let (timers, due) = mpsc::channel();
@@ -1846,9 +1868,9 @@ mod tests {
         // The docked panel replaces the right frame.
         assert_eq!(bounds(true, false, true, false), (224.0, 44.0, 716.0, 770.0));
         // Tabs on top ignore the sidebar setting.
-        assert_eq!(bounds(false, true, false, false), (6.0, 82.0, 1268.0, 732.0));
+        assert_eq!(bounds(false, true, false, false), (6.0, 84.0, 1268.0, 730.0));
         // Maximized: the page runs to the screen edges.
-        assert_eq!(bounds(false, false, false, true), (0.0, 82.0, 1280.0, 738.0));
+        assert_eq!(bounds(false, false, false, true), (0.0, 84.0, 1280.0, 736.0));
 
         // The bookmarks bar takes its height off the top.
         let prefs = LayoutPrefs {
@@ -1859,7 +1881,7 @@ mod tests {
         };
         assert_eq!(
             compute_content_bounds(1280.0, 820.0, prefs, false, false),
-            (6.0, 114.0, 1268.0, 700.0)
+            (6.0, 116.0, 1268.0, 698.0)
         );
 
         // A tiny window clamps instead of going negative.

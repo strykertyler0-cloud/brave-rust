@@ -542,6 +542,20 @@ pub fn recycle(path: &Path) -> bool {
     unsafe { SHFileOperationW(&mut job) == 0 && !job.fAnyOperationsAborted.as_bool() }
 }
 
+/// Milliseconds since Windows made this process.
+pub fn process_age_ms() -> u64 {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::SystemInformation::GetSystemTimePreciseAsFileTime;
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    let [mut made, mut end, mut kernel, mut user] = [FILETIME::default(); 4];
+    let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+    let now = unsafe {
+        let _ = GetProcessTimes(GetCurrentProcess(), &mut made, &mut end, &mut kernel, &mut user);
+        GetSystemTimePreciseAsFileTime()
+    };
+    ticks(now).saturating_sub(ticks(made)) / 10_000
+}
+
 /// Version of the engine, for example `148.0.3967.54`.
 pub fn engine_version() -> String {
     read_text(|p| unsafe { GetAvailableCoreWebView2BrowserVersionString(None, p) })

@@ -108,7 +108,7 @@ impl BrowserApp {
         tab_id: TabId,
         job: impl FnOnce(&mut Self, WindowId, &Note) + Send + 'static,
     ) {
-        let Some(tab) = self.tab_mut(tab_id).filter(|t| !t.is_asked) else {
+        let Some(tab) = self.tab_mut(tab_id).filter(|t| t.view.is_some() && !t.is_asked) else {
             return;
         };
         if let Some(note) = tab.note.clone() {

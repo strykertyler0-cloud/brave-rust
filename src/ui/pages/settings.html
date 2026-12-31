@@ -4,30 +4,25 @@
     <div class="card">
       <div class="setting stack">
         <div class="wallpapers" role="radiogroup" aria-label="Background" id="wallpapers">
-          <button type="button" role="radio" data-value="dusk">Dusk</button>
-          <button type="button" role="radio" data-value="tide">Tide</button>
-          <button type="button" role="radio" data-value="moss">Moss</button>
-          <button type="button" role="radio" data-value="clay">Clay</button>
-          <button type="button" role="radio" data-value="polar">Aurora</button>
-          <button type="button" role="radio" data-value="dunes">Dunes</button>
-          <button type="button" role="radio" data-value="harbor">Harbor</button>
-          <button type="button" role="radio" data-value="mist">Mist</button>
+          <button type="button" role="radio" data-value="silk">Silk</button>
+          <button type="button" role="radio" data-value="ridge">Ridges</button>
+          <button type="button" role="radio" data-value="nebula">Nebula</button>
+          <button type="button" role="radio" data-value="dune">Dunes</button>
+          <button type="button" role="radio" data-value="fold">Folds</button>
+          <button type="button" role="radio" data-value="horizon">Horizon</button>
+          <button type="button" role="radio" data-value="contour">Contours</button>
+          <button type="button" role="radio" data-value="reed">Glass</button>
           <button type="button" role="radio" data-value="none">Plain</button>
           <button type="button" role="radio" data-value="color">Color</button>
           <button type="button" role="radio" data-value="custom">Your image</button>
         </div>
       </div>
       <input id="wallpaper-file" type="file" accept="image/png,image/jpeg,image/webp" hidden />
-      <div class="setting" id="time-row"><span><b>Follow the time of day</b><small>Mist at dawn, Tide by day, Dusk in the evening, Aurora at night</small></span><button class="switch" type="button" role="switch" data-ntp-toggle="match_time" aria-label="Follow the time of day"></button></div>
+      <div class="setting" id="time-row"><span><b>Follow the time of day</b><small>Ridges at dawn, Folds by day, Dunes in the evening, Nebula at night</small></span><button class="switch" type="button" role="switch" data-ntp-toggle="match_time" aria-label="Follow the time of day"></button></div>
       <div class="setting" id="rotate-row"><span>A different scene every day</span><button class="switch" type="button" role="switch" data-ntp-toggle="rotate" aria-label="A different scene every day"></button></div>
       <div class="setting" id="color-row"><label for="wallpaper-color">Background color</label><input id="wallpaper-color" type="color" /></div>
       <div class="setting" id="dim-row"><label for="wallpaper-dim">Dim the image</label><input id="wallpaper-dim" type="range" min="0" max="80" step="5" /></div>
       <div class="setting" id="replace-row"><span>Your image</span><button id="btn-wallpaper-replace" class="btn" type="button">Choose another</button></div>
-    </div>
-    <h3>Greeting</h3>
-    <div class="card">
-      <div class="setting"><span>Say hello</span><button class="switch" type="button" role="switch" data-ntp-toggle="greeting" aria-label="Say hello"></button></div>
-      <div class="setting" id="name-row"><label for="ntp-name">Your name</label><input id="ntp-name" class="field short" type="text" maxlength="40" spellcheck="false" placeholder="Optional" /></div>
     </div>
     <h3>Layout</h3>
     <div class="card">
@@ -39,14 +34,16 @@
         <div class="seg" role="radiogroup" aria-labelledby="lbl-clock" data-ntp-setting="clock"><button type="button" role="radio" data-value="auto">Windows</button><button type="button" role="radio" data-value="12">12 hours</button><button type="button" role="radio" data-value="24">24 hours</button></div>
       </div>
       <div class="setting stack"><span id="lbl-clock-style">Clock style</span>
-        <div class="seg" role="radiogroup" aria-labelledby="lbl-clock-style" data-ntp-setting="clock_style"><button type="button" role="radio" data-value="thin">Thin</button><button type="button" role="radio" data-value="bold">Bold</button><button type="button" role="radio" data-value="serif">Classic</button></div>
+        <div class="seg" role="radiogroup" aria-labelledby="lbl-clock-style" data-ntp-setting="clock_style"><button type="button" role="radio" data-value="bold">Bold</button><button type="button" role="radio" data-value="thin">Thin</button><button type="button" role="radio" data-value="serif">Classic</button></div>
       </div>
       <div class="setting stack"><span id="lbl-tiles">Shortcut style</span>
         <div class="seg" role="radiogroup" aria-labelledby="lbl-tiles" data-ntp-setting="tiles"><button type="button" role="radio" data-value="soft">Soft</button><button type="button" role="radio" data-value="round">Round</button><button type="button" role="radio" data-value="bare">Icon only</button></div>
       </div>
       <div class="setting"><span>Names under shortcuts</span><button class="switch" type="button" role="switch" data-ntp-toggle="tile_names" aria-label="Names under shortcuts"></button></div>
       <div class="setting"><span>Date</span><button class="switch" type="button" role="switch" data-ntp-toggle="show_date" aria-label="Date"></button></div>
-      <div class="setting"><span>Shields counters</span><button class="switch" type="button" role="switch" data-ntp-toggle="show_stats" aria-label="Shields counters"></button></div>
+      <div class="setting"><span>Say hello</span><button class="switch" type="button" role="switch" data-ntp-toggle="greeting" aria-label="Say hello"></button></div>
+      <div class="setting" id="name-row"><label for="ntp-name">Your name</label><input id="ntp-name" class="field short" type="text" maxlength="40" spellcheck="false" placeholder="Optional" /></div>
+      <div class="setting"><span>Blocked ads and trackers</span><button class="switch" type="button" role="switch" data-ntp-toggle="show_stats" aria-label="Blocked ads and trackers"></button></div>
     </div>
     <h3>Sections</h3>
     <div class="card">
@@ -100,15 +97,10 @@
       <section class="block" data-section="appearance">
         <h2>Appearance</h2>
         <div class="card">
-          <div class="setting stack"><span id="lbl-theme">Theme</span>
-            <div class="picks" role="radiogroup" aria-labelledby="lbl-theme" data-setting="theme">
-              <button type="button" role="radio" data-value="system"><i class="mini system"></i>Same as Windows</button>
-              <button type="button" role="radio" data-value="light"><i class="mini light"></i>Light</button>
-              <button type="button" role="radio" data-value="dark"><i class="mini dark"></i>Dark</button>
-            </div>
-          </div>
+          <div class="setting stack"><span id="lbl-look">Theme</span><div class="looks" role="radiogroup" aria-labelledby="lbl-look" data-setting="look"></div></div>
+          <div class="setting"><span id="lbl-theme">Light or dark</span><div class="seg" role="radiogroup" aria-labelledby="lbl-theme" data-setting="theme"><button type="button" role="radio" data-value="system">Same as Windows</button><button type="button" role="radio" data-value="light">Light</button><button type="button" role="radio" data-value="dark">Dark</button></div></div>
           <div class="setting"><span id="lbl-accent">Accent color</span><div class="row accents"><div class="swatches" role="radiogroup" aria-labelledby="lbl-accent" data-setting="accent"></div><label class="own-color" title="Your own color, adjusted a little where text would be hard to read"><input id="own-accent" type="color" aria-label="Your own accent color" /></label></div></div>
-          <div class="setting"><span><b>Color the window</b><small>Gives the tab strip and toolbar a touch of the accent color</small></span><button class="switch" type="button" role="switch" data-toggle="tint" aria-label="Color the window"></button></div>
+          <div class="setting"><span><b>Color the window</b><small>Mixes the accent color into the frame</small></span><button class="switch" type="button" role="switch" data-toggle="tint" aria-label="Color the window"></button></div>
           <div class="setting"><span><b id="lbl-motion">Animations</b><small id="motion-hint"></small></span><div class="seg" role="radiogroup" aria-labelledby="lbl-motion" data-setting="motion"><button type="button" role="radio" data-value="system">Same as Windows</button><button type="button" role="radio" data-value="on">On</button><button type="button" role="radio" data-value="off">Off</button></div></div>
           <div class="setting"><span id="lbl-corners">Corners</span>
             <div class="seg" role="radiogroup" aria-labelledby="lbl-corners" data-setting="corners">

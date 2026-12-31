@@ -4,11 +4,13 @@
   const chips = new Map();
   let drag = null;
 
+  /** Resting on a sleeping tab wakes it, so that it is there when it is chosen. */
+  let reachTimer = 0;
   function tabNode(id) {
     const title = h('span', { class: 'title' });
     const sound = h('button', { class: 'sound', type: 'button', tabindex: '-1' });
     const close = h('button', { class: 'close', type: 'button', tabindex: '-1' });
-    const el = h('div', { class: 'tab', role: 'tab', tabindex: '0' }, h('span', { class: 'icon' }), title, sound, close);
+    const el = h('div', { class: 'tab', role: 'tab', tabindex: '0' }, h('span', { class: 'icon' }), title, sound, close, h('i', { class: 'pill' }));
     sound.onclick = (e) => { e.stopPropagation(); send('toggle_mute_tab', { tab_id: id }); };
     close.onclick = (e) => { e.stopPropagation(); send(tabById(id)?.is_locked ? 'toggle_lock_tab' : 'close_tab', { tab_id: id }); };
     el.onauxclick = (e) => { if (e.button === 1) send('close_tab', { tab_id: id }); };
@@ -19,8 +21,10 @@
       const tab = tabById(id);
       el.title = S.settings.tab_previews || !tab ? '' : tab.title || shortUrl(tab.url);
       schedulePreview(id);
+      clearTimeout(reachTimer);
+      if (tab && tab.sleep_state !== 'active' && !drag) reachTimer = setTimeout(() => send('reach_for', { tab_id: id }), 110);
     };
-    el.onpointerleave = hidePreview;
+    el.onpointerleave = () => { clearTimeout(reachTimer); hidePreview(); };
     el.dataset.id = id;
     return { el, title, sound, close, key: '', iconKey: '' };
   }
@@ -37,15 +41,39 @@
 
   const isChosen = (el) => el.getAttribute('aria-selected') === 'true';
 
+  /** Keeps the chosen tab in sight, while it grows and in a window that gets smaller. */
+  const inSight = new ResizeObserver(() => {
+    const list = $('tabs');
+    const el = [...list.children].find(isChosen);
+    if (!el) return;
+    // Where it comes to rest, not where it is while it glides there.
+    const from = el.offsetParent === list ? { x: 0, y: 0 } : { x: list.offsetLeft, y: list.offsetTop };
+    const nearest = (now, room, start, size) => Math.max(Math.min(now, start - 1), start + size + 1 - room);
+    list.scrollTo(
+      nearest(list.scrollLeft, list.clientWidth, el.offsetLeft - from.x, el.offsetWidth),
+      nearest(list.scrollTop, list.clientHeight, el.offsetTop - from.y, el.offsetHeight),
+    );
+  });
+  function watchChosen(el) {
+    inSight.disconnect();
+    inSight.observe($('tabs'));
+    inSight.observe(el);
+  }
+
+  /** What lies under the chosen tab, wherever it is on its way. */
+  const pill = () => all('.tab').find(isChosen)?.querySelector('.pill');
+
   /** The strip answers at once; the page follows as soon as the browser has it. */
   function selectTab(id) {
     send('select_tab', { tab_id: id });
     const node = nodes.get(id);
     if (!node || isChosen(node.el)) return;
+    const from = pill()?.getBoundingClientRect();
     // Not only the active one: the browser may not have answered the last press yet.
     for (const el of all('.tab').filter(isChosen)) el.setAttribute('aria-selected', 'false');
     node.el.setAttribute('aria-selected', 'true');
-    node.el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    watchChosen(node.el);
+    growFrom(node.el.querySelector('.pill'), from);
   }
 
   const groupById = (id) => S.groups.find((g) => g.id === id);
@@ -60,6 +88,8 @@
 
   function renderTabs() {
     const seen = new Set();
+    const wasChosen = mayMove() && pill();
+    const from = wasChosen && wasChosen.getBoundingClientRect();
     const pinned = [];
     const rest = [];
     const drawn = new Set();
@@ -76,10 +106,11 @@
       paintTab(node, tab, shown);
       (tab.is_pinned ? pinned : rest).push(node.el);
     }
-    const glides = !drag && !booting && !isCalm() && S.tabs.length <= MOST_GLIDING
+    const glides = !drag && mayMove() && S.tabs.length <= MOST_GLIDING
       && (S.tabs.length !== placed.length || S.tabs.some((t, i) => t.id !== placed[i]));
     placed = S.tabs.map((t) => t.id);
     const before = glides && placesOf(glideable());
+    if (before) for (const [id, node] of nodes) if (!seen.has(id)) leave(node.el);
     if (!drag) {
       reconcile($('tabs-pinned'), pinned);
       reconcile($('tabs'), rest);
@@ -94,6 +125,7 @@
     for (const [id, chip] of chips) if (!drawn.has(id)) { chip.el.remove(); chips.delete(id); }
     // A new one comes out from under its neighbor.
     if (before) glide(glideable(), before, root.dataset.layout === 'vertical' ? [0, -12] : [-24, 0]);
+    if (wasChosen && pill() !== wasChosen) growFrom(pill(), from);
   }
 
   function paintChip(group) {
@@ -119,7 +151,7 @@
     // Compared with what is on screen, which a press may have changed already.
     if (node.el.getAttribute('aria-selected') !== String(active)) {
       node.el.setAttribute('aria-selected', active);
-      if (active) requestAnimationFrame(() => node.el.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+      if (active) watchChosen(node.el);
     }
     if (node.key !== key) {
       node.key = key;

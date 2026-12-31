@@ -1,6 +1,9 @@
 //! The browser UI (toolbar, tabs, panels, popovers and New Tab Page): one
 //! self-contained HTML page, plus the events that drive it.
 
+pub mod look;
+mod motion;
+
 use crate::types::{AppSettings, UiEvent};
 
 const CHROME_HTML: &str = include_str!("chrome.html");
@@ -22,6 +25,7 @@ const CHROME_CSS: &str = concat!(include_str!("chrome.css"), include_str!("pages
 const CHROME_JS: &str = concat!(
     include_str!("js/head.js"),
     include_str!("js/core.js"),
+    include_str!("js/motion.js"),
     include_str!("js/privacy.js"),
     include_str!("js/tabs.js"),
     include_str!("js/toolbar.js"),
@@ -44,6 +48,7 @@ const SETUP_CSS: &str = include_str!("setup/setup.css");
 const SETUP_JS: &str = include_str!("setup/setup.js");
 const MARKDOWN_JS: &str = include_str!("js/markdown.js");
 
+const SPRINGS_SLOT: &str = "{/*springs*/}";
 const BOOT_SLOT: &str = "/*boot*/";
 /// Only the script that knows this password of the page may run.
 const NONCE_SLOT: &str = "{nonce}";
@@ -56,10 +61,14 @@ fn mark() -> &'static str {
 
 /// Build the UI page with its styles and script inlined, so it loads in a single
 /// request, and with the look already set, so the first paint is the right one.
-pub fn render_chrome_page(settings: &AppSettings, is_private: bool) -> String {
+///
+/// With `poses`, the page stands still for a picture before it shows the time and the like.
+pub fn render_chrome_page(settings: &AppSettings, is_private: bool, poses: bool) -> String {
     // The interpolated settings are all `sanitize()`d to fixed keywords.
     let attributes = format!(
-        r#"<html lang="en" data-theme="{}" data-accent="{}" data-layout="{}" data-private="{is_private}" data-collapsed="{}" data-bookmarks="{}" data-tint="{}" data-corners="{}" style="--own-light:#{:06x};--own-dark:#{:06x}""#,
+        r#"<html lang="en" data-first="{}" data-look="{}" data-theme="{}" data-accent="{}" data-layout="{}" data-private="{is_private}" data-collapsed="{}" data-bookmarks="{}" data-tint="{}" data-corners="{}" style="--own-light:#{:06x};--own-dark:#{:06x}""#,
+        if poses { "pose" } else { "show" },
+        settings.look,
         if is_private { "dark" } else { &settings.theme },
         settings.accent,
         settings.tab_layout,
@@ -76,12 +85,12 @@ pub fn render_chrome_page(settings: &AppSettings, is_private: bool) -> String {
         .replacen(r#"<html lang="en""#, &attributes, 1)
         .replacen(
             r#"<link rel="stylesheet" href="chrome.css" />"#,
-            &format!("<style>{CHROME_CSS}</style>"),
+            &format!("<style>{}{}{CHROME_CSS}</style>", look::css(), motion::css()),
             1,
         )
         .replacen(
             r#"<script src="chrome.js"></script>"#,
-            &format!(r#"<script nonce="{NONCE_SLOT}">{CHROME_JS}</script>"#),
+            &format!(r#"<script nonce="{NONCE_SLOT}">{}</script>"#, CHROME_JS.replacen(SPRINGS_SLOT, &motion::script(), 1)),
             1,
         )
 }
@@ -101,7 +110,7 @@ pub fn render_setup_page(start: &impl serde::Serialize) -> Result<String, serde_
         .replacen(MARK_SLOT, mark(), 1)
         .replacen(
             r#"<link rel="stylesheet" href="setup.css" />"#,
-            &format!("<style>{CHROME_CSS}{SETUP_CSS}</style>"),
+            &format!("<style>{}{}{CHROME_CSS}{SETUP_CSS}</style>", look::css(), motion::css()),
             1,
         )
         .replacen(
@@ -159,7 +168,7 @@ pub fn ui_event_script(event: &UiEvent) -> Result<String, serde_json::Error> {
 
 #[cfg(test)]
 mod tests {
-    use crate::settings::{ACCENTS, SCENES};
+    use crate::settings::SCENES;
     use super::*;
     use crate::types::{
         IpcCommand, PAGE_INSET, SIDEBAR_COLLAPSED_WIDTH, SIDEBAR_WIDTH, SIDE_PANEL_WIDTH,
@@ -186,7 +195,7 @@ mod tests {
             tab_layout: "top".to_string(),
             ..AppSettings::default()
         };
-        let page = render_chrome_page(&settings, false);
+        let page = render_chrome_page(&settings, false, false);
         assert!(page.contains(r#"data-theme="light""#));
         assert!(page.contains(r#"data-layout="top""#));
         assert!(!page.contains(r#"src="chrome.js""#));
@@ -194,7 +203,7 @@ mod tests {
         assert!(page.contains("__BRAVE_EVENT__"));
 
         // Private windows are dark whatever the setting says.
-        let private = render_chrome_page(&settings, true);
+        let private = render_chrome_page(&settings, true, false);
         assert!(private.contains(r#"data-theme="dark""#));
         assert!(private.contains(r#"data-private="true""#));
 
@@ -207,7 +216,7 @@ mod tests {
     fn the_page_starts_with_the_state_it_is_given() {
         let events = [UiEvent::OpenFindBar, UiEvent::Toast { message: "</script>[x]".to_string() }];
         let state = boot_state(&events).unwrap();
-        let page = with_boot_state(&render_chrome_page(&AppSettings::default(), false), &state);
+        let page = with_boot_state(&render_chrome_page(&AppSettings::default(), false, false), &state);
         assert!(page.contains(r#"const BOOT = [{"event":"open_find_bar"},{"event":"toast""#));
         assert!(page.contains("\\u003c/script\\u003e[x]\"}];"));
         assert!(!with_boot_state(&page, "x").contains(BOOT_SLOT));
@@ -277,18 +286,20 @@ mod tests {
     }
 
     #[test]
-    fn every_scene_and_accent_is_drawn() {
+    fn every_scene_and_theme_can_be_chosen() {
         let html = whole_page();
         for scene in SCENES {
-            assert!(CHROME_CSS.contains(&format!(".wp-{scene} {{")), "{scene} has no picture");
             assert!(html.contains(&format!("data-value=\"{scene}\"")), "{scene} cannot be chosen");
         }
         let list = format!("const SCENES = ['{}'];", SCENES.join("', '"));
         assert!(CHROME_JS.contains(&list), "newtab.js needs {list}");
-        for (id, light, dark) in ACCENTS {
-            let colors = format!("--accent: light-dark(#{light:06x}, #{dark:06x});");
-            assert!(CHROME_CSS.contains(&colors), "{id}: {colors}");
+        for (id, ..) in look::ACCENTS {
+            assert!(CHROME_JS.contains(&format!(" {id}: '")), "{id} has no name");
         }
+        let (_, looks) = CHROME_JS.split_once("const LOOKS = {").unwrap();
+        let (looks, _) = looks.split_once("};").unwrap();
+        let named: Vec<_> = looks.split(',').filter_map(|part| part.split_once(':')).map(|(id, _)| id.trim()).collect();
+        assert_eq!(named, look::THEMES.map(|t| t.id));
     }
 
     #[test]
@@ -360,7 +371,7 @@ mod tests {
         const KNOWN: &str = "DOMRect Date F FileReader Highlight Image IntersectionObserver ResizeObserver Map WeakMap \
             Number Range Set String URL addEventListener clearInterval clearTimeout decodeURI \
             encodeURIComponent getComputedStyle gradient parseFloat parseInt \
-            matchMedia requestAnimationFrame scaleX setInterval translate setTimeout if for while switch catch return \
+            matchMedia removeEventListener requestAnimationFrame scaleX setInterval translate setTimeout if for while switch catch return \
             function typeof await of in new JSON Math Object Array Promise Event";
         let code = only_code(CHROME_JS);
         let is_name = |c: char| c.is_alphanumeric() || c == '_' || c == '$';

@@ -23,7 +23,7 @@ A small, fast browser for Windows that blocks ads and steps aside while you play
 
 You need 64-bit Windows 10 or 11 with the Microsoft Edge WebView2 Runtime. Windows 11 includes it.
 
-Download `BraveRust-Setup-0.9.0.exe` from the [latest release](https://github.com/strykertyler0-cloud/brave-rust/releases/latest) and run it. It installs for your Windows account only and needs no administrator rights. The first start helps you pick a look and bring your bookmarks. From then on the browser tells you when there is a new version and installs it if you say so. You can remove it in Windows Settings; it asks whether your data should go too.
+Download `BraveRust-Setup-0.10.0.exe` from the [latest release](https://github.com/strykertyler0-cloud/brave-rust/releases/latest) and run it. It installs for your Windows account only and needs no administrator rights. The first start helps you pick a look and bring your bookmarks. From then on the browser tells you when there is a new version and installs it if you say so. You can remove it in Windows Settings; it asks whether your data should go too.
 
 To use it without installing, download the zip, extract it and run `brave-rust.exe`. Your data lives in `%LOCALAPPDATA%\brave-rust` either way. To keep it next to the program instead, run `brave-rust.exe --portable`.
 
@@ -36,7 +36,8 @@ The program is not code signed, so Windows SmartScreen may warn you the first ti
 - Two pages side by side in one window.
 - A panel to search open tabs, reopen closed ones, close duplicates, save sets of tabs, and see how much memory each one uses.
 - Pin, lock, mute, duplicate, preview, drag to reorder or into a window of its own.
-- Unused tabs sleep after five minutes and give all their memory back after half an hour, or sooner when more than six are loaded or the PC runs short of memory. While it has plenty, two more you just used stay ready. Back, Forward and your place on the page are kept. You choose the times. Pinned tabs, tabs playing sound, tabs you typed something in and sites you name stay loaded.
+- Drag a bookmark, a shortcut or an entry of a list to the strip to open it in a new tab.
+- Unused tabs sleep after five minutes and give all their memory back after half an hour, or sooner when more than six are loaded or the PC runs short of memory. While it has plenty, two more you just used stay ready. Back, Forward and your place on the page are kept. Heavy tabs go sooner than light ones, and a sleeping tab starts to wake when you point at it. You choose the times. Pinned tabs, tabs playing sound, tabs you typed something in and sites you name stay loaded.
 
 **Gaming mode**
 - Starts by itself when a game fills the screen, or when you say so. The browser moves to slow, efficient cores, puts background tabs to sleep, gives memory back, holds downloads to a limit you choose and waits with updates. Tabs that play sound keep playing. When the game ends, everything goes back to normal.
@@ -49,12 +50,13 @@ The program is not code signed, so Windows SmartScreen may warn you the first ti
 **Getting around**
 - The command palette (`Ctrl+Shift+P`) searches open tabs, commands, bookmarks and history.
 - The address bar suggests open tabs, bookmarks and history, completes site names, and knows search words such as `yt cats`.
-- A new tab page you arrange yourself: greeting, clock, shortcuts, weather, notes, to-do list, countdown, bookmarks and recent pages, in front of one of eight scenes or your own image.
+- A new tab page with the time, a search box and your shortcuts. If you like, add a greeting, weather, notes, to-do list, countdown, bookmarks and recent pages, in front of one of the eight backgrounds or your own image.
 - Every search box shows the icon of your search engine. Click it to switch.
 
 **Your own look**
+- Nine themes, each in light and dark, and eight backgrounds that the browser draws for your screen.
 - Animations that follow Windows, or on or off as you like.
-- Light or dark, eight accent colors or one you mix yourself, a tinted window, sharp, soft or round corners, tabs on top or at the side.
+- Eight accent colors or one you mix yourself, a tinted window, sharp, soft or round corners, tabs on top or at the side.
 
 **Downloads**
 - Larger files are loaded in up to 8 parts at once when the website allows it.
@@ -91,30 +93,42 @@ The program is not code signed, so Windows SmartScreen may warn you the first ti
 
 <img src="docs/screenshots/split-view.png" width="49%" alt="Two pages side by side and a tab group" /> <img src="docs/screenshots/side-tabs-light.png" width="49%" alt="Light theme with tabs down the side and the Tabs panel" />
 <img src="docs/screenshots/shields.png" width="49%" alt="Shields for one site" /> <img src="docs/screenshots/privacy.png" width="49%" alt="The privacy report" />
-<img src="docs/screenshots/performance.png" width="49%" alt="Performance at a glance" /> <img src="docs/screenshots/gaming.png" width="49%" alt="Gaming mode with settings for each game" />
-<img src="docs/screenshots/downloads.png" width="49%" alt="The downloads page with two running downloads" /> <img src="docs/screenshots/extensions.png" width="49%" alt="Discovering extensions" />
+<img src="docs/screenshots/themes.png" width="49%" alt="Themes, in light and dark" /> <img src="docs/screenshots/gaming.png" width="49%" alt="Gaming mode with settings for each game" />
 <img src="docs/screenshots/welcome.png" width="49%" alt="The first start" /> <img src="docs/screenshots/installer.png" width="49%" alt="The installer" />
 
 ## Speed
 
-Measured on one Windows 11 PC, 0.8.0 and 0.9.0 taking turns, with `./scripts/test-app.ps1 <program> -Measure`.
+Measured on one Windows 11 PC, 0.9.0 and 0.10.0 taking turns.
 
-| | 0.8.0 | 0.9.0 |
+| Private memory of all processes | 0.9.0 | 0.10.0 |
 |---|---:|---:|
-| Switching between 8 of 13 tabs, median | 53 ms | 7 ms |
-| Drawing 300 bookmarks | 7.3 ms | 0.3 ms |
-| A small page in a new tab, loaded | 65 ms | 61 ms |
-| Start until the new tab page is drawn, median | 456 ms | 462 ms |
-| Private memory with 13 tabs, just used | 452 MB | 530 MB |
-| The same two minutes later | 437 MB | 461 MB |
+| New tab page | 268 MB | 236 MB |
+| A YouTube video, after half a minute | 797 MB | 709 MB |
+| 13 small websites, just used | 533 MB | 490 MB |
+| The same two minutes later | 465 MB | 432 MB |
 
-Both start equally fast: the difference is chance. Going back to a tab is instant because two more tabs than before stay loaded for two minutes, and that is what the memory goes to. It only happens while less than 60 % of the memory of the PC is in use.
+| Start | 0.9.0 | 0.10.0 |
+|---|---:|---:|
+| The window shows the new tab page, from the second start on | 540 ms | 60 ms |
+| The interface is really there | 540 ms | 475 ms |
+| The same with nothing of the engine in memory, as after turning on the PC: shown | 840 ms | 125 ms |
+| The interface is really there | 840 ms | 790 ms |
+
+| Everything else | 0.9.0 | 0.10.0 |
+|---|---:|---:|
+| Switching between 8 of 13 tabs, median | 7.4 ms | 7.3 ms |
+| A small page in a new tab, loaded | 61 ms | 60 ms |
+| Scrolling a long article, median | 200 frames/s | 200 frames/s |
+
+What the window shows first is a picture from the last start. It takes typing and clicks from then on, and hands them on when the engine is ready. After a change of settings or window size, one start goes without it.
+
+`./scripts/test-app.ps1 <program> -Measure` measures memory with 13 websites, tabs, pages and warm starts.
 
 | Gaming mode | Before | During |
 |---|---:|---:|
 | Memory in use (working set), 5 websites open | 780 MB | 36 MB |
 
-Nearly all of a full start is Microsoft's WebView2 engine and the graphics driver getting ready. Memory levels off because at most six pages stay loaded, or eight for a moment. Nearly all of it is the engine as well; the browser's own process takes about 10 MB.
+Nearly all of a full start, and nearly all of the memory, is Microsoft's WebView2 engine and the graphics driver; the browser's own process takes about 13 MB.
 
 ## Keyboard shortcuts
 
@@ -178,6 +192,10 @@ One WebView draws the whole interface, including the new tab page. Each open pag
 | `src/guard.rs` | What happens to each page and request before it loads |
 | `src/engine_prefs.rs` | Settings that only the engine itself can apply |
 | `src/memory_saver.rs` | When tabs sleep and unload |
+| `src/ui/look.rs`, `src/ui/motion.rs` | The themes, and the springs that things move on |
+| `src/scenery.rs`, `src/jpeg.rs` | Drawing the backgrounds |
+| `src/start_picture.rs`, `src/app/first_look.rs`, `src/webview/sketch.rs` | What the window shows until the engine is ready |
+| `src/webview/read_ahead.rs` | Reading the parts of the engine that a start needs |
 | `src/instance.rs` | One running browser per data folder |
 | `src/bookmarks.rs` | Reading the bookmarks of other browsers |
 | `src/former.rs` | Joining the profiles that versions before 0.7.0 had |

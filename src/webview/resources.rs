@@ -85,6 +85,19 @@ impl ChildWebView {
 
     /// Take a JPEG picture of the page. Only a page that is on screen has one.
     pub fn capture(&self, done: impl FnOnce(Vec<u8>) + 'static) {
+        self.take_picture(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG, done);
+    }
+
+    /// The same as a PNG file, in which every pixel is as on screen.
+    pub fn picture(&self, done: impl FnOnce(Vec<u8>) + 'static) {
+        self.take_picture(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, done);
+    }
+
+    fn take_picture(
+        &self,
+        format: COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT,
+        done: impl FnOnce(Vec<u8>) + 'static,
+    ) {
         let Ok(stream) = (unsafe { CreateStreamOnHGlobal(Default::default(), true) }) else {
             return;
         };
@@ -97,11 +110,7 @@ impl ChildWebView {
             Ok(())
         }));
         let _ = unsafe {
-            self.inner.webview().CapturePreview(
-                COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG,
-                &stream,
-                &handler,
-            )
+            self.inner.webview().CapturePreview(format, &stream, &handler)
         };
     }
 }
