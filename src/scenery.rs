@@ -91,6 +91,10 @@ fn color(scene: &str, accent: u32, x: f32, y: f32) -> Color {
         "horizon" => horizon(x, y),
         "fold" => fold(accent, x, y),
         "reed" => reed(x, y),
+        "borealis" => aurora(x, y),
+        "pines" => pines(x, y),
+        "canyon" => canyon(x, y),
+        "bloom" => bloom(x, y),
         _ => silk(accent, x, y),
     }
 }
@@ -304,6 +308,107 @@ fn reed(x: f32, y: f32) -> Color {
     let round = 1.0 - (across * 2.0).powi(2) * 0.42;
     let shine = (-((across + 0.33) * 15.0).powi(2)).exp() * 0.10 * smooth(-0.1, 0.8, y);
     glow(times(picture, round), [shine; 3])
+}
+
+/// Northern lights over a dark ridge.
+fn aurora(x: f32, y: f32) -> Color {
+    let mut picture = along(&[(0.0, 0x040814), (0.55, 0x081b2a), (0.86, 0x123c44)], y);
+    picture = glow(picture, times([0.9, 0.95, 1.0], stars(x, y, 0.8) * smooth(0.9, 0.3, y)));
+    for (n, foot, tall, low, high, much) in [
+        (0.0, 0.50, 0.40, 0x35e0a1, 0x3b55c8, 0.42),
+        (1.0, 0.67, 0.34, 0x2fd6b4, 0x7a3fc0, 0.62),
+        (2.0, 0.80, 0.26, 0x7cf0a0, 0x2f8fd0, 0.50),
+    ] {
+        let along_x = x * (1.05 + n * 0.22) + n * 3.7;
+        let foot = foot + 0.16 * (along_x * 1.7 + 2.2 * noise(along_x * 0.9, n, 211)).sin() - x * 0.10;
+        let up = foot - y;
+        // Rays stand upright and are not all as tall.
+        let rays = 0.45 + 0.55 * noise(along_x * 17.0 + (along_x * 3.0).sin() * 2.0, n, 223);
+        let reach = tall * (0.45 + 0.75 * noise(along_x * 3.1, n + 5.0, 227));
+        let light = if up >= 0.0 { (-up / reach).exp() * smooth(-0.004, 0.03, up) } else { 0.0 };
+        let patch = smooth(0.24, 0.62, noise(along_x * 1.3 + 9.0, n, 229));
+        let tone = mix(rgb(low), rgb(high), up / (tall * 1.1));
+        picture = glow(picture, times(tone, light * rays * patch * much));
+    }
+    let edge = 0.90 - 0.07 * hills(x * 1.9 + 2.0, 0.5, 5, 233) - 0.03 * (x * 1.4).cos();
+    mix(picture, mix(rgb(0x050d14), rgb(0x02060a), (y - edge) * 9.0), smooth(-0.0012, 0.0012, y - edge))
+}
+
+/// How far a row of firs reaches up at `x`, from 0 to 1.
+fn firs(x: f32, y: f32, dense: f32, seed: u32) -> f32 {
+    let place = x * dense;
+    let mut most = 0.0f32;
+    for i in -1..=1 {
+        let cell = place.floor() as i32 + i;
+        let middle = cell as f32 + 0.5 + 0.7 * (chance(cell, 1, seed) - 0.5);
+        let tall = 0.55 + 0.45 * chance(cell, 2, seed);
+        let off = (place - middle).abs();
+        // Branches: the outline goes in and out on the way up.
+        let up = off * 2.0;
+        let steps = (y * dense * 3.4 - up * 0.5 + chance(cell, 3, seed) * 6.0).rem_euclid(1.0);
+        most = most.max(tall * (1.0 - up * (1.05 + 0.75 * steps) - 0.10 * (1.0 - up).max(0.0).powi(6)));
+    }
+    most
+}
+
+/// Firs on hills, with fog between them.
+fn pines(x: f32, y: f32) -> Color {
+    let mut picture = along(&[(0.0, 0x1d3a47), (0.34, 0x3d6470), (0.62, 0x7f9d9f)], y);
+    let sun = ((x - 0.52).powi(2) + (y - 0.42).powi(2)).sqrt();
+    picture = glow(picture, times(rgb(0xffd9a8), (-sun * 4.6).exp() * 0.42));
+    for n in 0..6u32 {
+        let near = n as f32 / 5.0;
+        let slope = 0.46 + near * 0.50 - 0.15 * hills(x * (1.5 - near * 0.6) + n as f32 * 5.3, 0.3, 3, 241 + n) + 0.05 * (x * 2.0 + n as f32 * 2.1).sin();
+        let dense = 34.0 - near * 24.0;
+        let top = slope - firs(x, y, dense, 251 + n) * (0.050 + near * 0.115);
+        let tone = mix(rgb(0x5b7f86), rgb(0x06151a), near.powf(0.62));
+        // Fog gathers at the foot of each row.
+        let fog = smooth(0.02, 0.26, y - slope + 0.06) * (1.0 - near) * 0.62;
+        let trees = mix(tone, rgb(0x8dabad), fog);
+        picture = mix(picture, trees, smooth(-0.0012, 0.0012, y - top));
+    }
+    picture
+}
+
+/// Walls of a narrow canyon, washed smooth, with the light coming from above.
+fn canyon(x: f32, y: f32) -> Color {
+    let bend = hills(x * 0.9 + 2.0, y * 0.9 + 5.0, 3, 263);
+    let flow = x * 1.5 + 0.55 * (y * 2.6 + bend * 4.2).sin() + bend * 1.7;
+    let wave = flow * 4.4;
+    let across = wave - wave.floor();
+    let wall = wave.floor() as i32;
+    // Each wall rises softly and breaks off at a sharp edge.
+    let lit = (smooth(0.0, 1.0, across).powf(1.5) * smooth(1.0, 0.985, across)) * (0.55 + 0.45 * chance(wall, 7, 269));
+    let layers = noise(flow * 3.0, (y + bend * 0.6) * 30.0, 271) * 0.62 + noise(flow * 9.0, (y + bend * 0.6) * 84.0, 277) * 0.38;
+    let sun = smooth(-0.7, 0.9, x * 0.9 + y * 0.85 - 0.25);
+    let tone = along(&[(0.0, 0x170a12), (0.32, 0x5a1d1f), (0.62, 0xb1482a), (0.86, 0xf08c48), (1.0, 0xffc98a)], (lit * (0.20 + 0.80 * sun)).clamp(0.0, 1.0));
+    times(tone, 0.80 + 0.32 * layers)
+}
+
+/// A flower, seen from very near.
+fn bloom(x: f32, y: f32) -> Color {
+    let (dx, dy) = (x - 0.50, y - 0.98);
+    let far = (dx * dx + dy * dy).sqrt();
+    let turn = dy.atan2(dx);
+    let mut picture = along(&[(0.0, 0x120a1e), (1.0, 0x2a1030)], y);
+    for n in 0..9u32 {
+        let k = n as f32;
+        let size = 1.62 - k * 0.165;
+        // Eight petals in a ring, each ring turned against the one below it.
+        let place = (turn + k * 0.47 + 0.10 * (far * 5.0 + k).sin()) * 8.0 / std::f32::consts::TAU;
+        let off = place - place.floor() - 0.5;
+        let reach = size * (0.60 + 0.40 * (off * std::f32::consts::PI).cos().max(0.0).powf(0.55));
+        let inside = reach - far;
+        let deep = 0.16 + k * 0.088;
+        let base = along(&[(0.0, 0x2a0f3c), (0.35, 0x7a2160), (0.68, 0xd9527c), (1.0, 0xffb59a)], deep);
+        let curl = smooth(0.0, 0.46, inside);
+        let vein = 0.965 + 0.05 * (off * 46.0).sin() * smooth(0.0, 0.2, inside);
+        let petal = times(mix(times(base, 1.22), times(base, 0.50), curl), vein * (1.0 - 0.32 * (off * 2.0).abs().powi(3)));
+        picture = times(picture, 1.0 - 0.42 * (inside.min(0.0) * 13.0).exp());
+        picture = mix(picture, petal, smooth(-0.0013, 0.0013, inside));
+    }
+    // Dark at the top, where the clock is.
+    times(picture, 0.42 + 0.58 * smooth(0.10, 0.95, y + x * 0.22))
 }
 
 /// Paint a scene, three bytes for every pixel.

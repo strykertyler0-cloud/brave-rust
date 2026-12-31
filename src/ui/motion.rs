@@ -12,11 +12,11 @@ struct Spring {
 
 const SPRINGS: [Spring; 3] = [
     // From one place to another: tabs, switches, the chosen part of a row.
-    Spring { name: "glide", response: 0.30, damping: 0.92 },
+    Spring { name: "glide", response: 0.28, damping: 0.86 },
     // Something small opens under the pointer.
-    Spring { name: "pop", response: 0.26, damping: 0.74 },
+    Spring { name: "pop", response: 0.25, damping: 0.70 },
     // Large parts, which should not draw attention to themselves.
-    Spring { name: "drift", response: 0.42, damping: 1.0 },
+    Spring { name: "drift", response: 0.44, damping: 1.0 },
 ];
 
 /// Closer to the goal than this, nobody sees a difference.

@@ -28,22 +28,25 @@
     return [
       updateMenuItem(),
       updateMenuItem() && '-',
-      ['i-plus', 'New tab', () => send('new_tab'), keyOf('new_tab')],
-      ['i-window', 'New window', () => send('new_window'), keyOf('new_window')],
-      ['i-private', 'New private window', () => send('new_private_window'), keyOf('private_window')],
+      menuTiles('menu', [
+        ['i-plus', 'New tab', () => send('new_tab'), keyOf('new_tab')],
+        ['i-window', 'Window', () => send('new_window'), keyOf('new_window')],
+        ['i-private', 'Private', () => send('new_private_window'), keyOf('private_window')],
+      ], 'wide'),
+      menuTiles('menu', [
+        ['i-bookmarks', 'Bookmarks', () => togglePanel('bookmarks'), keyOf('bookmarks')],
+        ['i-history', 'History', () => openBuiltin('history'), keyOf('history')],
+        ['i-download', 'Downloads', () => openBuiltin('downloads'), keyOf('downloads')],
+        ['i-key', 'Passwords', () => openBuiltin('passwords')],
+        ['i-shield', 'Privacy', () => openBuiltin('privacy'), keyOf('privacy')],
+        ['i-puzzle', 'Extensions', () => openBuiltin('extensions')],
+      ]),
       '-',
       ['i-tabs-side', 'Tabs and sessions', () => togglePanel('tabs'), keyOf('search_tabs')],
       S.restorable && ['i-undo', 'Reopen tabs from last time', () => send('restore_session')],
       splitNow()
         ? ['i-split', 'Close split view', () => send('unsplit'), keyOf('split_view')]
         : ['i-split', 'Split view', () => send('split_with'), keyOf('split_view'), !page],
-      '-',
-      ['i-bookmarks', 'Bookmarks', () => togglePanel('bookmarks'), keyOf('bookmarks')],
-      ['i-history', 'History', () => openBuiltin('history'), keyOf('history')],
-      ['i-download', 'Downloads', () => openBuiltin('downloads'), keyOf('downloads')],
-      ['i-shield', 'Privacy', () => openBuiltin('privacy'), keyOf('privacy')],
-      ['i-key', 'Passwords', () => openBuiltin('passwords')],
-      ['i-puzzle', 'Extensions', () => openBuiltin('extensions')],
       '-',
       h('div', { class: 'zoom' },
         h('span', null, 'Zoom'),
@@ -215,7 +218,12 @@
     $('insecure-go').onclick = () => { selectTab(tab.id); send('open_insecure', { url }); };
     $('insecure-back').onclick = () => { selectTab(tab.id); send('navigate', { input: NEWTAB }); };
   }
-  $('shields-level').onclick = (e) => { const level = e.target.closest('button')?.dataset.value; if (level) siteRule({ level }); };
+  $('shields-level').onclick = (e) => {
+    const level = e.target.closest('button')?.dataset.value;
+    if (!level) return;
+    nod(document.querySelector('.shields-sign svg'));
+    siteRule({ level });
+  };
   $('shields-more').onclick = () => openBlocked($('shields-hosts').hidden);
   const drawSiteSwitches = siteSwitches($('shields-switches'), siteRule);
   $('shields-fine').addEventListener('toggle', () => place('shields'));

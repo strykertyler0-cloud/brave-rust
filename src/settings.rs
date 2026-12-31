@@ -294,7 +294,10 @@ const MAX_NTP_TEXT: usize = 4000;
 const MAX_NTP_LINKS: usize = 24;
 
 /// The built-in background pictures, in the order they take turns. `scenery.rs` paints them.
-pub const SCENES: [&str; 8] = ["silk", "ridge", "nebula", "dune", "fold", "horizon", "contour", "reed"];
+pub const SCENES: [&str; 12] = [
+    "silk", "ridge", "nebula", "dune", "fold", "horizon", "contour", "reed",
+    "borealis", "pines", "canyon", "bloom",
+];
 
 /// What became of the pictures from before 0.10.
 const FORMER_SCENES: [(&str, &str); 12] = [
@@ -319,7 +322,7 @@ pub struct NtpSettings {
     pub sections: Vec<NtpSection>,
     /// `None` until the user changes them; the UI then offers its own starting set.
     pub links: Option<Vec<SiteLink>>,
-    /// `center`, `wide` or `columns`.
+    /// `center`, `wide`, `columns` or `cover`.
     pub layout: String,
     pub show_stats: bool,
     pub show_clock: bool,
@@ -383,7 +386,7 @@ impl Default for NtpSettings {
 
 impl NtpSettings {
     fn sanitize(&mut self) {
-        one_of(&mut self.layout, &["center", "wide", "columns"]);
+        one_of(&mut self.layout, &["center", "wide", "columns", "cover"]);
         one_of(&mut self.clock, &["auto", "12", "24"]);
         one_of(&mut self.clock_style, &["bold", "thin", "serif"]);
         one_of(&mut self.tiles, &["soft", "round", "bare"]);
@@ -851,7 +854,7 @@ mod tests {
             serde_json::json!({"theme": "dark", "accent": "neon", "look": "bogus", "sidebar_collapsed": true});
         let merged = base.merged_with(&patch).unwrap();
         assert_eq!(merged.theme, "dark");
-        assert_eq!((merged.look.as_str(), merged.accent.as_str()), ("graphite", "look"), "unknown ones fall back");
+        assert_eq!((merged.look.as_str(), merged.accent.as_str()), ("rust", "look"), "unknown ones fall back");
         assert!(merged.sidebar_collapsed);
         assert_eq!(merged.max_loaded_tabs, base.max_loaded_tabs);
 
@@ -867,7 +870,7 @@ mod tests {
         s.ntp.rotate = false;
         assert_eq!(s.scene(3, 12), Some(SCENES[0]));
         s.ntp.rotate = true;
-        assert_eq!(s.scene(9, 12), Some(SCENES[1]));
+        assert_eq!(s.scene(SCENES.len() as u64 + 1, 12), Some(SCENES[1]));
         s.ntp.match_time = true;
         assert_eq!([6, 12, 19, 23, 2].map(|h| s.scene(9, h).unwrap()), ["ridge", "fold", "dune", "nebula", "nebula"]);
         s.wallpaper_preset = "none".to_string();

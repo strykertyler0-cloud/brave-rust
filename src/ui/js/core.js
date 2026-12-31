@@ -12,7 +12,7 @@
   };
   const COLORS = { iris: 'Iris', oxide: 'Orange', amber: 'Amber', fern: 'Fern', tide: 'Tide', plum: 'Plum', rose: 'Rose', slate: 'Slate' };
   /** The themes, whose colors come from `look.rs`. */
-  const LOOKS = { graphite: 'Graphite', carbon: 'Carbon', midnight: 'Midnight', fjord: 'Fjord', pine: 'Pine', ember: 'Ember', blush: 'Blush', orchid: 'Orchid', paper: 'Paper' };
+  const LOOKS = { rust: 'Rust', graphite: 'Graphite', carbon: 'Carbon', midnight: 'Midnight', fjord: 'Fjord', aurora: 'Aurora', pine: 'Pine', citron: 'Citron', ember: 'Ember', blush: 'Blush', dusk: 'Dusk', orchid: 'Orchid', paper: 'Paper' };
 
   const S = {
     isPrivate: false,
@@ -613,6 +613,11 @@
     showPop('toast');
     toastTimer = setTimeout(() => closePop('toast'), duration);
   }
+
+  /** Tiles at the top of a menu: `[icon, label, action, key, disabled]` each. */
+  const menuTiles = (name, items, cls = '') => h('div', { class: `menu-tiles ${cls}` }, ...items.map(([icon, label, action, key, disabled]) => h('button', {
+    type: 'button', role: 'menuitem', disabled, title: key ? `${label} (${key})` : null, onclick: () => { closePop(name); action(); },
+  }, svg(icon), h('span', null, label))));
 
   // Menus: arrow keys move, Enter activates.
   function buildMenu(name, items) {

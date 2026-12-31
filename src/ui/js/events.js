@@ -124,6 +124,7 @@
     fullscreen_changed(e) { S.fullscreen = e.is_fullscreen; renderWindowState(); },
     downloads_list(e) { takeDownloads(e.downloads); },
     download_finished: downloadFinished,
+    download_hashed: downloadHashed,
     extensions_list: renderExtensions,
     ask_install: askInstall,
     store_offers(e) { made.extensions?.receive(e); },

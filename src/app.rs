@@ -1459,7 +1459,9 @@ impl BrowserApp {
             C::ClearDownloads => self.clear_downloads(window_id),
             C::ControlDownload { id, action } => self.control_download(window_id, id, action),
             C::ControlAllDownloads { action } => self.control_all_downloads(window_id, action),
-            C::DownloadAddress { url } => self.download_address(window_id, &url),
+            C::DownloadAddresses { urls } => self.download_addresses(window_id, &urls),
+            C::RenameDownload { id, name } => self.rename_download(window_id, id, &name),
+            C::HashDownload { id } => self.hash_download(window_id, id),
             C::OpenDownloadDir => self.open_download_dir(window_id),
             C::PickDownloadDir => {
                 let picked = self

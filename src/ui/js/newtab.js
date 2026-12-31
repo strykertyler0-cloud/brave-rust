@@ -3,7 +3,7 @@
   const OLD_LINKS_KEY = 'brave_rust_ntp_shortcuts_v2';
   const MAX_LINKS = 24;
   const MAX_WALLPAPER_BYTES = 8 * 1024 * 1024;
-  const SCENES = ['silk', 'ridge', 'nebula', 'dune', 'fold', 'horizon', 'contour', 'reed'];
+  const SCENES = ['silk', 'ridge', 'nebula', 'dune', 'fold', 'horizon', 'contour', 'reed', 'borealis', 'pines', 'canyon', 'bloom'];
   const DEFAULT_LINKS = [
     { name: 'YouTube', url: 'https://www.youtube.com/' },
     { name: 'GitHub', url: 'https://github.com/' },
@@ -150,7 +150,7 @@
     const now = new Date();
     const n = ntp();
     const hour12 = { 12: true, 24: false }[n.clock];
-    setText($('ntp-clock'), now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12 }).replace(/\s?[AP]M$/i, ''));
+    turnTo($('ntp-clock'), now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12 }).replace(/\s?[AP]M$/i, ''));
     setText($('ntp-date'), now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }));
     $('ntp-clock').hidden = !n.show_clock;
     $('ntp-date').hidden = !n.show_date;

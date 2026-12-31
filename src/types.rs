@@ -293,6 +293,8 @@ pub enum DownloadAction {
     Resume,
     Cancel,
     Retry,
+    /// Begin with one that waits, without regard to how many run.
+    StartNow,
     Open,
     Show,
     /// Take it off the list; the file stays.
@@ -761,9 +763,18 @@ pub enum IpcCommand {
     ControlAllDownloads {
         action: DownloadAction,
     },
-    /// Fetch a file by its address.
-    DownloadAddress {
-        url: String,
+    /// Fetch files by their addresses.
+    DownloadAddresses {
+        urls: Vec<String>,
+    },
+    /// Give a finished file another name in its folder.
+    RenameDownload {
+        id: u64,
+        name: String,
+    },
+    /// Work out the SHA-256 checksum of a finished file.
+    HashDownload {
+        id: u64,
     },
     OpenDownloadDir,
     PickDownloadDir,
@@ -1102,6 +1113,11 @@ pub enum UiEvent {
     },
     AskInstall {
         extension: Box<ExtensionInfo>,
+    },
+    DownloadHashed {
+        id: u64,
+        /// `None` when the file cannot be read.
+        sha256: Option<String>,
     },
     DownloadFinished {
         id: u64,

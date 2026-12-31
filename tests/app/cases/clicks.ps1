@@ -7,7 +7,7 @@ $harmless = @'
   let a = seed;
   const random = (n) => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) % n; };
   // Nothing that opens another program or a dialog, deletes, asks the internet or ends the browser.
-  const leave = /file|folder|choose|change|exit|close|default|reset|delete|remove|check now|update|store|import|export|print|install|window|minimi|maximi|restore|restart|full ?screen|developer|microsoft|download|save|gaming|sleep|discover|search the|extension|your image|github|youtube|wikipedia|docs|brave search/i;
+  const leave = /file|folder|choose|change|exit|close|default|reset|delete|remove|check now|update|store|import|export|print|install|window|minimi|maximi|restore|restart|full ?screen|developer|microsoft|private|download|save|gaming|sleep|discover|search the|extension|your image|github|youtube|wikipedia|docs|brave search/i;
   const name = (e) => [e.innerText, e.title, e.ariaLabel, e.id, e.dataset.section, e.dataset.url].join(' ');
   for (let i = 0; i < 30; i++) {
     const all = [...document.querySelectorAll('button, [role=tab], .tab, input[type=checkbox]')].filter((e) => e.checkVisibility() && !e.disabled && !e.closest('[inert], #pop-install') && !leave.test(name(e)));

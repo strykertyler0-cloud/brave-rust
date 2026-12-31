@@ -13,6 +13,16 @@
   /** A nod to a press that did something. */
   const nod = (el) => { if (mayMove()) el.animate([{ scale: 0.7 }, { scale: 1 }], SPRING.pop); };
 
+  /** Text in which only what is new moves: the minute of a clock, a number that counts. */
+  function turnTo(el, text) {
+    if (el.textContent === text) return;
+    const old = [...el.children];
+    const isFresh = !el.textContent || old.length !== text.length;
+    el.replaceChildren(...[...text].map((sign, i) => (old[i]?.textContent === sign ? old[i] : h('span', null, sign))));
+    if (isFresh || !mayMove()) return;
+    for (const part of el.children) if (!old.includes(part)) part.animate([{ opacity: 0, transform: 'translateY(-0.35em)' }, { opacity: 1, transform: 'none' }], SPRING.drift);
+  }
+
   /** A picture of something that goes, where it is now: nothing has to wait for it. */
   function ghostOf(el) {
     const r = el.getBoundingClientRect();
