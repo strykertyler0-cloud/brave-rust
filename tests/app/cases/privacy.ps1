@@ -10,7 +10,7 @@ Assert-Equal 'sites are asked not to sell data' (In-Site 1 'navigator.globalPriv
 In-Site 1 "fetch('http://ad.doubleclick.net:$SitePort/advert', { mode: 'no-cors' }).then(() => 1, () => 1)" | Out-Null
 $requests = (Invoke-WebRequest -UseBasicParsing (Site 1 '/log')).Content
 Assert-Equal 'an advertiser is never asked' ($requests -match 'advert') False
-Wait-Equal 'and counted' { [int](In-Interface "document.getElementById('shields-count')?.textContent || 0") -ge 1 } True
+Wait-Equal 'and counted' { (Get-Part 'shields').Name -match 'Shields: [1-9]' } True
 
 $draw = "(() => { const c = document.createElement('canvas'); c.width = 200; c.height = 50; const g = c.getContext('2d'); g.font = '20px Arial'; g.fillStyle = '#069'; g.fillText('fingerprint', 4, 30); return c.toDataURL(); })()"
 $first = In-Site 1 $draw

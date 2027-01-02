@@ -44,44 +44,19 @@
     if (ghost) vanish(ghost, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(0.96)' }], { duration: 120, easing: 'ease-out' });
   }
 
-  /** It gives its room to what follows, which glides from `old` to `now` meanwhile: the
-      two edges stay side by side the whole way. What comes before it may grow up to `least`. */
-  function closeUp(ghost, old, now, least, isColumn) {
-    const r = ghost.getBoundingClientRect();
-    const [side, move, from, size, shift] = isColumn
-      ? ['height', 'translateY', r.top, r.height, now.top - old.top]
-      : ['width', 'translateX', r.left, r.width, now.left - old.left];
-    // Its edges meet when it is gone, which can be before the others have arrived.
-    const pushed = Math.max(0, least - from);
-    const gone = Math.min(1, size / Math.max(1, pushed - shift));
-    const small = { [side]: `${Math.max(0, size + (shift - pushed) * gone)}px`, padding: 0, transform: `${move}(${pushed * gone}px)` };
-    vanish(ghost, [
-      { [side]: `${size}px`, transform: `${move}(0)`, opacity: 1 },
-      { ...small, offset: gone },
-      { ...small, offset: 1 },
-    ], SPRING.glide);
-    ghost.animate([{ opacity: 1 }, { opacity: 0, offset: 0.6 }, { opacity: 0 }], { ...SPRING.glide, fill: 'forwards' });
-  }
-
   /** With more than this, measuring them costs more than the movement is worth. */
   const MOST_GLIDING = 60;
   const placesOf = (els) => new Map(els.map((el) => [el, el.getBoundingClientRect()]));
-  /** Elements slide from where they were; `enter` says how far away a new one starts, and
-      `clipOf` how much of one is covered at first. */
-  function glide(els, before, enter = [0, 0], clipOf = () => null) {
+  /** Elements slide from where they were; `enter` says how far away a new one starts. */
+  function glide(els, before, enter = [0, 0]) {
     for (const el of els) for (const a of el.getAnimations()) if (a.id === 'glide') a.cancel();
     const after = placesOf(els);
     for (const [el, now] of after) {
       const old = before.get(el);
       const [x, y] = old ? [old.left - now.left, old.top - now.top] : enter;
-      const clip = clipOf(el, after);
-      if (old && !x && !y && !clip) continue;
-      el.animate([
-        { transform: `translate(${x}px, ${y}px)`, ...(!old && { opacity: 0 }), ...(clip && { clipPath: clip }) },
-        { transform: 'none', ...(clip && { clipPath: clip.includes('round') ? clip.replace(/^inset\(\S+ \S+/, 'inset(0px 0px') : 'inset(-12px -1px -4px)' }) },
-      ], SPRING.glide).id = 'glide';
+      if (old && !x && !y) continue;
+      el.animate([{ transform: `translate(${x}px, ${y}px)`, ...(!old && { opacity: 0 }) }, { transform: 'none' }], SPRING.glide).id = 'glide';
     }
-    return after;
   }
 
   /** `change` takes room from a page or gives it back: what is on it glides to its new place. */
@@ -96,14 +71,6 @@
     if (!mayMove()) return;
     const height = `${el.offsetHeight}px`;
     el.animate([{ height: 0, opacity: 0, overflow: 'hidden' }, { height, opacity: 1, overflow: 'hidden' }], SPRING.glide);
-  }
-
-  /** `el` starts out with the place and size of `old` and becomes itself. */
-  function growFrom(el, old) {
-    const now = el.getBoundingClientRect();
-    if (!mayMove() || !old?.width || !now.width || (old.left === now.left && old.top === now.top)) return;
-    const from = `translate(${old.left - now.left}px, ${old.top - now.top}px) scale(${old.width / now.width}, ${old.height / now.height})`;
-    el.animate([{ transform: from }, { transform: 'none' }], SPRING.glide);
   }
 
   /** A menu opens. A website under it is cut out to the menu's box, which then must stand

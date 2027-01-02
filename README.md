@@ -58,6 +58,7 @@ The [engineering report](docs/engineering-report-1.0.0.md) has all measurements,
 
 ## Good to know
 
+- The program, the tabs, the toolbar and the installer are written in Rust. Menus, settings and the new tab page are still drawn by web code inside the browser.
 - Pages run in Microsoft's WebView2 engine, which is based on Chromium. Most of the memory is the engine and the websites.
 - Not every Chrome extension works. Ones that need the side panel, sync or full control of tabs do not, and none run in private windows.
 - Fingerprinting protection makes you harder to recognize, not anonymous.

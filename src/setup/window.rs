@@ -16,22 +16,15 @@ use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
 use tao::window::{Theme, Window, WindowBuilder};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
-use windows::Win32::Graphics::Gdi::{
-    GetDC, GetSysColor, ReleaseDC, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_HOTLIGHT, COLOR_WINDOW,
-    COLOR_WINDOWTEXT, HDC,
-};
-use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+use windows::Win32::Graphics::Gdi::{GetDC, ReleaseDC, HDC};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
-use windows::Win32::UI::WindowsAndMessaging::{
-    SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, WM_ERASEBKGND, WM_GETOBJECT,
-    WM_NCDESTROY,
-};
-use windows_core::BOOL;
+use windows::Win32::UI::WindowsAndMessaging::{WM_ERASEBKGND, WM_GETOBJECT, WM_NCDESTROY};
 
-use super::access::{Access, Wish};
-use super::page::{News, Order, Page, Palette, Start, HEIGHT, WIDTH};
-use super::paint::{self, Painter};
+use super::page::{Act, News, Order, Page, Palette, Start, HEIGHT, WIDTH};
 use super::{Installed, Mode, Step, VERSION};
+use crate::draw::access::{Access, Wish};
+use crate::draw::paint::{self, Painter};
+use crate::draw;
 use crate::ui::look;
 use crate::webview::{self, Appearance};
 use crate::notes;
@@ -95,7 +88,7 @@ pub fn run(mode: &Mode) -> windows_core::Result<i32> {
     webview::hide_window_outline(&window);
     let mut painter = Painter::new()?;
 
-    let page = Page::new(&painter, start_state(mode), palette(dark), !is_animated())?;
+    let page = Page::new(&painter, start_state(mode), palette(dark), !draw::is_animated())?;
     draw(&mut painter, &window, &page)?;
     let proxy = event_loop.create_proxy();
     let wishes = event_loop.create_proxy();
@@ -132,11 +125,14 @@ pub fn run(mode: &Mode) -> windows_core::Result<i32> {
         match event {
             Event::UserEvent(Wake::News(news)) => setup.news.push_back(news),
             Event::UserEvent(Wake::Wish(wish)) => setup.change(|page, painter| match wish {
-                Wish::Press(act) => page.press(painter, act),
-                Wish::Focus(act) => {
-                    page.set_focus(act);
+                Wish::Press(id) => Act::known_as(id).and_then(|act| page.press(painter, act)),
+                Wish::Focus(id) => {
+                    if let Some(act) = Act::known_as(id) {
+                        page.set_focus(act);
+                    }
                     None
                 }
+                Wish::Write(..) => None,
             }),
             Event::WindowEvent { event: WindowEvent::ModifiersChanged(keys), .. } => has_shift = keys.shift_key(),
             Event::WindowEvent { event, .. } => setup.on_window_event(&event, has_shift),
@@ -181,26 +177,7 @@ fn draw(painter: &mut Painter, window: &Window, page: &Page) -> windows_core::Re
 }
 
 fn palette(dark: bool) -> Palette {
-    let mut contrast =
-        HIGHCONTRASTW { cbSize: size_of::<HIGHCONTRASTW>() as u32, ..Default::default() };
-    let asked = unsafe {
-        SystemParametersInfoW(SPI_GETHIGHCONTRAST, contrast.cbSize, Some((&raw mut contrast).cast()), Default::default())
-    };
-    if asked.is_err() || !contrast.dwFlags.contains(HCF_HIGHCONTRASTON) {
-        return Palette::new(dark);
-    }
-    let kinds = [COLOR_WINDOW, COLOR_WINDOWTEXT, COLOR_HOTLIGHT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT];
-    // Windows puts blue first.
-    Palette::of_contrast(kinds.map(|kind| unsafe { GetSysColor(kind) }.swap_bytes() >> 8))
-}
-
-/// Whether the user wants things to move.
-fn is_animated() -> bool {
-    let mut on = BOOL(1);
-    let _ = unsafe {
-        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut on).cast()), Default::default())
-    };
-    on.as_bool()
+    draw::strong_contrast().map_or_else(|| Palette::new(dark), Palette::of_contrast)
 }
 
 fn start_state(mode: &Mode) -> Start {

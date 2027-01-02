@@ -9,7 +9,6 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 public static class First {
     [StructLayout(LayoutKind.Sequential)] struct Box { public int left, top, right, bottom; }
-    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr a, IntPtr b);
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr window, IntPtr to, uint how);
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr window, out Box box);
 
@@ -32,7 +31,6 @@ public static class First {
 }
 '@
 $picture = "$Data\start.picture"
-$typed = "document.getElementById('omnibox').value"
 
 # Starts the browser; `Early` runs with its window before the engine has drawn anything.
 function Start-Early([scriptblock]$Early) {
@@ -43,7 +41,7 @@ function Start-Early([scriptblock]$Early) {
     while (($Browser.MainWindowHandle -eq 0 -or [First]::Colors($Browser.MainWindowHandle, '') -lt 0) -and [DateTime]::Now -lt $end) { $Browser.Refresh() }
     & $Early $Browser.MainWindowHandle
     $null = Get-Page 'chrome-ui' 30
-    Wait-Equal 'the browser is there' { In-Interface "!!document.querySelector('.tab')" } True
+    Wait-Equal 'the browser is there' { In-Interface "document.readyState" } 'complete'
 }
 function Get-Colors([IntPtr]$Window) { [First]::Colors($Window, $env:SHOT) }
 
@@ -55,21 +53,23 @@ Stop-Browser
 $written = (Get-Item $picture).LastWriteTime
 
 Start-Early { param($window)
-    foreach ($key in 0x52, 0x55, 0x53, 0x54) { [void][First]::PostMessage($window, 0x100, [IntPtr]$key, [IntPtr]1) }
+    $script:tabs = Get-Titles
+    Add-Text 'rust'
     $script:colors = Get-Colors $window
 }
 Assert-Equal 'the second one shows it at once' ($colors -gt 10) True
-Wait-Equal 'what was typed by then is in the address bar' { In-Interface $typed } 'rust'
+Assert-Equal 'with the tab and the toolbar' $tabs 'New tab'
+Wait-Equal 'what was typed by then is in the address bar' { Get-Address } 'rust'
+Assert-Equal 'and the typing can go on' (Test-Typing) True
 Start-Sleep -Milliseconds 1500
 Assert-Equal 'the picture still fits' ((Get-Item $picture).LastWriteTime -eq $written) True
 Send-Command @{ cmd = 'add_bookmark'; title = 'Mark'; url = (Site 1) }
 Start-Sleep -Milliseconds 300
 Stop-Browser
 
-$site = Site 1
 Start-Early { param($window)
-    foreach ($letter in "http".ToUpper().ToCharArray()) { [void][First]::PostMessage($window, 0x100, [IntPtr][int]$letter, [IntPtr]1) }
-    [void][First]::PostMessage($window, 0x100, [IntPtr]0x0D, [IntPtr]1)
+    Add-Text 'http'
+    Send-Key 0x0D
 }
 Wait-Equal 'with Enter it is looked up' { (Get-Address) -match 'google' } True
 Stop-Browser

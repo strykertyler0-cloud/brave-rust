@@ -2,7 +2,8 @@
 //! style sheet and the script as a curve, so that the engine can run it on the graphics
 //! processor without asking a script for every picture.
 
-struct Spring {
+#[derive(Debug, Clone, Copy)]
+pub struct Spring {
     name: &'static str,
     /// Seconds one swing would take without the brakes.
     response: f64,
@@ -10,14 +11,14 @@ struct Spring {
     damping: f64,
 }
 
-const SPRINGS: [Spring; 3] = [
-    // From one place to another: tabs, switches, the chosen part of a row.
-    Spring { name: "glide", response: 0.28, damping: 0.86 },
-    // Something small opens under the pointer.
-    Spring { name: "pop", response: 0.25, damping: 0.70 },
-    // Large parts, which should not draw attention to themselves.
-    Spring { name: "drift", response: 0.44, damping: 1.0 },
-];
+/// From one place to another: tabs, switches, the chosen part of a row.
+pub const GLIDE: Spring = Spring { name: "glide", response: 0.28, damping: 0.86 };
+/// Something small opens under the pointer.
+pub const POP: Spring = Spring { name: "pop", response: 0.25, damping: 0.70 };
+/// Large parts, which should not draw attention to themselves.
+const DRIFT: Spring = Spring { name: "drift", response: 0.44, damping: 1.0 };
+
+const SPRINGS: [Spring; 3] = [GLIDE, POP, DRIFT];
 
 /// Closer to the goal than this, nobody sees a difference.
 const STILL: f64 = 0.002;
@@ -26,7 +27,7 @@ const POINTS: usize = 28;
 
 impl Spring {
     /// Where it is after `t` seconds, from 0 to 1.
-    fn at(&self, t: f64) -> f64 {
+    pub fn at(&self, t: f64) -> f64 {
         let speed = std::f64::consts::TAU / self.response;
         let brake = self.damping * speed;
         let left = if self.damping < 1.0 {
@@ -39,7 +40,7 @@ impl Spring {
     }
 
     /// Milliseconds until it stands still.
-    fn duration(&self) -> u32 {
+    pub fn duration(&self) -> u32 {
         let moving = (0..2000).rev().find(|ms| (1.0 - self.at(f64::from(*ms) / 1000.0)).abs() > STILL);
         moving.unwrap_or(0) + 1
     }

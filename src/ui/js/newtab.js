@@ -36,11 +36,6 @@
     localStorage.removeItem(OLD_LINKS_KEY);
   }
 
-  /** The new tab that has had the focus already. */
-  let ntpTab = null;
-  /** A page took the keyboard before this one heard that it is there. */
-  let pageIsAhead = false;
-
   function renderNtp() {
     const tab = shownIds().map(tabById).find((t) => t && isNewTab(t.url));
     const show = !!tab;
@@ -52,18 +47,7 @@
       renderWallpaper();
       if (!booting) send('ntp_ready');
     }
-    // The address bar is ready to type in as soon as a new tab is there.
-    const current = show && tab.id === S.activeId ? tab.id : null;
-    const isFresh = current !== null && current !== ntpTab;
-    // Unless something is being typed there; a page with the keyboard ends that.
-    if (ntpTab !== null && current === null && (!typed || pageIsAhead)) leaveAddress();
-    if (current === null) pageIsAhead = false;
-    ntpTab = current;
-    if (isFresh) {
-      const focus = () => { if (ntpTab !== null) omni.focus({ preventScroll: true }); };
-      // Taking the focus lays the page out, so at the start that waits until all is there.
-      if (booting) requestAnimationFrame(focus); else focus();
-    }
+    if (!show && ntpShown) leaveSearch();
     if (!show && drawerOpen) openDrawer(false);
     ntpShown = show;
     $('ntp-private').hidden = !S.isPrivate;
@@ -170,7 +154,7 @@
     send('navigate', { input });
     $('ntp-input').value = '';
   };
-  $('ntp-engine').onclick = () => engineMenu($('ntp-engine'), () => $('ntp-input').focus());
+  $('ntp-engine').onclick = () => engineMenu(() => field.focus(), $('ntp-engine'));
 
   // Shortcuts
   function renderLinks() {

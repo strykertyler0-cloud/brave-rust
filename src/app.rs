@@ -17,6 +17,7 @@ use tao::keyboard::{KeyCode, ModifiersState};
 use tao::window::{Fullscreen, ResizeDirection, Theme, Window, WindowBuilder};
 use wry::Rect;
 
+use crate::bar::{Bar, Say};
 use crate::config::{self, AppConfig};
 use crate::guard::Guard;
 use crate::icons::Icons;
@@ -36,7 +37,7 @@ use crate::webview::{
 };
 use crate::safety::{self, Repair};
 use crate::ui::look;
-use crate::{engine_prefs, log_error, log_info, setup, shortcuts, timeline, ui, updates as releases};
+use crate::{draw, engine_prefs, log_error, log_info, setup, shortcuts, timeline, ui, updates as releases};
 
 mod downloads;
 mod extensions;
@@ -78,6 +79,7 @@ type Job = Box<dyn FnOnce(&mut BrowserApp) + Send>;
 enum AppEvent {
     Page { tab_id: TabId, event: PageEvent },
     Ipc { window_id: WindowId, raw: String },
+    Bar { window_id: WindowId, say: Say },
     Shortcut { window_id: WindowId, shortcut: BrowserShortcut },
     /// Another launch of this profile hands over what it was asked to do.
     Launch(Request),
@@ -105,6 +107,8 @@ struct ClosedTab {
 
 struct BrowserWindow {
     tao_id: tao::window::WindowId,
+    /// Before the window, which would take its parts with it.
+    bar: Bar,
     window: Window,
     is_private: bool,
     chrome: ChildWebView,
@@ -199,6 +203,7 @@ impl BrowserWindow {
         let Some(chrome_rect) = self.chrome_rect() else {
             return;
         };
+        self.place_bar();
         let _ = self.chrome.set_bounds(chrome_rect);
         self.chrome.set_z_order(ZOrder::Bottom);
         for (id, area) in self.panes(prefs) {
@@ -215,8 +220,15 @@ impl BrowserWindow {
         }
     }
 
-    /// Re-cut the pages after only the overlays changed.
+    fn place_bar(&self) {
+        let size = self.window.inner_size();
+        self.bar.place((size.width, size.height), self.scale(), self.window.is_maximized(), self.covers_screen());
+        self.bar.set_overlays(&self.overlays);
+    }
+
+    /// Re-cut the bar and the pages after only the overlays changed.
     fn sync_overlays(&self, prefs: LayoutPrefs) {
+        self.bar.set_overlays(&self.overlays);
         for (id, area) in self.panes(prefs) {
             if let Some(view) = self.tabs.get(id).and_then(|t| t.view.as_ref()) {
                 self.shape_page(&view.web, area, prefs.corner);
@@ -247,7 +259,6 @@ impl BrowserWindow {
     /// Give the page or, when there is none, the browser UI keyboard focus.
     fn focus_content(&self) {
         let view = self.active_view();
-        // What is typed before the UI can listen is kept by the window, see `sketch.rs`.
         if view.is_some() || matches!(*self.ui_page.borrow(), UiPage::Ready) {
             let _ = view.unwrap_or(&self.chrome).focus();
         }
@@ -262,6 +273,7 @@ impl BrowserWindow {
     }
 
     fn emit(&self, event: &UiEvent) {
+        self.bar.take(event);
         let script = match ui::ui_event_script(event) {
             Ok(script) => script,
             Err(e) => {
@@ -606,6 +618,7 @@ impl BrowserApp {
             let look = self.appearance_of(&win.window, win.is_private);
             webview::apply_window_appearance(&win.window, look);
             win.chrome.set_theme(theme, win.is_private, look.frame_rgba());
+            win.bar.set_look(look);
             for view in win.tabs.iter().filter_map(|t| t.view.as_ref()) {
                 view.web.set_theme(theme, win.is_private, webview::PAGE_WHITE);
             }
@@ -648,6 +661,8 @@ impl BrowserApp {
         let shows_ntp = matches!(first, FirstTab::Open(None)) && !is_private;
         let wanted_picture = is_seen.then(|| self.sketch_window(&window, appearance, logical, shows_ntp)).flatten();
         timeline::mark("window");
+        // The engine has no need of this thread while it makes the page of the interface.
+        let bar = webview::Meanwhile::new(&window, self.plan_bar(window_id, &window, appearance, &first));
 
         let pictures = self.picture_loader();
         let (ipc, keys) = (self.proxy.clone(), self.proxy.clone());
@@ -656,6 +671,7 @@ impl BrowserApp {
         let chrome = ChildWebView::create_chrome(
             &window,
             &mut self.pool,
+            || bar.start(),
             appearance,
             webview::make_logical_rect(0.0, 0.0, logical.width, logical.height),
             move || {
@@ -674,6 +690,7 @@ impl BrowserApp {
             },
         )
         .map_err(|e| format!("failed to build the browser UI: {e}"))?;
+        let bar = bar.finish()?;
         self.watch_ui(window_id, &chrome);
 
         self.tao_to_win.insert(window.id(), window_id);
@@ -682,6 +699,7 @@ impl BrowserApp {
             BrowserWindow {
                 tao_id: window.id(),
                 last_maximized: window.is_maximized(),
+                bar,
                 window,
                 is_private,
                 chrome,
@@ -1143,7 +1161,11 @@ impl BrowserApp {
             }
             (B::CommandPalette, _) => self.focus_ui(window_id, &UiEvent::OpenCommandPalette),
             (B::Performance, _) => self.focus_ui(window_id, &UiEvent::OpenPerformance),
-            (B::FocusOmnibox, _) => self.focus_ui(window_id, &UiEvent::FocusOmnibox),
+            (B::FocusOmnibox, _) => {
+                if let Some(win) = self.windows.get(&window_id) {
+                    win.bar.focus_address();
+                }
+            }
             (B::FindInPage, _) => self.focus_ui(window_id, &UiEvent::OpenFindBar),
             (B::FindNext | B::FindPrevious, _) => {
                 self.emit_to(window_id, &UiEvent::FindAgain { forward: shortcut == B::FindNext });
@@ -1186,7 +1208,6 @@ impl BrowserApp {
     }
 
     fn handle_ipc(&mut self, window_id: WindowId, raw: &str, target: &Target) {
-        use IpcCommand as C;
         let cmd = match serde_json::from_str::<IpcCommand>(raw) {
             Ok(cmd) => cmd,
             Err(e) => {
@@ -1196,11 +1217,16 @@ impl BrowserApp {
             }
         };
         if self.standby.as_ref().is_some_and(|(id, _)| *id == window_id) {
-            if matches!(cmd, C::UiReady { .. }) {
+            if matches!(cmd, IpcCommand::UiReady { .. }) {
                 self.standby_ready();
             }
             return;
         }
+        self.run_command(window_id, cmd, target);
+    }
+
+    fn run_command(&mut self, window_id: WindowId, cmd: IpcCommand, target: &Target) {
+        use IpcCommand as C;
         match cmd {
             C::StartWindowDrag => {
                 if let Some(win) = self.windows.get(&window_id) {
@@ -1270,7 +1296,12 @@ impl BrowserApp {
                 self.select_tab(window_id, tab_id);
             }
             C::CloseTab { tab_id } => self.close_tab(window_id, tab_id),
-            C::SelectTab { tab_id } => self.select_tab(window_id, tab_id),
+            C::SelectTab { tab_id } => {
+                if let Some(win) = self.windows.get(&window_id) {
+                    win.bar.choice_heard(tab_id);
+                }
+                self.select_tab(window_id, tab_id);
+            }
             C::TogglePinTab { tab_id } => self.toggle_pin(window_id, tab_id),
             C::ToggleLockTab { tab_id } => self.change_strip(window_id, |tabs| {
                 if let Some(tab) = tabs.get_mut(tab_id) {
@@ -1352,11 +1383,12 @@ impl BrowserApp {
                 let event = UiEvent::AutocompleteResults { query, suggestions };
                 self.emit_to(window_id, &event);
             }
-            C::SetOverlay { mut rects } => {
+            C::SetOverlay { mut rects, open } => {
                 rects.truncate(MAX_OVERLAYS);
                 rects.retain(|r| r.w > 0 && r.h > 0);
                 let prefs = self.layout_prefs();
                 if let Some(win) = self.windows.get_mut(&window_id) {
+                    win.bar.set_open(&open);
                     if win.overlays != rects {
                         win.overlays = rects;
                         win.sync_overlays(prefs);
@@ -1366,6 +1398,16 @@ impl BrowserApp {
             C::FocusPage => {
                 if let Some(win) = self.windows.get(&window_id) {
                     win.focus_content();
+                }
+            }
+            C::FocusAddress => {
+                if let Some(win) = self.windows.get(&window_id) {
+                    win.bar.focus_address();
+                }
+            }
+            C::CarryLink { url, title, x, y, phase } => {
+                if let Some(win) = self.windows.get(&window_id) {
+                    win.bar.carry(&url, &title, (x, y), &phase);
                 }
             }
             C::ToggleSidePanel { panel } => self.toggle_side_panel(window_id, panel),
@@ -1598,6 +1640,13 @@ impl BrowserApp {
         match event {
             AppEvent::Page { tab_id, event } => self.handle_page_event(tab_id, event, target),
             AppEvent::Ipc { window_id, raw } => self.handle_ipc(window_id, &raw, target),
+            AppEvent::Bar { window_id, .. } if !self.windows.contains_key(&window_id) => {}
+            AppEvent::Bar { window_id, say } => match say {
+                Say::Do(command) => self.run_command(window_id, command, target),
+                Say::Ui(event, true) => self.focus_ui(window_id, &event),
+                Say::Ui(event, false) => self.emit_to(window_id, &event),
+                Say::Shortcut(shortcut) => self.handle_shortcut(window_id, shortcut, target),
+            },
             AppEvent::Shortcut {
                 window_id,
                 shortcut,
@@ -1619,6 +1668,10 @@ impl BrowserApp {
             WindowEvent::Focused(focused) => {
                 if let Some(win) = self.windows.get_mut(&window_id) {
                     win.is_focused = focused;
+                    // Windows gives the keyboard to the window itself.
+                    if focused && !win.bar.came_to_front() && win.active_view().is_some() {
+                        win.focus_content();
+                    }
                 }
                 self.update_power_state();
                 if focused {
@@ -1766,6 +1819,7 @@ pub fn run(config: AppConfig) -> Result<(), String> {
     }
 
     timeline::mark("alone");
+    draw::paint::warm_up();
     let prepared = prepare(&config)?;
     timeline::mark("settings");
     let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();

@@ -56,14 +56,10 @@
       root.style.setProperty('--own-light', s.own_accent[0]);
       root.style.setProperty('--own-dark', s.own_accent[1]);
     }
-    $('btn-home').hidden = !s.show_home;
     root.dataset.layout = s.tab_layout;
     root.dataset.collapsed = s.sidebar_collapsed;
     root.dataset.bookmarks = s.show_bookmarks_bar;
-    renderKeyHints();
-    relabel($('btn-sidebar'), s.sidebar_collapsed ? 'Expand sidebar' : 'Collapse sidebar');
-    if (document.activeElement !== omni || !(onPage() || typed)) showAddress(); else renderAddressIcon();
-    renderExtensionButtons();
+    renderExtensionList();
     renderWallpaper();
     if (ntpShown) renderNtpSections();
     renderNtpStats();

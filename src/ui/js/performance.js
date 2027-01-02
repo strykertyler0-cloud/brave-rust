@@ -113,9 +113,6 @@
   }
 
   function renderGaming() {
-    $('btn-gaming').hidden = !S.gaming.is_on;
-    relabel($('btn-gaming'), S.gaming.is_on ? 'Gaming mode is on' : 'Performance');
     renderPerformance();
     made.settings?.showGaming();
   }
-  $('btn-gaming').onclick = openPerformance;

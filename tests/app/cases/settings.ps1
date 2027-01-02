@@ -7,8 +7,8 @@ Set-Settings @{ theme = 'light'; accent = 'plum'; tab_layout = 'vertical'; zoom_
 $look = "(({ theme, accent, layout }) => [theme, accent, layout].join())(document.documentElement.dataset)"
 Wait-Equal 'the look changes at once' { In-Interface $look } 'light,plum,vertical'
 Open-Tab 5
-In-Interface "document.getElementById('btn-star').click(); 1" | Out-Null
-Wait-Equal 'the star makes a bookmark' { In-Interface "document.getElementById('bookmarks-bar').textContent.includes('Page 5')" } True
+Press-Bar 'star'
+Wait-Equal 'the star makes a bookmark' { Get-Marks } 'Page 5'
 1..4 | ForEach-Object { Send-Command @{ cmd = 'navigate'; input = (Site $_) }; $null = Get-Page "0\.${_}:"; Start-Sleep -Milliseconds 400 }
 Send-Command @{ cmd = 'open_builtin'; page = 'history'; section = '' }
 $visits = "[...document.querySelectorAll('#history-list .visit .text > span')].map((v) => v.textContent).join()"
@@ -20,7 +20,7 @@ Stop-Browser
 Start-Browser
 Wait-Equal 'the chosen pages open' { Get-Titles } 'Page 11,Page 12'
 Assert-Equal 'the look is the same' (In-Interface $look) 'light,plum,vertical'
-Assert-Equal 'the bookmark is there' (In-Interface "document.getElementById('bookmarks-bar').textContent.includes('Page 5')") True
+Assert-Equal 'the bookmark is there' (Get-Marks) 'Page 5'
 Send-Command @{ cmd = 'open_builtin'; page = 'history'; section = '' }
 Wait-Equal 'what was removed from history stays away' { (In-Interface $visits) -match 'Page 3' } False
 Send-Command @{ cmd = 'open_builtin'; page = 'settings'; section = 'appearance' }

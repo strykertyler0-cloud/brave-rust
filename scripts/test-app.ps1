@@ -6,7 +6,7 @@
     Nothing appears on the screen, and no profile but the ones made for the tests is touched.
     The browsers have the rights of a normal user even if this script runs as administrator:
     WebView2 takes no options from outside in a program with more.
-    Two browsers run at a time at most. When a test is over or takes too long, everything
+    Two browsers run at a time unless -AtOnce allows more. When a test is over or takes too long, everything
     it started ends with it.
 .EXAMPLE
     ./scripts/test-app.ps1 target/release/brave-rust.exe
@@ -21,7 +21,9 @@ param(
     [switch]$Visible,
     # Measure how fast it is instead, see tests/app/measure.ps1.
     [switch]$Measure,
-    [int]$SecondsEach = 180
+    [int]$SecondsEach = 180,
+    # So many browsers run side by side, as long as there is enough memory.
+    [int]$AtOnce = 2
 )
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
@@ -132,7 +134,7 @@ try {
     while ($waiting.Count -or $running) {
         # A browser with a few tabs takes about half a gigabyte.
         $free = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB
-        if ($waiting.Count -and ($running.Count -eq 0 -or ($running.Count -lt 2 -and $free -gt 3))) {
+        if ($waiting.Count -and ($running.Count -eq 0 -or ($running.Count -lt $AtOnce -and $free -gt 3))) {
             $case = $waiting.Dequeue(); $name = $case.BaseName; $log = "$work\$name.txt"
             $inner = "try { & '$($case.FullName)' -Program '$Program' -SitePort $sitePort -Folder '$work\$name' *> '$log'; exit `$LASTEXITCODE } catch { `$_ | Out-File -Append '$log'; exit 1 }"
             $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($inner))

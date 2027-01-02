@@ -32,6 +32,15 @@ impl BrowserApp {
         win.window.set_visible(false);
         win.window.set_fullscreen(None);
         win.tabs = TabStrip::default();
+        // Nothing in the bar has to keep moving.
+        win.bar.take(&UiEvent::TabsUpdated {
+            tabs: Vec::new(),
+            groups: Vec::new(),
+            splits: Vec::new(),
+            active_tab_id: None,
+            is_current_bookmarked: false,
+        });
+        win.bar.set_open(&[]);
         win.popup = None;
         win.side_panel = SidePanelKind::None;
         win.overlays.clear();

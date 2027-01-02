@@ -241,35 +241,49 @@ impl BrowserApp {
         });
     }
 
-    /// Everything a window's UI has to know to draw itself.
-    pub(super) fn full_state(&self, win: &BrowserWindow, window_id: WindowId) -> Vec<UiEvent> {
-        let init = UiEvent::InitState {
+    /// What a window with these tabs is like.
+    pub(super) fn init_event(
+        &self,
+        window_id: WindowId,
+        (window, is_private): (&Window, bool),
+        tabs: &TabStrip,
+        (side_panel, is_fullscreen): (SidePanelKind, bool),
+        engine: EngineInfo,
+    ) -> UiEvent {
+        let active = tabs.active_tab().map_or(NEWTAB_URL, |t| &t.url);
+        UiEvent::InitState {
             window_id,
-            is_private: win.is_private,
-            is_maximized: win.window.is_maximized(),
-            tabs: win.tabs.summaries(&self.shields),
-            groups: win.tabs.groups.clone(),
-            splits: win.tabs.splits.clone(),
-            active_tab_id: win.tabs.active,
-            side_panel: win.side_panel,
+            is_private,
+            is_maximized: window.is_maximized(),
+            tabs: tabs.summaries(&self.shields),
+            groups: tabs.groups.clone(),
+            splits: tabs.splits.clone(),
+            active_tab_id: tabs.active,
+            side_panel,
             stats: self.stats,
             settings: self.settings.clone(),
             site_icons: self.site_icons.known().clone(),
             restart_needed: self.restart_needed(),
             zoom_percent: self.settings.zoom_percent,
-            is_fullscreen: win.covers_screen(),
+            is_fullscreen,
             wallpaper_url: self.wallpaper_url(),
             is_portable: self.config.portable,
             data_dir: self.config.data_dir.display().to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),
-            engine: self.engine_info.get_or_init(|| win.chrome.engine_info()).clone(),
-            is_current_bookmarked: self.is_bookmarked(win.active_url()),
+            engine,
+            is_current_bookmarked: self.is_bookmarked(active),
             shortcuts: shortcuts::catalog(),
-        };
+        }
+    }
+
+    /// Everything a window's UI has to know to draw itself.
+    pub(super) fn full_state(&self, win: &BrowserWindow, window_id: WindowId) -> Vec<UiEvent> {
+        let engine = self.engine_info.get_or_init(|| win.chrome.engine_info()).clone();
+        let now = (win.side_panel, win.covers_screen());
         vec![
-            init,
+            self.init_event(window_id, (&win.window, win.is_private), &win.tabs, now, engine),
             self.ntp_event(win.is_private),
-            self.bookmarks_event(win),
+            self.bookmarks_event(win.active_url()),
             self.extensions_event(None),
             self.downloads_event(win.is_private),
         ]
@@ -281,7 +295,11 @@ impl BrowserApp {
         let Some(win) = self.windows.get(&window_id) else {
             return;
         };
-        match (ui::boot_state(&self.full_state(win, window_id)), win.boot.lock()) {
+        let mut state = self.full_state(win, window_id);
+        win.bar.take_all(&state);
+        // Where the menus go comes first.
+        state.splice(0..0, win.bar.layout_event());
+        match (ui::boot_state(&state), win.boot.lock()) {
             (Ok(state), Ok(mut boot)) => *boot = state,
             (Err(e), _) => {
                 log_error!("could not encode the UI's first state: {e}");
@@ -308,7 +326,7 @@ impl BrowserApp {
                 }
             }
             _ => {
-                for event in self.full_state(win, window_id) {
+                for event in win.bar.layout_event().into_iter().chain(self.full_state(win, window_id)) {
                     win.emit(&event);
                 }
             }
@@ -356,16 +374,16 @@ impl BrowserApp {
         self.push_tabs(window_id);
     }
 
-    fn bookmarks_event(&self, win: &BrowserWindow) -> UiEvent {
+    pub(super) fn bookmarks_event(&self, url: &str) -> UiEvent {
         UiEvent::BookmarksList {
             bookmarks: self.storage.list_bookmarks().unwrap_or_default(),
-            is_current_bookmarked: self.is_bookmarked(win.active_url()),
+            is_current_bookmarked: self.is_bookmarked(url),
         }
     }
 
     pub(super) fn push_bookmarks(&self, window_id: WindowId) {
         if let Some(win) = self.windows.get(&window_id) {
-            win.emit(&self.bookmarks_event(win));
+            win.emit(&self.bookmarks_event(win.active_url()));
         }
     }
 

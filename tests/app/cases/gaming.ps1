@@ -2,7 +2,7 @@ param($Program, $SitePort, $Folder)
 . "$PSScriptRoot\..\lib.ps1" @PSBoundParameters
 
 # Stepping aside for games: how far, what comes back afterwards, and what is shown of it.
-function Get-Asleep { [int](In-Interface "document.querySelectorAll('.tab.asleep').length") }
+function Get-Asleep { @(Get-Tabs | Where-Object { $_.State -match 'Asleep' }).Count }
 function Get-Text([string]$Id) { In-Interface "document.getElementById('$Id').textContent" }
 
 Start-Browser
@@ -12,14 +12,14 @@ Set-Settings @{ motion = 'off' }
 # A little: tabs go on.
 Set-Settings @{ game_mode = 'light' }
 Send-Command @{ cmd = 'set_gaming'; on = $true }
-Wait-Equal 'the toolbar shows gaming mode' { In-Interface "!document.getElementById('btn-gaming').hidden" } True
+Wait-Equal 'the toolbar shows gaming mode' { [bool](Get-Part 'gaming') } True
 Start-Sleep -Milliseconds 800
 Assert-Equal 'stepping aside a little leaves the tabs alone' (Get-Asleep) 0
 
 # Further, while it runs: tabs that were just used are only paused.
 Set-Settings @{ game_mode = 'usual' }
 Wait-Equal 'normally the tabs in the background sleep' { Get-Asleep } 2
-Assert-Equal 'the one on screen does not' (In-Interface "document.querySelector('.tab[aria-selected=true]').classList.contains('asleep')") False
+Assert-Equal 'the one on screen does not' (Get-Tabs | Where-Object { $_.On }).State ''
 Send-Command @{ cmd = 'set_gaming'; on = $false }
 Wait-Equal 'afterwards they are back at work' { Get-Asleep } 0
 Wait-Equal 'and really are: a page answers' { In-Site 2 'document.title' } 'Page 2'
@@ -33,7 +33,9 @@ Send-Command @{ cmd = 'select_tab'; tab_id = (Get-TabId 'Page 2') }
 Wait-Equal 'an unloaded tab comes back when it is chosen' { In-Site 2 'document.title' } 'Page 2'
 
 # At a glance.
-In-Interface "document.getElementById('btn-menu').click(); [...document.querySelectorAll('#pop-menu .item')].find((i) => i.textContent.startsWith('Performance')).click(); 1" | Out-Null
+Press-Bar 'menu'
+Wait-Equal 'the menu opens' { In-Interface "!document.getElementById('pop-menu').hidden" } True
+In-Interface "[...document.querySelectorAll('#pop-menu .item')].find((i) => i.textContent.startsWith('Performance')).click(); 1" | Out-Null
 Wait-Equal 'the performance window opens' { In-Interface "document.getElementById('pop-performance').checkVisibility()" } True
 Wait-Equal 'it measures' { (Get-Text 'perf-memory') -match '\d' } True
 Wait-Equal 'and lists tabs' { [int](In-Interface "document.querySelectorAll('#perf-list li').length") -ge 1 } True

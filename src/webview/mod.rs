@@ -10,6 +10,7 @@ pub mod read_ahead;
 mod resources;
 mod security;
 mod site_scripts;
+mod meanwhile;
 pub mod sketch;
 mod windows;
 
@@ -25,6 +26,7 @@ pub use games::{
 pub use holder::{free_engine_folder, Holder};
 pub use resources::{process_cost, CpuMeter, EngineProcess};
 pub use security::{answer_permission, is_for_calls, random_below, random_token, sha1, sha256, sha256_of_file, verify_rsa};
+pub use meanwhile::Meanwhile;
 pub use windows::{
     engine_version, hide_window_outline, match_shortcut, notify, refuse_new_window, set_shortcuts,
     show_taskbar_progress, wait_for_exit,
@@ -203,7 +205,7 @@ pub enum ZOrder {
 
 /// Style the frameless window: shadow, rounded corners, hairline border and icons.
 pub fn apply_window_polish(window: &Window, appearance: Appearance) {
-    sketch::tame_window_menu(window);
+    sketch::tame_window(window);
     windows::apply_window_polish(window);
     apply_window_appearance(window, appearance);
 }
@@ -505,9 +507,11 @@ impl ChildWebView {
 
     /// Build the Chrome UI child WebView occupying `(0, 0, w, h)` at bottom z-order.
     #[allow(clippy::too_many_arguments)]
+    /// `is_asked` is called when the engine is about to get to work on it.
     pub fn create_chrome<FIpc, FShortcut>(
         window: &Window,
         pool: &mut WebViewProfilePool,
+        is_asked: impl FnOnce(),
         appearance: Appearance,
         bounds: Rect,
         page: impl Fn() -> String + Send + Sync + 'static,
@@ -573,6 +577,7 @@ impl ChildWebView {
 
         builder = builder.with_default_context_menus(false);
 
+        is_asked();
         let webview = builder.build_as_child(window)?;
         timeline::mark("view");
         pool.capture_shared_env(&webview);

@@ -225,10 +225,8 @@ input[type="search"]::-webkit-search-cancel-button { appearance: none; width: 14
 @keyframes wait { 50% { background: var(--surface); } }
 #shop-title { padding: 0; font-size: 18px; }
 .shop-note { margin: 4px auto 16px; color: var(--muted); }
-.omnibox .add-this { flex: none; height: 24px; margin-right: 2px; padding: 0 11px; border-radius: var(--radius-sm); background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 600; }
 
 /* A waiting update */
-#btn-menu.news::after { content: ""; position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--frame); }
 .menu .item.news { color: var(--accent); font-weight: 600; }
 .menu .item.news svg { color: var(--accent); }
 

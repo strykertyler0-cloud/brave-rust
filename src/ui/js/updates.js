@@ -36,9 +36,6 @@
   function showUpdate(status) {
     const before = S.update.stage;
     S.update = status;
-    const waits = ['available', 'ready'].includes(status.stage);
-    $('btn-menu').classList.toggle('news', waits);
-    relabel($('btn-menu'), waits ? `Menu. ${updateNews().title}` : 'Menu');
     made.settings?.renderUpdate();
     if (before === status.stage || shownPages().has('settings')) return;
     if (status.stage === 'available' && load(SEEN_KEY, '') !== status.version && !S.isPrivate) {

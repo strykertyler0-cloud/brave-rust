@@ -40,7 +40,7 @@ Show 'a website in a new tab' (Middle $loads) 'ms'
 # From asking until the tab strip has been drawn anew, and the time the interface works on it.
 $switch = @'
 (async () => {
-  const ids = [...document.querySelectorAll('.tab')].map((t) => +t.dataset.id).slice(1, 9);
+  const ids = IDS;
   const inner = window.__BRAVE_EVENT__; let work = 0, seen = null;
   window.__BRAVE_EVENT__ = (e) => { const t = performance.now(); inner(e); work += performance.now() - t; if (e.event === 'tabs_updated') seen?.(); };
   const times = [];
@@ -56,7 +56,7 @@ $switch = @'
   return [times[20], times[36], work / 40].map((n) => n.toFixed(2)).join('/');
 })()
 '@
-$typical, $slow, $work = (In-Interface $switch) -split '/'
+$typical, $slow, $work = (In-Interface ($switch -creplace 'IDS', "[$(((Get-Tabs)[1..8] | ForEach-Object { $_.Key -replace '\D' }) -join ',')]")) -split '/'
 Show 'switching tabs' $typical 'ms'
 Show 'switching tabs, slowest tenth' $slow 'ms'
 Show 'work of the interface for each switch' $work 'ms'

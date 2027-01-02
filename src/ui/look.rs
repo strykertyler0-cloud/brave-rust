@@ -141,7 +141,7 @@ pub fn contrast(a: u32, b: u32) -> f64 {
 }
 
 /// White or nearly black, whichever is easier to read on `color`.
-fn on(color: u32) -> u32 {
+pub fn on(color: u32) -> u32 {
     if contrast(color, 0xffffff) >= contrast(color, 0x14141c) { 0xffffff } else { 0x14141c }
 }
 

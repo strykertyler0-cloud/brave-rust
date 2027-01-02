@@ -1,13 +1,15 @@
-//! The first moments of a window: what it shows before the engine can draw, what is typed
-//! until then, and keeping its picture for the next start.
+//! The first moments of a window: what its page shows before the engine can draw, what is
+//! pressed there until then, and keeping its picture for the next start.
 
 use std::hash::Hash;
+
+use tao::platform::windows::WindowExtWindows;
+use windows::Win32::Foundation::HWND;
 
 use super::*;
 use crate::start_picture::{self, Key};
 
-/// As many bookmarks as the bar draws.
-const BAR_LENGTH: usize = 40;
+const MOST_ICON_BYTES: usize = 4 << 20;
 
 fn number_of(what: impl Hash) -> u64 {
     // Unlike `RandomState`, the same in every run of this version.
@@ -37,27 +39,65 @@ impl BrowserApp {
         if shows_ntp {
             let key = self.start_key(window, look, scene);
             let size = window.inner_size();
-            let kept = start_picture::load(&self.config.data_dir, key.look, (size.width, size.height));
-            if kept.as_ref().is_none_or(|(old, _)| *old != key) {
-                wanted = Some(key);
-            }
-            picture = kept.map(|(old, picture)| (picture, old.bookmarks == key.bookmarks));
+            picture = start_picture::load(&self.config.data_dir, key, (size.width, size.height));
+            wanted = picture.is_none().then_some(key);
         }
-        let tabs_height = if prefs.vertical_tabs { 0.0 } else { f64::from(TOP_TABS_HEIGHT) };
-        let toolbar = tabs_height + f64::from(TOOLBAR_HEIGHT);
-        let bar = prefs.bookmarks_bar.then(|| (toolbar, f64::from(BOOKMARKS_BAR_HEIGHT)));
         match picture {
-            Some((picture, is_same)) => {
-                webview::sketch::begin_picture(window, look, picture, bar.filter(|_| !is_same));
-            }
+            Some(picture) => webview::sketch::begin_picture(window, picture),
             None => {
                 let accent = self.settings.accent_rgb(true);
                 let scene = scene.map(|s| crate::scenery::outline(s, accent));
                 let corner = if window.is_maximized() { 0.0 } else { prefs.corner };
-                webview::sketch::begin(window, look, tabs_height, page, scene, corner);
+                webview::sketch::begin(window, look, page, scene, corner);
             }
         }
         wanted
+    }
+
+    /// The bar is the first thing that can be used. It starts with the tab that the window
+    /// is going to have. This says how to make it, for a moment in which there is time.
+    pub(super) fn plan_bar(
+        &self,
+        window_id: WindowId,
+        window: &Window,
+        look: Appearance,
+        first: &FirstTab,
+    ) -> impl FnOnce() -> Result<Bar, String> + 'static {
+        let (icons, proxy) = (self.icons.clone(), self.proxy.clone());
+        let load = move |address: &str| -> Option<Arc<[u8]>> {
+            if address.starts_with("data:") {
+                return Some(config::decode_base64_image(address, MOST_ICON_BYTES).ok()?.into());
+            }
+            Some(icons.load(address)?.1)
+        };
+        let say = move |say| {
+            let _ = proxy.send_event(AppEvent::Bar { window_id, say });
+        };
+        let root = HWND(window.hwnd() as *mut std::ffi::c_void);
+        let mut tabs = TabStrip::default();
+        if let FirstTab::Open(None) = first {
+            let id = TabId(self.next_tab_id);
+            tabs.insert(TabState::new(id, NEWTAB_URL.to_string(), String::new()), 0);
+            tabs.activate(id);
+        }
+        let is_private = look.is_private;
+        let about = (SidePanelKind::None, false);
+        let events = [
+            self.init_event(window_id, (window, is_private), &tabs, about, EngineInfo::default()),
+            self.bookmarks_event(NEWTAB_URL),
+            self.extensions_event(None),
+            self.downloads_event(is_private),
+        ];
+        let (size, scale, is_maximized) = (window.inner_size(), window.scale_factor().max(0.5), window.is_maximized());
+        let settings = self.settings.clone();
+        move || {
+            let bar = Bar::new(root, look, &settings, is_private, Rc::new(load), say)
+                .map_err(|e| format!("failed to draw the browser: {e}"))?;
+            bar.take_all(&events);
+            bar.place((size.width, size.height), scale, is_maximized, false);
+            timeline::mark("bar");
+            Ok(bar)
+        }
     }
 
     fn start_key(&self, window: &Window, look: Appearance, scene: Option<&str>) -> Key {
@@ -66,23 +106,15 @@ impl BrowserApp {
             let file = std::fs::metadata(self.config.wallpaper_path(name)).ok()?;
             Some((file.len(), file.modified().ok()?))
         });
-        let bookmarks = self.storage.list_bookmarks().unwrap_or_default();
-        let first: Vec<_> = bookmarks.iter().rev().take(BAR_LENGTH).collect();
-        let named: Vec<_> = first.iter().map(|b| (b.id, &b.title, &b.url)).collect();
-        let icons = |urls: &mut dyn Iterator<Item = &String>| -> Vec<_> {
-            urls.map(|url| self.site_icons.shown_for(url)).collect()
-        };
-        let mut links = self.settings.ntp.links.iter().flatten().map(|l| &l.url);
-        Key {
-            look: number_of((
-                env!("CARGO_PKG_VERSION"),
-                settings,
-                (window.scale_factor().to_bits(), window.is_maximized()),
-                (look.dark, scene, own_picture),
-                icons(&mut links),
-            )),
-            bookmarks: number_of((named, icons(&mut first.iter().map(|b| &b.url)))),
-        }
+        let links = self.settings.ntp.links.iter().flatten();
+        let icons: Vec<_> = links.map(|l| self.site_icons.shown_for(&l.url)).collect();
+        number_of((
+            env!("CARGO_PKG_VERSION"),
+            settings,
+            (window.scale_factor().to_bits(), window.is_maximized()),
+            (look.dark, scene, own_picture),
+            icons,
+        ))
     }
 
     /// The page stands still without the parts that change: take its picture.
@@ -112,23 +144,18 @@ impl BrowserApp {
         }
     }
 
-    /// Hand the keyboard to the page, and what was typed and pressed before it could listen.
+    /// Hand the keyboard to the page, and what was pressed before it could listen.
     pub(super) fn hand_over(&self, window_id: WindowId) {
         let Some(win) = self.windows.get(&window_id) else {
             return;
         };
-        if win.active_view().is_none() && win.is_focused {
+        if win.active_view().is_none() && win.is_focused && !win.bar.is_typing() {
             let _ = win.chrome.focus();
         }
-        let Some(early) = webview::sketch::take_early(&win.window) else {
-            return;
-        };
-        if webview::is_newtab_url(win.active_url()) {
-            win.emit(&UiEvent::EarlyInput {
-                text: early.text,
-                is_sent: early.is_sent,
-                press: early.press,
-            });
+        if let Some((x, y)) = webview::sketch::take_press(&win.window) {
+            if webview::is_newtab_url(win.active_url()) {
+                win.emit(&UiEvent::EarlyPress { x, y });
+            }
         }
     }
 }

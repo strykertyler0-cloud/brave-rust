@@ -7,7 +7,7 @@
     if (key === askedFor && !again) return;
     askedFor = key;
     if (isWeb(tab?.url)) send('list_page_logins');
-    else { S.pageLogins = []; $('btn-passwords').hidden = true; }
+    else S.pageLogins = [];
   }
 
   function fillLogins(logins) {
@@ -45,13 +45,13 @@
     if (e.suggestion) offerNew(e.suggestion); else fillLogins(e.logins);
     openPop('logins');
   }
-  $('btn-passwords').onclick = () => {
+  function openLogins() {
     loginField = null;
     if (!pops.logins.hidden) { closePop('logins'); return; }
     fillLogins(S.pageLogins);
     openPop('logins');
     $('logins-list').querySelector('button')?.focus({ preventScroll: true });
-  };
+  }
   $('logins-manage').onmousedown = (e) => { e.preventDefault(); openBuiltin('passwords'); };
   $('logins-manage').onclick = () => openBuiltin('passwords');
 

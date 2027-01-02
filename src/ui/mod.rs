@@ -2,7 +2,7 @@
 //! self-contained HTML page, plus the events that drive it.
 
 pub mod look;
-mod motion;
+pub mod motion;
 
 use crate::types::{AppSettings, UiEvent};
 
@@ -106,6 +106,14 @@ pub fn icon(name: &str) -> Option<(&'static str, Option<f32>)> {
         _ => Some(value(r#"stroke-width=""#).and_then(|w| w.parse().ok()).unwrap_or(1.7)),
     };
     Some((value(r#" d=""#)?, line))
+}
+
+/// Every icon by its name, as the whole `<symbol …>…</symbol>`.
+pub fn symbols() -> impl Iterator<Item = (&'static str, &'static str)> {
+    CHROME_HTML.split("<symbol id=\"").skip(1).filter_map(|rest| {
+        let (name, rest) = rest.split_once('"')?;
+        Some((name, rest.split_once("</symbol>")?.0))
+    })
 }
 
 /// The outline of the logo and what is dark in it, for a picture 100 units wide and high.

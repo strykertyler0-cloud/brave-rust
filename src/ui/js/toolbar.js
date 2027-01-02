@@ -1,21 +1,11 @@
-  // ---------------------------------------------------------------- toolbar
+  // ---------------------------------------------------------------- what the buttons of the bar open
 
-  $('btn-sidebar').onclick = () => pushSettings({ sidebar_collapsed: !S.settings.sidebar_collapsed });
-  $('btn-back').onclick = () => send('go_back');
-  $('btn-forward').onclick = () => send('go_forward');
-  $('btn-home').onclick = (e) => follow(NEWTAB, e);
-  $('btn-home').onauxclick = (e) => { if (e.button === 1) follow(NEWTAB, e); };
-  $('btn-reload').onclick = () => send(activeTab()?.is_loading ? 'stop_loading' : 'reload');
-  $('btn-star').onclick = () => send('toggle_current_bookmark');
-  $('btn-shields').onclick = () => { if (pops.shields.hidden) openBlocked(false); togglePop('shields'); };
-  $('btn-zoom').onclick = () => togglePop('zoom');
-  $('btn-tab-search').onclick = () => togglePanel('tabs');
-  $('btn-menu').onclick = () => {
+  function openMenu() {
     if (!pops.menu.hidden) { closePop('menu'); return; }
     buildMenu('menu', mainMenu());
     openPop('menu');
     pops.menu.querySelector('button').focus({ preventScroll: true });
-  };
+  }
 
   function mainMenu() {
     const page = onPage();
@@ -65,34 +55,9 @@
     ];
   }
 
-  /** The star nods when it is pressed, not when another page comes up. */
-  let starredTab = null;
-  function renderToolbar() {
+  /** What belongs to the page that is shown, apart from the bar. */
+  function renderPage() {
     const tab = activeTab();
-    const page = onPage();
-    $('btn-back').disabled = !tab?.can_go_back;
-    $('btn-forward').disabled = !tab?.can_go_forward;
-    const loading = !!tab?.is_loading;
-    const reloadIcon = loading ? '#i-close' : '#i-reload';
-    if ($('reload-icon').getAttribute('href') !== reloadIcon) {
-      $('reload-icon').setAttribute('href', reloadIcon);
-      arrive($('btn-reload').firstElementChild, { opacity: 0.3, transform: 'rotate(-90deg) scale(0.7)' });
-    }
-    relabel($('btn-reload'), loading ? 'Stop loading' : 'Reload');
-    $('btn-reload').disabled = !page;
-    $('btn-home').hidden = !S.settings.show_home;
-    $('progress').classList.toggle('on', loading);
-
-    const insecure = page && tab.url.startsWith('http:');
-    $('omnibox-wrap').title = insecure ? 'Not secure: others on the network can read this page' : '';
-
-    $('btn-star').hidden = !page || S.isPrivate;
-    if (S.bookmarked && $('btn-star').getAttribute('aria-pressed') === 'false' && starredTab === tab?.id) nod($('btn-star').firstElementChild);
-    starredTab = tab?.id;
-    $('btn-star').setAttribute('aria-pressed', S.bookmarked);
-    relabel($('btn-star'), S.bookmarked ? 'Remove bookmark' : 'Bookmark this page');
-
-    if (document.activeElement !== omni) showAddress(); else renderAddressIcon();
     renderShields();
     askPageLogins(tab);
     document.title = tab ? `${tab.title} – Brave Rust` : 'Brave Rust';
@@ -103,12 +68,6 @@
     const web = isWeb(tab?.url);
     const on = web && tab.shields_enabled;
     const here = tab?.shields_blocked || 0;
-    $('btn-shields').hidden = !web;
-    $('btn-shields').classList.toggle('off', !on);
-    $('btn-shields').title = on ? `Shields: ${number(here)} blocked on this page` : 'Shields are off for this site';
-    if ($('shields-count').hidden && on && here) requestAnimationFrame(() => arrive($('shields-count')));
-    $('shields-count').hidden = !on || !here;
-    setText($('shields-count'), here > 999 ? '999+' : String(here));
     if (!web) { closePop('shields'); return; }
     const { level, default_level: usual, rule } = S.shields;
     setText($('shields-site'), S.shields.domain || hostOf(tab.url));
@@ -233,8 +192,6 @@
 
   function renderZoom() {
     const label = `${S.zoom}%`;
-    $('btn-zoom').hidden = S.zoom === 100 && pops.zoom.hidden;
-    setText($('btn-zoom'), label);
     setText($('zoom-value'), label);
     if (built.has('settings')) setText($('set-zoom'), label);
     const inMenu = document.getElementById('menu-zoom-value');
@@ -244,7 +201,7 @@
   $('zoom-in').onclick = () => send('set_zoom', { delta: 10 });
   $('zoom-reset').onclick = () => { send('set_zoom', { delta: 0 }); closePop('zoom'); };
 
-  // ---------------------------------------------------------------- pick lists (address bar, palette)
+  // ---------------------------------------------------------------- pick lists (search box, palette)
 
   /** A list driven from a text field: arrows move, Enter picks. */
   function pickList(list, box) {
@@ -289,65 +246,12 @@
       || /^[^\s/?#@]+\.[a-z]{2,}(:\d+)?([/?#]|$)/i.test(text);
   }
 
-  // ---------------------------------------------------------------- address bar
+  // ---------------------------------------------------------------- search box of the new tab page
 
-  const omni = $('omnibox');
+  const field = $('ntp-input');
   const suggestions = pickList($('suggest-list'), () => field);
-  /** The box the suggestions are for: the address bar or the one on the new tab page. */
-  let field = omni;
-  const fieldBox = () => (field === omni ? $('omnibox-wrap') : $('ntp-form'));
   let typed = '';
   let deleting = false;
-
-  /** What the address bar will do: search with an engine, open an address, or show a page. */
-  function renderAddressIcon() {
-    const url = activeTab()?.url;
-    const isTyping = document.activeElement === omni && typed.trim() !== '';
-    const insecure = !isTyping && onPage() && url.startsWith('http:');
-    const searches = isTyping ? !looksLikeAddress(typed) : isNewTab(url);
-    const icon = searches ? engineIcon() : isTyping ? 'i-globe'
-      : insecure ? 'i-warning' : onPage() ? 'i-lock' : PAGE_ICONS[pageOf(url)] || 'i-warning';
-    $('omnibox-icon-use').setAttribute('href', `#${icon}`);
-    $('omnibox-icon').classList.toggle('insecure', insecure);
-    $('omnibox-icon').disabled = !searches;
-  }
-  // Clicking it must not end the typing.
-  $('omnibox-icon').onmousedown = (e) => e.preventDefault();
-  $('omnibox-icon').onclick = () => {
-    const text = typed;
-    engineMenu($('omnibox-icon'), () => {
-      omni.focus();
-      if (text) omni.value = typed = text;
-      renderAddressIcon();
-    });
-  };
-
-  function showAddress() {
-    renderAddressIcon();
-    let url = activeTab()?.url;
-    const display = $('omnibox-display');
-    if (isNewTab(url)) {
-      omni.value = '';
-      omni.placeholder = `Search ${engineName()} or enter an address`;
-      display.replaceChildren(omni.placeholder);
-      return;
-    }
-    if (isInsecure(url)) url = url.slice(INSECURE.length);
-    // A window that a page has opened shows no address before its site is there.
-    if (url === 'about:blank' && activeTab().is_loading) url = '';
-    omni.value = url;
-    const u = pageOf(url) ? null : parseUrl(url);
-    if (!u || !u.host) { display.replaceChildren(h('b', null, url)); return; }
-    const rest = url.slice(url.indexOf(u.host) + u.host.length).replace(/^\/$/, '');
-    let tail = rest;
-    try { tail = decodeURI(rest); } catch { /* keep it encoded */ }
-    // Spaces and invisible characters could push the site out of sight or turn it around.
-    tail = tail.replace(/[\p{C}\p{Z}]/gu, encodeURIComponent);
-    // The end of a long name says whose site it is.
-    const host = u.host.replace(/^www\./, '');
-    const name = host.length > MAX_HOST ? `…${host.slice(1 - MAX_HOST)}` : host;
-    display.replaceChildren(h('b', null, name), h('span', null, tail));
-  }
 
   function showSuggestions(query, found) {
     const go = (input) => (e) => {
@@ -403,12 +307,10 @@
   }
 
   /** Typing, the arrow keys, Enter and Escape in a box with suggestions. */
-  function searchBox(input, { typing, done }) {
-    input.addEventListener('focus', () => { if (field !== input) typed = ''; field = input; });
+  function searchBox(input, done) {
     input.addEventListener('input', (e) => {
       typed = input.value;
       deleting = (e.inputType || '').startsWith('delete');
-      typing();
       if (!typed.trim()) { closePop('suggest'); return; }
       if (!onPage()) warmUp();
       send('autocomplete_query', { query: typed });
@@ -429,47 +331,16 @@
           if (e.altKey) send('new_tab', { url: text });
           else send('navigate', { input: text });
         }
-        done(false);
+        done();
       } else if (e.key === 'Escape') {
         e.preventDefault();
-        if (open) { closePop('suggest'); input.value = typed; } else done(true);
+        if (open) { closePop('suggest'); input.value = typed; } else done();
       }
     });
   }
-  searchBox(omni, {
-    typing: renderAddressIcon,
-    done: (isGivenUp) => { omni.blur(); if (isGivenUp) send('focus_page'); },
-  });
-
-  omni.addEventListener('focus', () => {
-    closePop('palette');
-    if (!typed && !isNewTab(activeTab()?.url) && !isInsecure(activeTab()?.url)) omni.value = activeTab().url;
-    requestAnimationFrame(() => { if (document.activeElement === omni && !typed) omni.select(); });
-  });
-  /** There is no blur event when the page has the keyboard already. */
-  function leaveAddress() {
-    omni.blur();
-    typed = '';
-    closePop('suggest');
-    showAddress();
-  }
-  omni.addEventListener('focus', () => { pageIsAhead = false; });
-  omni.addEventListener('blur', () => {
-    closePop('suggest');
-    // Another window came to the front: what was typed is still there afterwards.
-    if (document.activeElement === omni) return;
-    typed = '';
-    showAddress();
-  });
-  searchBox($('ntp-input'), { typing: () => {}, done: () => { $('ntp-input').value = ''; } });
-  $('ntp-input').addEventListener('blur', () => { if (field === $('ntp-input')) closePop('suggest'); });
-
-  function focusAddress() {
-    // In full screen the toolbar is out of sight; the palette takes addresses too.
-    if (S.fullscreen && onPage()) { openPalette(); return; }
-    omni.focus();
-    omni.select();
-  }
+  const leaveSearch = () => { field.value = typed = ''; closePop('suggest'); };
+  searchBox(field, leaveSearch);
+  field.addEventListener('blur', () => closePop('suggest'));
 
   // ---------------------------------------------------------------- command palette
 

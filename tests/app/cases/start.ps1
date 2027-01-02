@@ -2,26 +2,21 @@ param($Program, $SitePort, $Folder)
 . "$PSScriptRoot\..\lib.ps1" @PSBoundParameters
 
 # Opening the browser, the cursor in the address bar, and links from other programs.
-$focus = "document.activeElement.id"
-$typed = "document.getElementById('omnibox').value"
-function Add-Text([string]$Text) { Invoke-DevTools (Get-Page 'chrome-ui') 'Input.insertText' @{ text = $Text } | Out-Null }
 
 Start-Browser
-Wait-Equal 'the cursor is in the address bar at the start' { In-Interface $focus } 'omnibox'
+Wait-Equal 'the cursor is in the address bar at the start' { Test-Typing } True
 Add-Text 'rust'
-Assert-Equal 'typing goes there' (In-Interface $typed) 'rust'
+Wait-Equal 'typing goes there' { Get-Address } 'rust'
 Send-Command @{ cmd = 'navigate'; input = (Site 1) }
-Wait-Equal 'an address opens' { In-Interface $focus; Get-Titles } ' Page 1'
+Wait-Equal 'an address opens' { Test-Typing; Get-Titles } 'False Page 1'
 Send-Command @{ cmd = 'new_tab' }
-Wait-Equal 'the cursor is there in a new tab' { In-Interface $focus } 'omnibox'
-Assert-Equal 'which is empty' (In-Interface $typed) ''
-# On a slow computer the page can have the keyboard before the interface knows that it is there.
+Wait-Equal 'the cursor is there in a new tab' { Test-Typing } True
+Assert-Equal 'which is empty' (Get-Address) ''
 Add-Text 'rust'
-In-Interface "(() => { const inner = window.__BRAVE_EVENT__; window.__BRAVE_EVENT__ = (e) => { if (e.event !== 'page_focused') inner(e); }; inner({ event: 'page_focused' }); return 1; })()" | Out-Null
 Send-Command @{ cmd = 'navigate'; input = (Site 2) }
-Wait-Equal 'the address bar follows a page that was quick' { In-Interface $focus; In-Interface "$typed.includes('127.0.0.2')" } ' True'
+Wait-Equal 'the address bar follows a page that was quick' { Test-Typing; Get-Address } "False $(Site 2)"
 Send-Command @{ cmd = 'new_tab' }
-Wait-Equal 'and is ready again after it' { In-Interface $focus; In-Interface $typed } 'omnibox '
+Wait-Equal 'and is ready again after it' { Test-Typing; Get-Address } 'True '
 Send-Command @{ cmd = 'close_tab'; tab_id = (Get-TabId 'Page 2') }
 Wait-Equal 'and the page can be closed behind it' { Get-Titles } 'Page 1,New tab'
 

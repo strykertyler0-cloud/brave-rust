@@ -37,6 +37,7 @@ impl BrowserApp {
         win.popup = None;
         win.overlays.clear();
         win.sync_overlays(prefs);
+        win.bar.set_open(&[]);
         win.ui_page.replace(UiPage::Loading(Vec::new()));
         win.chrome.reload_chrome();
     }

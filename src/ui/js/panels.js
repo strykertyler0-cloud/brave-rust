@@ -2,8 +2,6 @@
 
   const PANELS = { tabs: 'Tabs', bookmarks: 'Bookmarks' };
   const togglePanel = (panel) => send('toggle_side_panel', { panel });
-  for (const btn of all('.foot [data-panel]')) btn.onclick = () => togglePanel(btn.dataset.panel);
-  for (const btn of all('.foot [data-page]')) btn.onclick = () => openBuiltin(btn.dataset.page);
   $('btn-panel-close').onclick = () => { if (S.panel !== 'none') togglePanel(S.panel); };
 
   function renderPanel() {
@@ -12,8 +10,6 @@
       $('panel').hidden = !open;
       document.body.classList.toggle('panel-open', open);
     });
-    for (const btn of all('.foot [data-panel]')) btn.setAttribute('aria-pressed', btn.dataset.panel === S.panel);
-    $('btn-tab-search').setAttribute('aria-pressed', S.panel === 'tabs');
     for (const view of all('.view')) view.hidden = view.dataset.view !== S.panel;
     renderPanes();
     placeSticky();
@@ -26,49 +22,14 @@
 
   const within = (r, ev) => ev.clientX >= r.left && ev.clientX < r.right && ev.clientY >= r.top && ev.clientY < r.bottom;
 
-  /** What a link would do if it were let go here: open between two tabs, in one, or in the
-      page below the pointer. */
-  function goalAt(ev) {
-    if (within($('tabbar').getBoundingClientRect(), ev)) {
-      const order = all('.tabs .tab');
-      const column = root.dataset.layout === 'vertical';
-      const under = order.find((el) => !el.hidden && within(el.getBoundingClientRect(), ev));
-      // Between two of them there is a gap.
-      const next = !under && order.find((el) => {
-        const r = el.getBoundingClientRect();
-        return !el.hidden && (column ? r.top > ev.clientY : r.left > ev.clientX);
-      });
-      if (next) return { index: order.indexOf(next), by: next, after: false };
-      if (!under) return { index: order.length, by: order.findLast((el) => !el.hidden), after: true };
-      const r = under.getBoundingClientRect();
-      const at = column ? (ev.clientY - r.top) / r.height : (ev.clientX - r.left) / r.width;
-      if (at > 0.28 && at < 0.72) return { tab: Number(under.dataset.id), into: under };
-      return { index: order.indexOf(under) + (at > 0.5 ? 1 : 0), by: under, after: at > 0.5 };
-    }
-    const id = inPage(ev) && shownIds().find((shown) => within(pageRect(shown), ev));
-    return id ? { tab: id } : null;
-  }
-
-  function showGoal(goal) {
-    for (const el of all('.tab.lands')) el.classList.toggle('lands', el === goal?.into);
-    goal?.into?.classList.add('lands');
-    const mark = $('landing');
-    mark.hidden = !goal?.by;
-    if (!goal?.by) return;
-    const r = goal.by.getBoundingClientRect();
-    const column = root.dataset.layout === 'vertical' && getComputedStyle(goal.by.parentElement).display !== 'grid';
-    const [left, top, width, height] = column
-      ? [r.left + 6, (goal.after ? r.bottom : r.top) - 1, r.width - 12, 3]
-      : [(goal.after ? r.right : r.left) - 1, r.top + 4, 3, r.height - 8];
-    Object.assign(mark.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
-  }
-
-  /** Drag a link, like a bookmark, to where it should open. Within `area` it changes places
-      with the others there, if there is a `commit` for that. */
+  /** Drag a link, like a bookmark, to a tab, between two of them or onto a page, to open it
+      there. The program shows where that is. Within `area` it changes places with the others
+      there, if there is a `commit` for that. */
   function carry(e, el, { url, title, area, commit }) {
     if (e.button !== 0 || !isWeb(url)) return;
-    let goal = null;
+    let isAway = false;
     let moved = false;
+    const tell = (ev, phase) => send('carry_link', { url, title: title || '', x: ev.clientX, y: ev.clientY, phase });
     let quietUntil = 0;
     const home = el.nextSibling;
     const others = () => [...el.parentElement.children].filter((o) => !o.classList.contains('add'));
@@ -91,9 +52,7 @@
     };
     trackDrag(e, {
       begin: () => {
-        drag = 'link';
         el.classList.add('carried');
-        pops.carry.replaceChildren(siteIcon(url), h('span', null, title || shortUrl(url)));
         // Letting go would count as a click on the link.
         addEventListener('pointerup', () => {
           const swallow = (c) => { c.stopImmediatePropagation(); c.preventDefault(); };
@@ -103,23 +62,22 @@
       },
       move: (ev) => {
         const isHome = commit && within(area.getBoundingClientRect(), ev);
-        goal = isHome ? null : goalAt(ev);
-        showGoal(goal);
-        if (isHome) { closePop('carry'); changePlaces(ev); return; }
+        if (isHome) {
+          if (isAway) tell(ev, 'away');
+          isAway = false;
+          changePlaces(ev);
+          return;
+        }
         if (moved) moveTo(home);
-        pops.carry.hidden = false;
-        putAt(pops.carry, ev.clientX + 12, ev.clientY + 8);
+        isAway = true;
+        tell(ev, 'over');
       },
       end: (ev, isDrag) => {
         if (!isDrag) return;
         el.classList.remove('carried');
-        closePop('carry');
-        showGoal(null);
-        drag = null;
-        renderTabs();
-        if (ev.type === 'pointercancel') { if (moved) moveTo(home); return; }
-        if (goal?.tab) send('open_in_tab', { tab_id: goal.tab, url });
-        else if (goal) send('new_tab', { url, index: goal.index });
+        const isGivenUp = ev.type === 'pointercancel';
+        if (isAway) tell(ev, isGivenUp ? 'away' : 'drop');
+        else if (moved && isGivenUp) moveTo(home);
         else if (moved) commit();
       },
     });
@@ -153,23 +111,6 @@
   $('bookmarks-filter').addEventListener('input', renderBookmarks);
 
   const bookmarkKey = (b) => `${b.id} ${b.url} ${b.title}`;
-  $('bookmarks-bar-all').onclick = () => togglePanel('bookmarks');
-  function renderBookmarksBar() {
-    // Oldest first, so a new bookmark does not move the ones you are used to.
-    $('bookmarks-bar-empty').hidden = S.bookmarks.length > 0;
-    renderList($('bookmarks-bar-list'), S.bookmarks.slice().reverse().slice(0, 40), bookmarkKey,
-      (b) => {
-        const el = h('button', { type: 'button', title: b.url, 'data-id': b.id, ...linkEvents(b.url) }, keptIcon(b.url), h('span', null, b.title));
-        el.addEventListener('pointerdown', (e) => carry(e, el, {
-          url: b.url,
-          title: b.title,
-          area: $('bookmarks-bar'),
-          commit: S.isPrivate ? null : () => send('move_bookmark', { id: b.id, after: Number(el.previousElementSibling?.dataset.id) || null }),
-        }));
-        return el;
-      }, { enter: [-16, 0] });
-  }
-
   /** For the middle of a sentence: `5 minutes ago`, `today at 14:05`. */
   function whenShort(seconds) {
     const date = new Date(seconds * 1000);

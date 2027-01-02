@@ -6,9 +6,8 @@ function Get-Engine { Get-CimInstance Win32_Process -Filter "Name='msedgewebview
 Start-Browser
 Set-Settings @{ startup_mode = 'restore' }
 Open-Tab 2; Open-Tab 3
-$kept = "document.getElementById('bookmarks-bar').textContent.includes('Page 3')"
-In-Interface "document.getElementById('btn-star').click(); 1" | Out-Null
-Wait-Equal 'a bookmark is made' { In-Interface $kept } True
+Press-Bar 'star'
+Wait-Equal 'a bookmark is made' { Get-Marks } 'Page 3'
 
 # The answer never comes, because what would give it is gone.
 $page = Get-Page 'chrome-ui'
@@ -34,7 +33,7 @@ $bytes = [IO.File]::ReadAllBytes($db)
 for ($i = 100; $i -lt $bytes.Length; $i++) { $bytes[$i] = 0x5A }
 [IO.File]::WriteAllBytes($db, $bytes)
 Start-Browser
-Wait-Equal 'a damaged database is mended from the safety copy' { In-Interface $kept } True
+Wait-Equal 'a damaged database is mended from the safety copy' { Get-Marks } 'Page 3'
 Wait-Equal 'and the user hears about it' { (In-Interface "document.getElementById('pop-toast').textContent") -match 'safety copy' } True
 Assert-Equal 'the damaged file is kept' (Test-Path "$db.damaged") True
 Stop-Browser
@@ -58,6 +57,6 @@ Find-Browser -Not $failing.Id
 $null = Get-Page 'chrome-ui' 30
 Assert-Equal 'after two failed starts the version before is back' (Get-Sum $Exe) $wanted
 Wait-Equal 'and nothing is left over' { @(Get-ChildItem $Folder -Filter 'brave-rust.*' | ForEach-Object { $_.Name }) -join ' ' } 'brave-rust.exe' 20
-Wait-Equal 'with everything in it' { In-Interface $kept } True
+Wait-Equal 'with everything in it' { Get-Marks } 'Page 3'
 Stop-Browser
 Complete-Test

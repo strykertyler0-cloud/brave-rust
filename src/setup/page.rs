@@ -3,8 +3,8 @@
 
 use windows_core::Result;
 
-use super::access::{Node, Role};
-use super::paint::{area, solid, Area, Color, Painter, Shape, Style, Text};
+use crate::draw::access::{Node, Role};
+use crate::draw::paint::{area, solid, Area, Color, Painter, Shape, Style, Text};
 use super::{Options, Step, VERSION};
 use crate::ui;
 
@@ -81,6 +81,17 @@ pub enum Act {
     GetEngine,
     Minimize,
     Close,
+}
+
+impl Act {
+    const ALL: [Self; 11] = [
+        Self::Begin, Self::Leave, Self::Desktop, Self::Default, Self::Data, Self::Where, Self::MakeDefault,
+        Self::Open, Self::GetEngine, Self::Minimize, Self::Close,
+    ];
+
+    pub fn known_as(id: i32) -> Option<Self> {
+        Self::ALL.into_iter().find(|act| *act as i32 == id)
+    }
 }
 
 /// What the window has to do.
@@ -909,26 +920,27 @@ impl Page {
             if let What::Text(text, words) = &piece.what {
                 let area = area(piece.at.0, piece.at.1, text.w, text.h);
                 let role = if out.is_empty() { Role::Heading } else { Role::Text };
-                out.push(Node { id: 100 + out.len() as i32, act: None, role, name: words.clone(), area, has_focus: false });
+                out.push(Node { id: 100 + out.len() as i32, role, name: words.clone(), area, ..Node::default() });
             }
         }
         out.retain(|n| !n.name.is_empty());
         if let Some(Notes { area, text, .. }) = &self.notes {
             let name = text.clone();
-            out.push(Node { id: 200, act: None, role: Role::Text, name, area: *area, has_focus: false });
+            out.push(Node { id: 200, role: Role::Text, name, area: *area, ..Node::default() });
         }
         if self.view == View::Work {
             let role = Role::Progress(self.share.to * 100.0);
             let (name, area) = (self.words().0, self.track());
-            out.push(Node { id: 201, act: None, role, name, area, has_focus: false });
+            out.push(Node { id: 201, role, name, area, ..Node::default() });
         }
         out.extend(self.controls.iter().map(|c| Node {
             id: c.act as i32,
-            act: Some(c.act),
+            key: Some(format!("{:?}", c.act)),
             role: if c.kind == Kind::Check { Role::Check(self.is_on(c.act)) } else { Role::Button },
             name: c.label.clone(),
             area: c.area,
             has_focus: Some(c.act) == self.focus,
+            ..Node::default()
         }));
         out
     }
@@ -1392,7 +1404,7 @@ mod tests {
             let nodes: Vec<Node> = case.page.nodes();
             assert!(nodes.iter().filter(|n| n.role == Role::Heading).count() == 1, "{name}: no headline");
             for n in &nodes {
-                let is_window_button = matches!(n.act, Some(Act::Close | Act::Minimize));
+                let is_window_button = matches!(n.key.as_deref(), Some("Close" | "Minimize"));
                 let room = if is_window_button || n.id == 200 { area(STAGE, 0.0, WIDTH - STAGE, HEIGHT) } else { page };
                 let is_inside = n.area.x >= room.x
                     && n.area.y >= room.y

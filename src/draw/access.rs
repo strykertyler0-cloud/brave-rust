@@ -1,5 +1,5 @@
-//! Tells screen readers and other helpers what the installer's window shows. A window that
-//! draws everything itself would be an empty one to them.
+//! Tells screen readers and other helpers what a window shows that draws everything itself.
+//! It would be an empty one to them.
 
 // Windows names its constants like this, and they are matched below.
 #![allow(non_upper_case_globals)]
@@ -10,14 +10,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
-use windows::Win32::System::Com::SAFEARRAY;
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER, SAFEARRAY};
 use windows::Win32::System::Ole::{SafeArrayCreateVector, SafeArrayPutElement};
 use windows::Win32::System::Variant::{VARIANT, VT_I4};
 use windows::Win32::UI::Accessibility::{
-    IInvokeProvider, IInvokeProvider_Impl, IRangeValueProvider, IRangeValueProvider_Impl,
+    IAccPropServices, IInvokeProvider, IInvokeProvider_Impl, IRangeValueProvider, IRangeValueProvider_Impl,
     IRawElementProviderFragment, IRawElementProviderFragmentRoot,
     IRawElementProviderFragmentRoot_Impl, IRawElementProviderFragment_Impl,
-    IRawElementProviderSimple, IRawElementProviderSimple_Impl, IToggleProvider, IToggleProvider_Impl,
+    IRawElementProviderSimple, IRawElementProviderSimple_Impl, ISelectionItemProvider,
+    ISelectionItemProvider_Impl, IToggleProvider, IToggleProvider_Impl, IValueProvider, IValueProvider_Impl,
     NavigateDirection, NavigateDirection_FirstChild, NavigateDirection_LastChild,
     NavigateDirection_NextSibling, NavigateDirection_Parent, NavigateDirection_PreviousSibling,
     NotificationKind, NotificationKind_ActionCompleted, NotificationProcessing,
@@ -25,41 +26,57 @@ use windows::Win32::UI::Accessibility::{
     StructureChangeType, StructureChangeType_ChildrenInvalidated, ToggleState, ToggleState_Off,
     ToggleState_On, UIA_AutomationFocusChangedEventId, UIA_AutomationIdPropertyId,
     UIA_ButtonControlTypeId, UIA_CheckBoxControlTypeId, UIA_ControlTypePropertyId, UIA_EVENT_ID,
-    UIA_HasKeyboardFocusPropertyId, UIA_HeadingLevelPropertyId, UIA_InvokePatternId,
+    UIA_EditControlTypeId, UIA_HasKeyboardFocusPropertyId, UIA_HelpTextPropertyId,
+    UIA_ItemStatusPropertyId, UIA_IsOffscreenPropertyId, UIA_SelectionItemPatternId,
+    UIA_SelectionItemIsSelectedPropertyId, UIA_TabItemControlTypeId, UIA_ValuePatternId, UIA_HeadingLevelPropertyId, UIA_InvokePatternId,
     UIA_IsContentElementPropertyId, UIA_IsControlElementPropertyId, UIA_IsEnabledPropertyId,
     UIA_IsKeyboardFocusablePropertyId, UIA_NamePropertyId, UIA_ProgressBarControlTypeId,
     UIA_RangeValuePatternId, UIA_TextControlTypeId, UIA_TogglePatternId,
     UIA_ToggleToggleStatePropertyId, UiaRect, UIA_PATTERN_ID, UIA_PROPERTY_ID,
 };
-use windows_core::{implement, s, IUnknownImpl, w, Error, IUnknown, Interface, Result, BOOL, BSTR, HRESULT, PCSTR};
+use windows::Win32::UI::WindowsAndMessaging::OBJID_CLIENT;
+use windows_core::{implement, s, IUnknownImpl, w, Error, GUID, HSTRING, IUnknown, Interface, Result, BOOL, BSTR, HRESULT, PCSTR, PCWSTR};
 
-use super::page::Act;
 use super::paint::Area;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum Role {
     Heading,
+    #[default]
     Text,
     Button,
+    /// One of several, and whether it is the one that is shown.
+    Tab(bool),
+    /// Something to type in.
+    Field,
     Check(bool),
     /// In percent.
     Progress(f32),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Node {
     pub id: i32,
-    /// What pressing it does.
-    pub act: Option<Act>,
+    /// What programs know it by. Only what can be pressed has one.
+    pub key: Option<String>,
     pub role: Role,
     pub name: String,
     pub area: Area,
     pub has_focus: bool,
+    /// Cannot be pressed now.
+    pub is_off: bool,
+    /// What is typed in a field.
+    pub value: String,
+    /// What the name does not say: a tab that sleeps, plays sound and the like.
+    pub status: String,
+    pub help: String,
 }
 
+/// By the number of a [`Node`].
 pub enum Wish {
-    Press(Act),
-    Focus(Act),
+    Press(i32),
+    Focus(i32),
+    Write(i32, String),
 }
 
 /// What both threads know: Windows asks from its own ones.
@@ -105,6 +122,18 @@ fn call<F: Copy>(name: PCSTR) -> Option<F> {
     super::system_call(w!("uiautomationcore.dll"), name)
 }
 
+/// Call a field that Windows made itself by a name.
+pub fn name_field(field: HWND, name: &str) {
+    /// `CAccPropServices` and `PROPID_ACC_NAME`
+    const NAMES: GUID = GUID::from_u128(0xb5f8350b_0548_48b1_a6ee_88bd00b4a5e7);
+    const NAME: GUID = GUID::from_u128(0x608d3df8_8128_4aa7_a428_f55e49267291);
+    let Ok(names) = (unsafe { CoCreateInstance::<_, IAccPropServices>(&NAMES, None, CLSCTX_INPROC_SERVER) }) else {
+        return;
+    };
+    let name = HSTRING::from(name);
+    let _ = unsafe { names.SetHwndPropStr(field, OBJID_CLIENT.0 as u32, 0, NAME, &name) };
+}
+
 pub struct Access {
     shared: Arc<Shared>,
     /// Windows asked for it, so somebody may listen.
@@ -130,6 +159,11 @@ impl Access {
         Some(unsafe { answer(self.shared.hwnd(), wparam, lparam, root.as_raw()) })
     }
 
+    /// Somebody may listen, so it is worth telling what there is.
+    pub fn is_asked(&self) -> bool {
+        self.is_asked.get()
+    }
+
     /// The page looks like this now.
     pub fn show(&self, nodes: Vec<Node>, scale: f32) {
         let before = {
@@ -152,7 +186,7 @@ impl Access {
         }
         // The headline and the line below it are read out when they change.
         let head = |nodes: &[Node]| {
-            let texts = nodes.iter().filter(|n| n.act.is_none() && n.id < 102);
+            let texts = nodes.iter().filter(|n| n.key.is_none() && (100..102).contains(&n.id));
             texts.map(|n| n.name.clone()).collect::<Vec<_>>().join(". ")
         };
         if head(before) != head(nodes) {
@@ -209,6 +243,8 @@ struct Root {
     IRawElementProviderFragment,
     IInvokeProvider,
     IToggleProvider,
+    ISelectionItemProvider,
+    IValueProvider,
     IRangeValueProvider
 )]
 struct Element {
@@ -304,8 +340,8 @@ impl Element_Impl {
     }
 
     fn press(&self) -> Result<()> {
-        if let Some(act) = self.read(|n, _| n.act)? {
-            (self.shared.wish)(Wish::Press(act));
+        if self.read(|n, _| n.key.is_some() && !n.is_off)? {
+            (self.shared.wish)(Wish::Press(self.id));
         }
         Ok(())
     }
@@ -320,7 +356,9 @@ impl IRawElementProviderSimple_Impl for Element_Impl {
         let has = self.read(|n, _| {
             matches!(
                 (n.role, pattern),
-                (Role::Button, UIA_InvokePatternId)
+                (Role::Button | Role::Tab(_), UIA_InvokePatternId)
+                    | (Role::Tab(_), UIA_SelectionItemPatternId)
+                    | (Role::Field, UIA_ValuePatternId)
                     | (Role::Check(_), UIA_TogglePatternId)
                     | (Role::Progress(_), UIA_RangeValuePatternId)
             )
@@ -329,6 +367,8 @@ impl IRawElementProviderSimple_Impl for Element_Impl {
             _ if !has => nothing(),
             UIA_InvokePatternId => self.to_interface::<IInvokeProvider>().cast(),
             UIA_TogglePatternId => self.to_interface::<IToggleProvider>().cast(),
+            UIA_SelectionItemPatternId => self.to_interface::<ISelectionItemProvider>().cast(),
+            UIA_ValuePatternId => self.to_interface::<IValueProvider>().cast(),
             _ => self.to_interface::<IRangeValueProvider>().cast(),
         }
     }
@@ -340,6 +380,8 @@ impl IRawElementProviderSimple_Impl for Element_Impl {
                 match n.role {
                     Role::Heading | Role::Text => UIA_TextControlTypeId,
                     Role::Button => UIA_ButtonControlTypeId,
+                    Role::Tab(_) => UIA_TabItemControlTypeId,
+                    Role::Field => UIA_EditControlTypeId,
                     Role::Check(_) => UIA_CheckBoxControlTypeId,
                     Role::Progress(_) => UIA_ProgressBarControlTypeId,
                 }
@@ -348,13 +390,16 @@ impl IRawElementProviderSimple_Impl for Element_Impl {
             // `HeadingLevel1` or none.
             UIA_HeadingLevelPropertyId => VARIANT::from(if n.role == Role::Heading { 80051 } else { 80050 }),
             UIA_AutomationIdPropertyId => {
-                VARIANT::from(BSTR::from(n.act.map_or(format!("text-{}", n.id), |act| format!("{act:?}"))))
+                VARIANT::from(BSTR::from(n.key.clone().unwrap_or_else(|| format!("text-{}", n.id))))
             }
-            UIA_IsKeyboardFocusablePropertyId => VARIANT::from(n.act.is_some()),
+            UIA_IsKeyboardFocusablePropertyId => VARIANT::from(n.key.is_some()),
+            UIA_IsEnabledPropertyId => VARIANT::from(!n.is_off),
+            UIA_IsOffscreenPropertyId => VARIANT::from(n.area.w <= 0.0),
+            UIA_ItemStatusPropertyId => VARIANT::from(BSTR::from(n.status.as_str())),
+            UIA_HelpTextPropertyId => VARIANT::from(BSTR::from(n.help.as_str())),
+            UIA_SelectionItemIsSelectedPropertyId => VARIANT::from(n.role == Role::Tab(true)),
             UIA_HasKeyboardFocusPropertyId => VARIANT::from(n.has_focus),
-            UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId | UIA_IsEnabledPropertyId => {
-                VARIANT::from(true)
-            }
+            UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId => VARIANT::from(true),
             _ => VARIANT::default(),
         })
     }
@@ -415,8 +460,8 @@ impl IRawElementProviderFragment_Impl for Element_Impl {
     }
 
     fn SetFocus(&self) -> Result<()> {
-        if let Some(act) = self.read(|n, _| n.act)? {
-            (self.shared.wish)(Wish::Focus(act));
+        if self.read(|n, _| n.key.is_some())? {
+            (self.shared.wish)(Wish::Focus(self.id));
         }
         Ok(())
     }
@@ -439,6 +484,44 @@ impl IToggleProvider_Impl for Element_Impl {
 
     fn ToggleState(&self) -> Result<ToggleState> {
         self.read(|n, _| toggle_state(n.role == Role::Check(true)))
+    }
+}
+
+impl ISelectionItemProvider_Impl for Element_Impl {
+    fn Select(&self) -> Result<()> {
+        self.press()
+    }
+
+    fn AddToSelection(&self) -> Result<()> {
+        self.press()
+    }
+
+    fn RemoveFromSelection(&self) -> Result<()> {
+        nothing()
+    }
+
+    fn IsSelected(&self) -> Result<BOOL> {
+        self.read(|n, _| (n.role == Role::Tab(true)).into())
+    }
+
+    fn SelectionContainer(&self) -> Result<IRawElementProviderSimple> {
+        nothing()
+    }
+}
+
+impl IValueProvider_Impl for Element_Impl {
+    fn SetValue(&self, text: &PCWSTR) -> Result<()> {
+        let text = unsafe { text.to_string() }.unwrap_or_default();
+        (self.shared.wish)(Wish::Write(self.id, text));
+        Ok(())
+    }
+
+    fn Value(&self) -> Result<BSTR> {
+        self.read(|n, _| BSTR::from(n.value.as_str()))
+    }
+
+    fn IsReadOnly(&self) -> Result<BOOL> {
+        Ok(false.into())
     }
 }
 

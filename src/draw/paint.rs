@@ -1,41 +1,46 @@
-//! Draws the installer's window with what every Windows has: Direct2D for shapes and
-//! DirectWrite for text. The picture is made in memory, so the window never shows half of it.
+//! Draws with what every Windows has: Direct2D for shapes and DirectWrite for text. The
+//! picture is made in memory, so a window never shows half of it.
 //!
-//! Both libraries are looked up when they are needed. The browser itself, which is the same
-//! program, does not load them.
+//! Both libraries are looked up when they are needed, so that no start has to wait for them.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_IGNORE, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
+    D2D1_ALPHA_MODE, D2D1_ALPHA_MODE_IGNORE, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
     D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_FILL_MODE, D2D1_FILL_MODE_ALTERNATE,
     D2D1_FILL_MODE_WINDING, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_F,
+    D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1Brush, ID2D1DCRenderTarget, ID2D1Factory, ID2D1GeometrySink, ID2D1LinearGradientBrush,
+    ID2D1Bitmap, ID2D1Brush, ID2D1DCRenderTarget, ID2D1DeviceContext5, ID2D1Factory, ID2D1GeometrySink, ID2D1LinearGradientBrush,
     ID2D1PathGeometry, ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT,
-    D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND,
-    D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_OPTIONS,
+    D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+    D2D1_BITMAP_BRUSH_PROPERTIES, D2D1_BITMAP_PROPERTIES, D2D1_BRUSH_PROPERTIES, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_OPTIONS,
     D2D1_FACTORY_TYPE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2,
     D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_LINE_JOIN_MITER, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_ROUNDED_RECT,
     D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION_CLOCKWISE,
-    D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
+    D2D1_SVG_ATTRIBUTE_STRING_TYPE_SVG, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    IDWriteFactory, IDWriteTextLayout, IDWriteTextLayout1, DWRITE_FACTORY_TYPE,
+    IDWriteFactory, IDWriteInlineObject, IDWriteTextLayout, IDWriteTextLayout1, DWRITE_FACTORY_TYPE,
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT, DWRITE_LINE_SPACING_METHOD_UNIFORM, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE,
+    DWRITE_FONT_WEIGHT, DWRITE_HIT_TEST_METRICS, DWRITE_LINE_SPACING_METHOD_UNIFORM, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE,
+    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, BITMAPINFO,
+    BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject, BITMAPINFO,
     BITMAPINFOHEADER, DIB_RGB_COLORS, HBITMAP, HDC, SRCCOPY,
 };
-use windows_core::{s, w, Interface, Result, GUID, HRESULT, PCWSTR};
+use windows::Win32::UI::Shell::SHCreateMemStream;
+use windows_core::{s, w, Interface, Result, BOOL, GUID, HRESULT, PCWSTR};
 use windows_numerics::{Matrix3x2, Vector2};
+
+use super::image::Pixels;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Color {
@@ -128,6 +133,23 @@ pub struct Text {
     pub h: f32,
 }
 
+impl Text {
+    /// Where a letter begins, counted in the units of UTF-16 as Windows does.
+    pub fn x_of(&self, unit: u32) -> f32 {
+        let (mut x, mut y, mut found) = (0.0, 0.0, DWRITE_HIT_TEST_METRICS::default());
+        let _ = unsafe { self.layout.HitTestTextPosition(unit, false, &mut x, &mut y, &mut found) };
+        x
+    }
+
+    /// The gap between two letters that is closest to `x`.
+    pub fn unit_at(&self, x: f32) -> u32 {
+        let (mut is_behind, mut is_inside) = (BOOL(0), BOOL(0));
+        let mut found = DWRITE_HIT_TEST_METRICS::default();
+        let _ = unsafe { self.layout.HitTestPoint(x, self.h / 2.0, &mut is_behind, &mut is_inside, &mut found) };
+        found.textPosition + if is_behind.as_bool() { found.length } else { 0 }
+    }
+}
+
 /// An outline made from the path of an SVG picture.
 pub struct Shape(ID2D1PathGeometry);
 
@@ -148,16 +170,17 @@ pub struct Painter {
     /// The faces for headings and for the rest.
     faces: [PCWSTR; 2],
     canvas: Option<Canvas>,
+    /// What ends a line that is too long.
+    dots: RefCell<Vec<((u32, i32), IDWriteInlineObject)>>,
     alpha: Cell<f32>,
     place: Cell<Matrix3x2>,
 }
 
 /// The picture in memory.
-struct Canvas {
+pub struct Canvas {
     dc: HDC,
     bitmap: HBITMAP,
     size: (i32, i32),
-    #[cfg(test)]
     pixels: *const u8,
 }
 
@@ -171,7 +194,28 @@ impl Drop for Canvas {
 }
 
 impl Canvas {
-    fn new((width, height): (i32, i32)) -> Result<Self> {
+    pub fn size(&self) -> (i32, i32) {
+        self.size
+    }
+
+    pub fn dc(&self) -> HDC {
+        self.dc
+    }
+
+    /// Four bytes for each point, blue first. Nothing may draw on it meanwhile.
+    pub fn data(&self) -> &[u8] {
+        let _ = unsafe { GdiFlush() };
+        // As large as it was made.
+        unsafe { std::slice::from_raw_parts(self.pixels, (self.size.0 * self.size.1 * 4) as usize) }
+    }
+
+    /// Put the part of it in `area` on the screen.
+    pub fn show(&self, on: HDC, area: RECT) {
+        let (w, h) = (area.right - area.left, area.bottom - area.top);
+        let _ = unsafe { BitBlt(on, area.left, area.top, w, h, Some(self.dc), area.left, area.top, SRCCOPY) };
+    }
+
+    pub fn new((width, height): (i32, i32)) -> Result<Self> {
         let kind = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -196,7 +240,6 @@ impl Canvas {
                 dc,
                 bitmap,
                 size: (width, height),
-                #[cfg(test)]
                 pixels: pixels.cast(),
             })
         }
@@ -229,10 +272,20 @@ fn faces(letters: &IDWriteFactory) -> Result<[PCWSTR; 2]> {
     Ok(if new.into_iter().all(has) { new } else { [w!("Segoe UI"); 2] })
 }
 
-/// Have Windows go through its fonts, which takes longer than all the rest until the window
-/// is there. It does so once, so another thread can see to it meanwhile.
+fn shapes() -> Result<ID2D1Factory> {
+    let new: NewD2d = super::system_call(w!("d2d1.dll"), s!("D2D1CreateFactory")).ok_or_else(missing)?;
+    let mut made = std::ptr::null_mut();
+    unsafe {
+        new(D2D1_FACTORY_TYPE_SINGLE_THREADED, &ID2D1Factory::IID, std::ptr::null(), &mut made).ok()?;
+        Ok(ID2D1Factory::from_raw(made))
+    }
+}
+
+/// Have Windows go through its fonts and get ready to draw, which takes longer than all the
+/// rest until the window is there. It does so once, so other threads can see to it meanwhile.
 pub fn warm_up() {
     std::thread::spawn(|| letters().and_then(|letters| faces(&letters)).map(drop));
+    std::thread::spawn(|| shapes().and_then(|shapes| target(&shapes, D2D1_ALPHA_MODE_IGNORE)).map(drop));
 }
 
 /// Nothing moved and nothing resized. `Matrix3x2` can say so itself, but it brings along
@@ -243,25 +296,36 @@ const fn vector(x: f32, y: f32) -> Vector2 {
     Vector2 { X: x, Y: y }
 }
 
+fn target(shapes: &ID2D1Factory, alpha: D2D1_ALPHA_MODE) -> Result<ID2D1DCRenderTarget> {
+    // Without the graphics card: its driver takes longer to load than all of this takes to
+    // draw, and it can be what is broken on a PC.
+    let properties = D2D1_RENDER_TARGET_PROPERTIES {
+        r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+        pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: alpha },
+        ..Default::default()
+    };
+    unsafe { shapes.CreateDCRenderTarget(&properties) }
+}
+
 impl Painter {
     pub fn new() -> Result<Self> {
-        let new_d2d: NewD2d = super::system_call(w!("d2d1.dll"), s!("D2D1CreateFactory")).ok_or_else(missing)?;
+        Self::make(D2D1_ALPHA_MODE_IGNORE)
+    }
+
+    /// For windows that one can see through in places.
+    pub fn for_clear() -> Result<Self> {
+        Self::make(D2D1_ALPHA_MODE_PREMULTIPLIED)
+    }
+
+    fn make(alpha: D2D1_ALPHA_MODE) -> Result<Self> {
+        let shapes = shapes()?;
         unsafe {
-            let mut made = std::ptr::null_mut();
-            new_d2d(D2D1_FACTORY_TYPE_SINGLE_THREADED, &ID2D1Factory::IID, std::ptr::null(), &mut made).ok()?;
-            let shapes = ID2D1Factory::from_raw(made);
             let letters = letters()?;
 
-            // Without the graphics card: its driver takes longer to load than all of this
-            // takes to draw, and it can be what is broken on a PC.
-            let target = shapes.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
-                r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-                pixelFormat: D2D1_PIXEL_FORMAT {
-                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    alphaMode: D2D1_ALPHA_MODE_IGNORE,
-                },
-                ..Default::default()
-            })?;
+            let target = target(&shapes, alpha)?;
+            if alpha == D2D1_ALPHA_MODE_PREMULTIPLIED {
+                target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            }
             let stroke = |cap| {
                 let properties = D2D1_STROKE_STYLE_PROPERTIES {
                     startCap: cap,
@@ -284,6 +348,7 @@ impl Painter {
                 sharp,
                 faces,
                 canvas: None,
+                dots: RefCell::default(),
                 alpha: Cell::new(1.0),
                 place: Cell::new(PLAIN),
             })
@@ -292,12 +357,20 @@ impl Painter {
 
     /// Make a new picture of `size` pixels, where `scale` of them are one unit.
     pub fn picture(&mut self, size: (i32, i32), scale: f32, draw: impl FnOnce(&Self)) -> Result<()> {
-        if self.canvas.as_ref().is_none_or(|c| c.size != size) {
-            self.canvas = Some(Canvas::new(size)?);
-        }
-        let dc = self.canvas.as_ref().map(|c| c.dc).unwrap_or_default();
+        let canvas = match self.canvas.take().filter(|c| c.size == size) {
+            Some(canvas) => canvas,
+            None => Canvas::new(size)?,
+        };
+        let drawn = self.draw_on(&canvas, scale, draw);
+        self.canvas = Some(canvas);
+        drawn
+    }
+
+    /// Draw on a picture that is kept elsewhere. What was there stays until it is drawn over.
+    pub fn draw_on(&self, canvas: &Canvas, scale: f32, draw: impl FnOnce(&Self)) -> Result<()> {
+        let (right, bottom) = canvas.size;
         unsafe {
-            self.target.BindDC(dc, &RECT { left: 0, top: 0, right: size.0, bottom: size.1 })?;
+            self.target.BindDC(canvas.dc, &RECT { left: 0, top: 0, right, bottom })?;
             self.target.SetDpi(96.0 * scale, 96.0 * scale);
             self.target.BeginDraw();
             self.target.SetTransform(&PLAIN);
@@ -322,19 +395,34 @@ impl Painter {
 
     /// Draw something moved, resized around `center`, and see-through.
     pub fn within(&self, (dx, dy): (f32, f32), size: f32, center: (f32, f32), alpha: f32, draw: impl FnOnce()) {
-        let (place, before) = (self.place.get(), self.alpha.get());
-        let (x, y) = (center.0 * (1.0 - size) + dx, center.1 * (1.0 - size) + dy);
-        // Nothing is ever turned, so two numbers of each are enough.
+        self.turned(0.0, (dx, dy), size, center, alpha, draw);
+    }
+
+    /// The same, turned clockwise around `center`. `turn` is a part of a whole turn.
+    pub fn turned(
+        &self,
+        turn: f32,
+        (dx, dy): (f32, f32),
+        size: f32,
+        (cx, cy): (f32, f32),
+        alpha: f32,
+        draw: impl FnOnce(),
+    ) {
+        let (p, before) = (self.place.get(), self.alpha.get());
+        let (sin, cos) = (turn * std::f32::consts::TAU).sin_cos();
+        let (a, b) = (cos * size, sin * size);
+        let (x, y) = (cx - cx * a + cy * b + dx, cy - cx * b - cy * a + dy);
         let own = Matrix3x2 {
-            M11: place.M11 * size,
-            M22: place.M22 * size,
-            M31: place.M31 + place.M11 * x,
-            M32: place.M32 + place.M22 * y,
-            ..PLAIN
+            M11: a * p.M11 + b * p.M21,
+            M12: a * p.M12 + b * p.M22,
+            M21: a * p.M21 - b * p.M11,
+            M22: a * p.M22 - b * p.M12,
+            M31: x * p.M11 + y * p.M21 + p.M31,
+            M32: x * p.M12 + y * p.M22 + p.M32,
         };
         self.set(own, before * alpha);
         draw();
-        self.set(place, before);
+        self.set(p, before);
     }
 
     fn set(&self, place: Matrix3x2, alpha: f32) {
@@ -350,6 +438,50 @@ impl Painter {
             draw();
             self.target.PopAxisAlignedClip();
         }
+    }
+
+    /// Take away what was there.
+    pub fn clear(&self) {
+        unsafe { self.target.Clear(Some(&D2D1_COLOR_F::default())) };
+    }
+
+    /// A drawing in SVG as a picture. Windows understands the plain ones.
+    pub fn svg_pixels(&self, file: &[u8], size: u32) -> Result<Pixels> {
+        let text = std::str::from_utf8(file).map_err(|_| missing())?;
+        let root = text.split_once("<svg").and_then(|(_, rest)| rest.split_once('>')).ok_or_else(missing)?.0;
+        let wide = root.split_once(" width=\"").and_then(|(_, rest)| {
+            let digits = rest.split_once('"')?.0.trim_end_matches("px");
+            digits.parse::<f32>().ok().filter(|w| *w > 0.0)
+        });
+        let canvas = Canvas::new((size as i32, size as i32))?;
+        unsafe {
+            let target = target(&self.shapes, D2D1_ALPHA_MODE_PREMULTIPLIED)?;
+            target.BindDC(canvas.dc, &RECT { left: 0, top: 0, right: size as i32, bottom: size as i32 })?;
+            target.SetDpi(96.0, 96.0);
+            let drawer: ID2D1DeviceContext5 = target.cast()?;
+            let stream = SHCreateMemStream(Some(file)).ok_or_else(missing)?;
+            let side = size as f32;
+            let scale = if root.contains("viewBox") { 1.0 } else { side / wide.ok_or_else(missing)? };
+            let room = D2D_SIZE_F { width: side / scale, height: side / scale };
+            let drawing = drawer.CreateSvgDocument(&stream, room)?;
+            if scale == 1.0 {
+                let all = drawing.GetRoot()?;
+                for name in [w!("width"), w!("height")] {
+                    all.SetAttributeValue3(name, D2D1_SVG_ATTRIBUTE_STRING_TYPE_SVG, w!("100%"))?;
+                }
+            }
+            target.BeginDraw();
+            target.Clear(Some(&D2D1_COLOR_F::default()));
+            target.SetTransform(&Matrix3x2 { M11: scale, M22: scale, ..PLAIN });
+            drawer.DrawSvgDocument(&drawing);
+            target.EndDraw(None, None)?;
+        }
+        let data = canvas.data().to_vec();
+        // Something it does not understand would leave an empty place.
+        if data.iter().all(|b| *b == 0) {
+            return Err(missing());
+        }
+        Ok(Pixels { width: size, height: size, data })
     }
 
     fn with(&self, color: Color, draw: impl FnOnce(&ID2D1Brush)) {
@@ -532,6 +664,93 @@ impl Painter {
         });
     }
 
+    /// Text on one line, with dots at its end if it is wider than `width`.
+    pub fn set_line(&self, words: &str, style: Style, width: f32) -> Result<Text> {
+        // Nobody sees more of it, and measuring all of it takes time.
+        let words: String = words.chars().take(400).map(|c| if c.is_control() { ' ' } else { c }).collect();
+        let mut text = self.set_text(&words, style, 1e6)?;
+        let is_cut = text.w > width;
+        unsafe {
+            text.layout.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            if is_cut {
+                text.layout.SetMaxWidth(width.max(0.0))?;
+                let trimming = DWRITE_TRIMMING {
+                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                    ..Default::default()
+                };
+                text.layout.SetTrimming(&trimming, &self.dots_for(&text.layout, style)?)?;
+            }
+        }
+        text.w = text.w.min(width.max(0.0));
+        Ok(text)
+    }
+
+    fn dots_for(&self, layout: &IDWriteTextLayout, style: Style) -> Result<IDWriteInlineObject> {
+        let key = (style.size.to_bits(), style.weight);
+        if let Some((_, dots)) = self.dots.borrow().iter().find(|(k, _)| *k == key) {
+            return Ok(dots.clone());
+        }
+        let dots = unsafe { self.letters.CreateEllipsisTrimmingSign(layout)? };
+        self.dots.borrow_mut().push((key, dots.clone()));
+        Ok(dots)
+    }
+
+    /// Text that fades out between two places, seen from the left.
+    pub fn write_fading(&self, text: &Text, (x, y): (f32, f32), color: Color, (from, to): (f32, f32)) {
+        let ends = [(0.0, color), (1.0, color.faded(0.0))];
+        if let Ok(brush) = self.across((from, 0.0), (to, 0.0), &ends) {
+            unsafe { self.target.DrawTextLayout(vector(x, y), &text.layout, &brush, D2D1_DRAW_TEXT_OPTIONS_CLIP) };
+        }
+    }
+
+    /// A picture for [`Self::show_bitmap`]: four bytes for each point, blue first, with the
+    /// colours already multiplied with how much of the point is covered.
+    pub fn bitmap(&self, pixels: &[u8], width: u32, height: u32) -> Result<ID2D1Bitmap> {
+        let properties = D2D1_BITMAP_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+        };
+        assert!(pixels.len() >= (width * height * 4) as usize);
+        unsafe { self.target.CreateBitmap(D2D_SIZE_U { width, height }, Some(pixels.as_ptr().cast()), width * 4, &properties) }
+    }
+
+    pub fn show_bitmap(&self, bitmap: &ID2D1Bitmap, area: Area) {
+        unsafe {
+            self.target.DrawBitmap(
+                bitmap,
+                Some(&area.into()),
+                self.alpha.get(),
+                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                None,
+            );
+        }
+    }
+
+    /// The same with round corners. Where the picture ends before `area` does is `behind`.
+    pub fn show_rounded(&self, bitmap: &ID2D1Bitmap, area: Area, radius: f32, behind: Color) {
+        self.fill(area, radius, behind);
+        let size = unsafe { bitmap.GetPixelSize() };
+        let scale = area.w / size.width.max(1) as f32;
+        let properties = D2D1_BITMAP_BRUSH_PROPERTIES {
+            extendModeX: D2D1_EXTEND_MODE_CLAMP,
+            extendModeY: D2D1_EXTEND_MODE_CLAMP,
+            interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+        };
+        let moved = Matrix3x2 { M11: scale, M22: scale, M31: area.x, M32: area.y, ..PLAIN };
+        let how = D2D1_BRUSH_PROPERTIES { opacity: self.alpha.get(), transform: moved };
+        let h = (size.height as f32 * scale).min(area.h);
+        let shape = D2D1_ROUNDED_RECT { rect: Area { h, ..area }.into(), radiusX: radius, radiusY: radius };
+        unsafe {
+            if let Ok(brush) = self.target.CreateBitmapBrush(bitmap, Some(&properties), Some(&how)) {
+                self.target.FillRoundedRectangle(&shape, &brush);
+            }
+        }
+    }
+
     fn outline_of(&self, mode: D2D1_FILL_MODE, draw: impl FnOnce(&ID2D1GeometrySink)) -> Result<Shape> {
         unsafe {
             let shape = self.shapes.CreatePathGeometry()?;
@@ -545,11 +764,15 @@ impl Painter {
 
     /// The outline that the `d` of an SVG path describes, `scale` times as large and then
     /// moved. Holes are where it overlaps itself.
-    pub fn shape(&self, path: &str, (sx, sy): (f32, f32), (dx, dy): (f32, f32)) -> Result<Shape> {
+    pub fn shape(&self, path: &str, scale: (f32, f32), moved: (f32, f32)) -> Result<Shape> {
+        self.shape_of(&svg_path(path), scale, moved)
+    }
+
+    pub fn shape_of(&self, parts: &[Part], (sx, sy): (f32, f32), (dx, dy): (f32, f32)) -> Result<Shape> {
         let at = |(x, y): (f32, f32)| vector(x * sx + dx, y * sy + dy);
         self.outline_of(D2D1_FILL_MODE_ALTERNATE, |sink| unsafe {
             let mut is_open = false;
-            for part in svg_path(path) {
+            for part in parts.iter().copied() {
                 match part {
                     Part::Move(to) => {
                         if is_open {
@@ -589,8 +812,9 @@ impl Painter {
 
 type Point = (f32, f32);
 
-#[derive(Debug, PartialEq)]
-enum Part {
+/// One step of an outline.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Part {
     Move(Point),
     Line(Point),
     Curve(Point, Point, Point),
@@ -600,7 +824,7 @@ enum Part {
 
 /// The parts of an SVG path that the icons and the logo use, with absolute places.
 /// Ends at the first thing it does not know.
-fn svg_path(path: &str) -> Vec<Part> {
+pub fn svg_path(path: &str) -> Vec<Part> {
     let mut rest = Numbers(path);
     let mut out = Vec::new();
     let (mut now, mut start, mut turn): (Point, Point, Option<Point>) = ((0.0, 0.0), (0.0, 0.0), None);

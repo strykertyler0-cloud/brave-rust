@@ -2,6 +2,14 @@
 
 All notable changes to **brave-rust** are documented in this file.
 
+## [Unreleased]
+
+### Changed
+- **Tabs, toolbar, address bar and bookmarks bar are drawn in Rust** instead of by a web page. They look and work as before, and can be used as soon as the window is there, long before the engine has started.
+
+### Fixed
+- With many tabs open, the last ones ran over the window buttons. The strip now scrolls.
+
 ## [1.0.1] - 2026-12-31
 
 ### Changed

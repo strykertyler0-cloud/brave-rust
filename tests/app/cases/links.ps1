@@ -18,40 +18,43 @@ function Get-Place([string]$Element, [double]$Part = 0.5) {
     $place = In-Interface "((r) => [r.left + r.width * $Part, r.top + r.height / 2].join())(($Element).getBoundingClientRect())"
     , @($place -split ',' | ForEach-Object { [double]$_ })
 }
-function Find-Mark([string]$Name) { "[...document.querySelectorAll('#bookmarks-bar-list button')].find((b) => b.textContent.endsWith('$Name'))" }
-function Find-Tab([string]$Title) { "[...document.querySelectorAll('.tab')].find((t) => t.querySelector('.title').textContent === '$Title')" }
-$marks = "[...document.querySelectorAll('#bookmarks-bar-list button > :last-child')].map((b) => b.textContent).join()"
-$left = "[document.querySelectorAll('.carried, .lands').length, document.getElementById('landing').hidden, document.getElementById('pop-carry').hidden].join()"
+function Find-Part([string]$Kind, [string]$Name) { Get-Bar | Where-Object { $_.Key -like "$Kind-*" -and $_.Name -eq $Name } | Select-Object -First 1 }
+# A bookmark of the bar, to a part of it or to a place.
+function Move-Mark([string]$Name, $To, [double]$Share = 0.5) {
+    $mark = Find-Part 'bookmark' $Name
+    Move-Held $mark.Window (Get-Middle $mark) $(if ($To -is [Part]) { Get-Middle $To $Share } else { $To })
+}
+$page = @(700, 420)
 
 Start-Browser
 Set-Settings @{ motion = 'on' }
 foreach ($n in 1..4) { Send-Command @{ cmd = 'add_bookmark'; title = "Mark $n"; url = (Site $n) } }
-Wait-Equal 'the bar shows the bookmarks' { In-Interface $marks } 'Mark 1,Mark 2,Mark 3,Mark 4'
+Wait-Equal 'the bar shows the bookmarks' { Get-Marks } 'Mark 1,Mark 2,Mark 3,Mark 4'
 
-Move-Link (Get-Place (Find-Mark 'Mark 1')) (Get-Place "document.getElementById('tabbar')" 0.6)
+Move-Mark 'Mark 1' @(900, 20)
 Wait-Equal 'one that is dropped behind the tabs opens in a new one' { Get-Titles } 'New tab,Page 1'
-Wait-Equal 'which is shown' { Get-Address } "127.0.0.1:$SitePort/page"
-Move-Link (Get-Place (Find-Mark 'Mark 2')) (Get-Place (Find-Tab 'Page 1') 0.08)
+Wait-Equal 'which is shown' { Get-Address } "http://127.0.0.1:$SitePort/page"
+Move-Mark 'Mark 2' (Find-Part 'tab' 'Page 1') 0.08
 Wait-Equal 'or between two of them' { Get-Titles } 'New tab,Page 2,Page 1'
-Move-Link (Get-Place (Find-Mark 'Mark 3')) (Get-Place (Find-Tab 'Page 1'))
+Move-Mark 'Mark 3' (Find-Part 'tab' 'Page 1')
 Wait-Equal 'on a tab it opens in there' { Get-Titles } 'New tab,Page 2,Page 3'
-Move-Link (Get-Place (Find-Mark 'Mark 4')) (Get-Place "document.body")
+Move-Mark 'Mark 4' $page
 Wait-Equal 'and on the page in this one' { Get-Titles } 'New tab,Page 2,Page 4'
-Assert-Equal 'nothing of the drag is left' (In-Interface $left) '0,true,true'
+Assert-Equal 'nothing of the drag is left' ([Bar]::Find($Browser.Id, 'BraveRustFloat').Count) 0
 Start-Sleep -Milliseconds 700
-$gap = Get-Place (Find-Tab 'Page 2') 0; $gap[0] -= 1
-Move-Link (Get-Place (Find-Mark 'Mark 3')) $gap
+$gap = Get-Middle (Find-Part 'tab' 'Page 2') 0; $gap[0] -= 1
+Move-Mark 'Mark 3' $gap
 Wait-Equal 'in the gap between two tabs it opens there' { Get-Titles } 'New tab,Page 3,Page 2,Page 4'
 Send-Command @{ cmd = 'close_tab'; tab_id = (Get-TabId 'Page 3') }
 Wait-Equal 'and can be closed' { Get-Titles } 'New tab,Page 2,Page 4'
 Send-Command @{ cmd = 'select_tab'; tab_id = (Get-TabId 'Page 4') }
 
-Move-Link (Get-Place (Find-Mark 'Mark 1')) (Get-Place (Find-Mark 'Mark 3') 0.8)
-Wait-Equal 'in the bar it changes its place' { In-Interface $marks } 'Mark 2,Mark 3,Mark 1,Mark 4'
-Move-Link (Get-Place (Find-Mark 'Mark 4')) (Get-Place (Find-Mark 'Mark 2') 0.2)
-Wait-Equal 'in both directions' { In-Interface $marks } 'Mark 4,Mark 2,Mark 3,Mark 1'
+Move-Mark 'Mark 1' (Find-Part 'bookmark' 'Mark 3') 0.8
+Wait-Equal 'in the bar it changes its place' { Get-Marks } 'Mark 2,Mark 3,Mark 1,Mark 4'
+Move-Mark 'Mark 4' (Find-Part 'bookmark' 'Mark 2') 0.2
+Wait-Equal 'in both directions' { Get-Marks } 'Mark 4,Mark 2,Mark 3,Mark 1'
 Assert-Equal 'without opening anything' (Get-Titles) 'New tab,Page 2,Page 4'
-$at = Get-Place (Find-Mark 'Mark 1'); Send-Mouse 'mousePressed' $at; Send-Mouse 'mouseReleased' $at 0
+Press-Bar (Find-Part 'bookmark' 'Mark 1').Key
 Wait-Equal 'a plain click opens it here' { Get-Titles } 'New tab,Page 2,Page 1'
 
 Send-Command @{ cmd = 'new_tab' }
@@ -60,9 +63,12 @@ $names = "[...document.querySelectorAll('.shortcut:not(.add) .name')].slice(0, 3
 Start-Sleep -Milliseconds 700
 Move-Link (Get-Place "document.querySelectorAll('.shortcut')[0]") (Get-Place "document.querySelectorAll('.shortcut')[1]" 0.8)
 Wait-Equal 'and they can be put in another order' { In-Interface $names } 'GitHub,YouTube,Wikipedia'
+Start-Sleep -Milliseconds 400
+Move-Link (Get-Place "document.querySelectorAll('.shortcut')[3]") @(900, 20)
+Wait-Equal 'from the page one can be carried up to the tabs' { (Get-Tabs).Count } 5
 Stop-Browser
 
 Start-Browser
-Wait-Equal 'the next start has the same order' { In-Interface $marks } 'Mark 4,Mark 2,Mark 3,Mark 1'
+Wait-Equal 'the next start has the same order' { Get-Marks } 'Mark 4,Mark 2,Mark 3,Mark 1'
 Stop-Browser
 Complete-Test

@@ -16,8 +16,8 @@ foreach ($size in @(1360, 860), @(900, 640), @(660, 440)) {
     foreach ($section in 'websites', 'cookies', '127.0.0.2') { Send-Command @{ cmd = 'open_builtin'; page = 'privacy'; section = $section }; Look "privacy/$section, $where" }
     Send-Command @{ cmd = 'select_tab'; tab_id = (Get-TabId 'New tab') }; Look "new tab, $where"
     Send-Command @{ cmd = 'select_tab'; tab_id = (Get-TabId 'Page 2') }
-    foreach ($button in 'menu', 'shields', 'extensions', 'gaming') {
-        In-Interface "document.getElementById('btn-$button').click(); 1" | Out-Null
+    foreach ($button in 'menu', 'shields', 'extensions', 'performance') {
+        Open-FromBar $button
         if ($button -eq 'shields') { In-Interface "document.getElementById('shields-fine').open = true; 1" | Out-Null }
         Look "$button, $where"
         In-Interface "document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); 1" | Out-Null

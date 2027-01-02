@@ -187,13 +187,6 @@
   }
 
   function renderDownloads() {
-    const busy = S.downloads.filter((d) => d.state === 'in_progress');
-    $('btn-downloads').hidden = !S.downloads.length;
-    const known = busy.filter((d) => d.total_bytes > 0);
-    const total = known.reduce((n, d) => n + d.total_bytes, 0);
-    const done = known.reduce((n, d) => n + d.received_bytes, 0);
-    $('downloads-meter').hidden = !busy.length;
-    $('downloads-meter').style.transform = `scaleX(${total ? Math.max(0.05, done / total) : 1})`;
     askDownload();
     if (!pops.downloads.hidden) renderRecentDownloads();
     if (shownPages().has('downloads')) made.downloads?.render();
@@ -220,13 +213,13 @@
     place('downloads');
     syncOverlays();
   }
-  $('btn-downloads').onclick = () => {
+  function openDownloads() {
     if (!pops.downloads.hidden) { closePop('downloads'); return; }
     // Files may have been moved since the list was made.
     send('list_downloads');
     openPop('downloads');
     renderRecentDownloads();
-  };
+  }
   $('recent-folder').onclick = () => { closePop('downloads'); send('open_download_dir'); };
   $('downloads-all').onclick = () => openBuiltin('downloads');
 

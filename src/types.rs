@@ -614,7 +614,19 @@ pub enum IpcCommand {
     },
     SetOverlay {
         rects: Vec<OverlayRect>,
+        /// The names of what is open.
+        #[serde(default)]
+        open: Vec<String>,
     },
+    /// A link is dragged over the bar or a page: `over`, `drop` or `away`.
+    CarryLink {
+        url: String,
+        title: String,
+        x: f32,
+        y: f32,
+        phase: String,
+    },
+    FocusAddress,
     FocusPage,
     ToggleSidePanel {
         panel: SidePanelKind,
@@ -908,7 +920,7 @@ pub enum IpcCommand {
 }
 
 /// About the engine that shows the pages.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EngineInfo {
     pub version: String,
     /// In seconds since 1970.
@@ -927,11 +939,30 @@ pub struct EngineInfo {
 pub enum UiEvent {
     /// The picture for the next start is taken.
     PoseOver,
-    /// What the user did before the UI was there.
-    EarlyInput {
-        text: String,
-        is_sent: bool,
-        press: Option<(i32, i32)>,
+    /// Where the user pressed the mouse before the UI was there.
+    EarlyPress {
+        x: i32,
+        y: i32,
+    },
+    /// A button of the bar was pressed that opens something of the page below.
+    BarPressed {
+        name: String,
+        /// Where a menu goes.
+        x: f32,
+        y: f32,
+        tab_id: Option<TabId>,
+        group_id: Option<GroupId>,
+        /// Of an extension.
+        id: Option<String>,
+    },
+    /// The bar was pressed somewhere else while something was open.
+    BarTouched,
+    /// Where things are in the bar: `[x, y, width, height]` each.
+    BarLayout {
+        places: std::collections::HashMap<String, [f32; 4]>,
+        address: [f32; 4],
+        head: f32,
+        side: f32,
     },
     /// The icon of a site is there now.
     IconKept {

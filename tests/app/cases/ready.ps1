@@ -28,7 +28,7 @@ Write-Host "a window after $($watch.ElapsedMilliseconds) ms"
 Assert-Equal 'a normal start hands over' ($asked.WaitForExit(10000)) True
 Assert-Equal 'and the window is there' (Get-Window) True
 Wait-Equal 'with a new tab' { Get-Titles } 'New tab'
-Wait-Equal 'and the cursor in the address bar' { In-Interface 'document.activeElement.id' } 'omnibox'
+Wait-Equal 'and the cursor in the address bar' { Test-Typing } True
 Send-Command @{ cmd = 'navigate'; input = (Site 1) }
 Wait-Equal 'websites open in it' { Get-Titles } 'Page 1'
 # With that chosen, nothing says that Windows has animations turned off, over the next message.

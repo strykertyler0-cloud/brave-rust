@@ -12,45 +12,38 @@
   }
 
   /** Open what the extension's button opens in Chrome. */
-  function pressExtension(x, button) {
+  function pressExtension(x) {
     closeMenus();
-    const r = button.getBoundingClientRect();
+    const r = buttonRect('extensions');
     if (x.has_popup) send('open_extension_popup', { id: x.id, x: Math.round(r.right), y: Math.round(r.bottom + 5) });
     else if (x.has_options) send('open_extension_options', { id: x.id });
     else toast(`${x.name} works on its own and has nothing to open`);
   }
 
-  function extensionMenu(x, e) {
+  function extensionMenu(x, left, top) {
     menuAt([
       x.name,
       x.has_options && ['i-settings', 'Options', () => send('open_extension_options', { id: x.id })],
       ['i-pin', isPinned(x.id) ? 'Remove from toolbar' : 'Show in toolbar', () => pinExtension(x.id, !isPinned(x.id))],
       ['i-puzzle', 'Manage extensions', () => openBuiltin('extensions')],
-    ], e.clientX, e.clientY);
+    ], left, top, 'extension');
   }
 
-  function renderExtensionButtons() {
+  function renderExtensionList() {
     const usable = S.isPrivate ? [] : mine().filter((x) => x.enabled);
-    const pinned = usable.filter((x) => isPinned(x.id)).slice(0, 6);
-    $('extension-buttons').replaceChildren(...pinned.map((x) => {
-      const btn = h('button', { class: 'tool', type: 'button', title: x.name, 'aria-label': x.name }, extensionIcon(x));
-      btn.onclick = () => pressExtension(x, btn);
-      btn.oncontextmenu = (e) => extensionMenu(x, e);
-      return btn;
-    }));
     $('extensions-list').replaceChildren(...usable.map((x) => {
       const pin = iconButton('i-pin', isPinned(x.id) ? 'Remove from toolbar' : 'Show in toolbar', () => pinExtension(x.id, !isPinned(x.id)));
       pin.setAttribute('aria-pressed', isPinned(x.id));
-      return h('li', null, h('button', { class: 'entry', type: 'button', onclick: () => pressExtension(x, $('btn-extensions')), oncontextmenu: (e) => extensionMenu(x, e) },
+      return h('li', null, h('button', { class: 'entry', type: 'button', onclick: () => pressExtension(x), oncontextmenu: (e) => extensionMenu(x, e.clientX, e.clientY) },
         extensionIcon(x), h('span', { class: 'text' }, h('span', null, x.name))), pin);
     }));
     if (!pops.extensions.hidden) { place('extensions'); syncOverlays(); }
   }
-  $('btn-extensions').onclick = () => {
+  function openExtensions() {
     // With nothing to list, go straight to where extensions are added.
     if (S.isPrivate || !mine().some((x) => x.enabled)) openBuiltin('extensions');
     else togglePop('extensions');
-  };
+  }
   $('extensions-manage').onclick = () => openBuiltin('extensions');
 
   function extensionRow(x) {
@@ -84,35 +77,19 @@
       S.adding = '';
       if (e.error && !(made.extensions && shownPages().has('extensions') && !sectionOf('extensions'))) toast(e.error);
     }
-    renderExtensionButtons();
-    renderAddThis();
+    renderExtensionList();
     made.extensions?.renderMine();
   }
 
   function addFromStore(id) {
     if (S.isPrivate) { toast('Extensions are managed in a normal window'); return; }
     S.adding = id;
-    renderAddThis();
     made.extensions?.renderOffers();
     send('install_extension', { source: id });
   }
 
-  /** On the store's page of an extension, a button in the address bar adds it. */
-  function renderAddThis() {
-    const url = parseUrl(activeTab()?.url);
-    const id = url?.hostname === 'chromewebstore.google.com' && url.pathname.startsWith('/detail/') && /[a-p]{32}/.exec(url.pathname)?.[0];
-    const btn = $('btn-add-this');
-    btn.hidden = !id || S.isPrivate || !S.canExtend;
-    if (btn.hidden) return;
-    const has = mine().some((x) => x.id === id);
-    btn.disabled = has || S.adding === id;
-    setText(btn, has ? 'Added' : S.adding === id ? 'Fetching…' : 'Add to Brave Rust');
-    btn.onclick = () => addFromStore(id);
-  }
-
   function askInstall({ extension: x }) {
     S.adding = '';
-    renderAddThis();
     made.extensions?.renderOffers();
     $('install-icon').replaceChildren(extensionIcon(x));
     setText($('install-title'), `Add ${x.name}?`);

@@ -4,8 +4,7 @@
 
   /** Everything that depends on which page is shown. */
   function renderPages() {
-    renderToolbar();
-    renderAddThis();
+    renderPage();
     renderNtp();
     renderOwnPages();
     renderInsecure();
@@ -20,18 +19,43 @@
     S.activeId = e.active_tab_id;
     S.bookmarked = e.is_current_bookmarked;
     if (switched) {
-      leaveAddress(); // What was typed belonged to the other tab.
-      if (!drag) closeMenus();
+      closeMenus();
       if (S.activeId !== findTab) closeFind(false);
     }
-    renderTabs();
     renderPages();
     renderTabsPanel();
     nameNewGroup();
     if (switched) placeSticky();
   }
 
+  /** A button of the bar opens something of this page, or closes it again. */
+  const fromBar = {
+    menu: openMenu,
+    shields() { if (pops.shields.hidden) openBlocked(false); togglePop('shields'); },
+    zoom: () => togglePop('zoom'),
+    extensions: openExtensions,
+    logins: openLogins,
+    downloads: openDownloads,
+    performance: openPerformance,
+    split: ({ x, y }) => toggleMenu('split', () => splitMenu(x, y)),
+    engine: ({ x, y }) => toggleMenu('engine', () => engineMenu(() => send('focus_address'), x, y)),
+    tab: (e) => tabMenu(e.tab_id, e.x, e.y),
+    group: (e) => groupMenu(e.group_id, e.x, e.y),
+    extension(e) { const x = S.extensions.find((x) => x.id === e.id); if (x) extensionMenu(x, e.x, e.y); },
+  };
+  const toggleMenu = (owner, open) => { if (!pops.tab.hidden && menuOf === owner) closePop('tab'); else open(); };
+
   const handlers = {
+    bar_layout(e) {
+      S.bar = e;
+      if (!S.tabs.length) return; // the first state comes next
+      renderPanes();
+      for (const name of ANCHORED) if (!pops[name].hidden) { place(name); syncOverlays(); }
+      placeSticky();
+      nameNewGroup();
+    },
+    bar_pressed(e) { fromBar[e.name]?.(e); },
+    bar_touched: closeMenus,
     init_state(e) {
       S.isPrivate = e.is_private;
       S.maximized = e.is_maximized;
@@ -69,8 +93,6 @@
       const at = S.tabs.findIndex((t) => t.id === tab.id);
       if (at < 0) return;
       S.tabs[at] = named(tab);
-      const node = nodes.get(tab.id);
-      if (node) paintTab(node, S.tabs[at]);
       if (shownIds().includes(tab.id)) renderPages();
       renderTabsPanel();
     },
@@ -98,11 +120,11 @@
         if (query === paletteInput.value) { showPalette(found); place('palette'); syncOverlays(); }
         return;
       }
-      if (document.activeElement !== field || query !== typed) return;
+      if (document.activeElement !== $('ntp-input') || query !== typed) return;
       completeInline(query, found);
       showSuggestions(query, found);
     },
-    bookmarks_list(e) { S.bookmarks = e.bookmarks; S.bookmarked = e.is_current_bookmarked; renderBookmarks(); renderBookmarksBar(); renderNtpBookmarks(); renderToolbar(); },
+    bookmarks_list(e) { S.bookmarks = e.bookmarks; S.bookmarked = e.is_current_bookmarked; renderBookmarks(); renderNtpBookmarks(); },
     history_list(e) { made.history?.receive(e); },
     privacy_reported(e) { made.privacy?.receive(e); },
     site_reported(e) { made.privacy?.receiveSite(e); },
@@ -117,7 +139,7 @@
       renderPanel();
       if (e.panel === 'tabs') { $('tabs-filter').value = ''; renderTabsPanel(); $('tabs-filter').focus(); }
     },
-    settings_updated(e) { S.settings = e.settings; S.restartNeeded = e.restart_needed; renderSettings(); renderTabs(); },
+    settings_updated(e) { S.settings = e.settings; S.restartNeeded = e.restart_needed; renderSettings(); renderTabsPanel(); },
     window_state_changed(e) { S.maximized = e.is_maximized; renderWindowState(); },
     memory_updated(e) { S.memory = e.memory; made.settings?.showMemory(); },
     zoom_changed(e) { S.zoom = e.zoom_percent; renderZoom(); },
@@ -129,7 +151,6 @@
     ask_install: askInstall,
     store_offers(e) { made.extensions?.receive(e); },
     tab_history(e) { S.closed = e.closed; S.sessions = e.sessions; renderTabsPanel(); },
-    tab_captured: keepShot,
     tab_resources(e) {
       S.resources = e;
       takeCosts();
@@ -156,7 +177,6 @@
     page_logins(e) {
       if (e.tab_id !== S.activeId) return;
       S.pageLogins = e.logins;
-      $('btn-passwords').hidden = !e.logins.length;
     },
     login_field: showLoginField,
     ask_save_password: askSave,
@@ -169,7 +189,7 @@
     },
     open_find_bar: openFind,
     find_again(e) { findAgain(e.forward); },
-    open_shields() { if (!$('btn-shields').hidden) { $('btn-shields').click(); if (!pops.shields.hidden) $('shields-level').querySelector('[aria-checked="true"]')?.focus(); } },
+    open_shields() { if (isWeb(activeTab()?.url)) { fromBar.shields(); if (!pops.shields.hidden) $('shields-level').querySelector('[aria-checked="true"]')?.focus(); } },
     find_result(e) { if (!pops.find.hidden) showFindCount(e.active, e.total); },
     open_command_palette: openPalette,
     open_performance: openPerformance,
@@ -177,13 +197,10 @@
     ntp_data(e) { S.frequent = e.frequent; S.recent = e.recent; S.restorable = e.restorable_tabs; renderNtpData(); },
     toast(e) { toast(e.message); },
     browsing_data_cleared(e) { toast(e.message); },
-    focus_omnibox: focusAddress,
     pose_over() { root.dataset.first = 'show'; },
-    early_input: takeEarly,
-    page_focused() {
-      if (onPage()) leaveAddress(); else pageIsAhead = true;
-      closeMenus();
-    },
+    /** Pressed while the window showed only its picture. */
+    early_press({ x, y }) { document.elementFromPoint(x / devicePixelRatio, y / devicePixelRatio)?.closest('button, a')?.click(); },
+    page_focused: closeMenus,
     popup_blocked({ url }) {
       const site = isWeb(url) && hostOf(url);
       if (site) toast(`A window for ${site} was blocked`, 'Open', () => send('new_tab', { url }));
@@ -191,22 +208,10 @@
     },
   };
 
-  /** What was typed and pressed while the window showed only its picture. */
-  function takeEarly({ text, is_sent: isSent, press }) {
-    if (text) {
-      omni.focus({ preventScroll: true });
-      document.execCommand('insertText', false, text);
-      if (isSent) { send('navigate', { input: omni.value }); leaveAddress(); }
-    } else if (press) {
-      const at = [press[0] / devicePixelRatio, press[1] / devicePixelRatio];
-      document.elementFromPoint(...at)?.closest('button, a')?.click();
-    }
-  }
-
   /** The next start shows this window at once, as a picture without what changes by itself. */
   function pose() {
     if (root.dataset.first !== 'pose') return;
-    const isPlain = ntpShown && S.tabs.length === 1 && S.panel === 'none' && !typed && document.activeElement === omni && Object.values(pops).every((el) => el.hidden);
+    const isPlain = ntpShown && S.tabs.length === 1 && S.panel === 'none' && !typed && Object.values(pops).every((el) => el.hidden);
     if (!isPlain) { root.dataset.first = 'show'; return; }
     requestAnimationFrame(() => requestAnimationFrame(() => send('posed')));
     // Whatever happens to the picture, the time has to be there.

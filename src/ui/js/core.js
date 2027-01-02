@@ -2,8 +2,6 @@
   // into one script, in the order `ui/mod.rs` lists them.
 
   const ICONS_KEY = 'brave_rust_site_icons';
-  /** Longest name of a site that the address bar shows in full. */
-  const MAX_HOST = 50;
   const NEWTAB = 'brave://newtab';
   const INSECURE = 'brave://insecure/';
   const ENGINES = {
@@ -24,6 +22,8 @@
     activeId: null,
     bookmarked: false,
     panel: 'none',
+    /** Where the program has drawn what, in its bar above and beside this page. */
+    bar: { places: {}, address: [0, 0, 0, 0], head: 0, side: 0 },
     settings: {},
     restartNeeded: false,
     commandKeys: [],
@@ -278,13 +278,13 @@
 
   const engineMark = (kind) => (kind === 'custom' ? 'i-globe' : `e-${kind in ENGINES ? kind : 'google'}`);
   const engineIcon = () => engineMark(S.settings.search_engine?.kind);
-  /** The engines to choose from, below the control `at`. */
-  function engineMenu(at, then) {
+  /** The engines to choose from, below a control or at a place. */
+  function engineMenu(then, x, y) {
     const now = S.settings.search_engine?.kind;
     menuAt(['Search with', ...Object.entries(ENGINES).filter(([kind]) => kind !== 'custom' || now === kind).map(([kind, name]) => [
       engineMark(kind), kind === 'custom' ? hostOf(S.settings.search_engine.url_template) : name,
       () => { if (kind !== now) pushSettings({ search_engine: { kind } }); then(); }, kind === now ? '✓' : '',
-    ]), '-', ['i-settings', 'More choices', () => openSettings('search')]], at);
+    ]), '-', ['i-settings', 'More choices', () => openSettings('search')]], x, y, x instanceof Element ? 'tab' : 'engine');
   }
 
   function pushSettings(patch) {
@@ -401,25 +401,7 @@
     return (S.commandKeys.find(([known]) => known === id)?.[2] || []).filter((k) => !taken.has(k));
   }
   const keyOf = (id) => { const [first] = keysOf(id); return first ? showKeys(first) : ''; };
-
-  /** Tooltips that name a shortcut follow the user's own keys. */
-  let hinted = '';
-  function renderKeyHints() {
-    const now = JSON.stringify([S.settings.shortcuts, S.commandKeys.length]);
-    if (now === hinted) return;
-    hinted = now;
-    for (const el of all('[data-key]')) {
-      el.dataset.label ??= el.title;
-      const key = keyOf(el.dataset.key);
-      el.title = key ? `${el.dataset.label} (${key})` : el.dataset.label;
-    }
-  }
-  const relabel = (el, label) => {
-    el.dataset.label = label;
-    el.setAttribute('aria-label', label);
-    const key = el.dataset.key && keyOf(el.dataset.key);
-    el.title = key ? `${label} (${key})` : label;
-  };
+  const relabel = (el, label) => { el.title = label; el.setAttribute('aria-label', label); };
 
   // ---------------------------------------------------------------- popovers
 
@@ -429,9 +411,6 @@
     menu: $('pop-menu'),
     tab: $('pop-tab'),
     group: $('pop-group'),
-    preview: $('pop-preview'),
-    drop: $('pop-drop'),
-    carry: $('pop-carry'),
     find: $('pop-find'),
     zoom: $('pop-zoom'),
     palette: $('pop-palette'),
@@ -447,12 +426,11 @@
   };
   // These stay when focus moves to the page; the rest close like menus do.
   const STICKY = new Set(['find', 'save', 'permission', 'download', 'install', 'toast']);
-  const anchors = {
-    shields: $('btn-shields'), menu: $('btn-menu'), zoom: $('btn-zoom'), logins: $('btn-passwords'),
-    extensions: $('btn-extensions'),
-    downloads: $('btn-downloads'),
-    performance: $('btn-gaming'),
-  };
+  /** These hang from buttons of the bar, which the program draws itself. */
+  const ANCHORED = new Set(['shields', 'menu', 'zoom', 'logins', 'extensions', 'downloads', 'performance']);
+  /** Where such a button is. Not every one is there on every page and in every width. The
+      menu always is. */
+  const buttonRect = (name) => new DOMRect(...(S.bar.places[name] || S.bar.places.menu || [innerWidth - 40, 0, 32, S.bar.head]));
   /** The login field of the page the logins popover hangs from, if any. */
   let loginField = null;
   let overlayFrame = 0;
@@ -463,7 +441,9 @@
     overlayFrame = requestAnimationFrame(() => {
       overlayFrame = 0;
       const scale = window.devicePixelRatio || 1;
-      const rects = Object.values(pops).filter((el) => !el.hidden).map((el) => {
+      const open = Object.keys(pops).filter((name) => !pops[name].hidden);
+      const rects = open.map((name) => {
+        const el = pops[name];
         const r = el.getBoundingClientRect();
         const x = Math.round(r.left * scale);
         const y = Math.round(r.top * scale);
@@ -474,7 +454,7 @@
           r: Math.round(px('--radius-lg') * scale),
         };
       });
-      send('set_overlay', { rects });
+      send('set_overlay', { rects, open: open.map((name) => (name === 'tab' ? menuOf : name)) });
     });
   }
 
@@ -487,9 +467,9 @@
       style.top = `${Math.round(clamp(top, 8, Math.max(8, innerHeight - el.offsetHeight - 8)))}px`;
     };
     if (name === 'suggest') {
-      const box = fieldBox().getBoundingClientRect();
+      const box = $('ntp-form').getBoundingClientRect();
       style.width = `${Math.round(box.width)}px`;
-      put(box.left, box.bottom + (field === omni ? 3 : 8));
+      put(box.left, box.bottom + 8);
     } else if (name === 'logins' && loginField) {
       const zoom = S.zoom / 100;
       const below = page.top + (loginField.y + loginField.h) * zoom + 4;
@@ -499,10 +479,8 @@
       put(page.left + 12, page.top + 8);
     } else if (name === 'save' || name === 'find' || name === 'download') {
       put(page.right - el.offsetWidth - 16, page.top + 8);
-    } else if (anchors[name]) {
-      // Its button is not shown on every page and in every width. The menu always is.
-      const button = anchors[name].offsetWidth ? anchors[name] : anchors.menu;
-      const a = button.getBoundingClientRect();
+    } else if (ANCHORED.has(name)) {
+      const a = buttonRect(name);
       style.maxHeight = `${Math.round(innerHeight - a.bottom - 16)}px`;
       put(a.right - el.offsetWidth, a.bottom + 5);
     } else if (name === 'palette' || name === 'install') {
@@ -519,9 +497,9 @@
   /** Everything below the toolbar that is not a panel: one page or two side by side. */
   function contentRect() {
     if (S.fullscreen) return new DOMRect(0, 0, innerWidth, innerHeight);
-    const top = $('toolbar').getBoundingClientRect().bottom + $('bookmarks-bar').offsetHeight;
+    const top = S.bar.head;
     const inset = S.maximized ? 0 : px('--inset');
-    const left = root.dataset.layout === 'vertical' ? $('tabbar').offsetWidth : inset;
+    const left = root.dataset.layout === 'vertical' ? S.bar.side : inset;
     const right = S.panel !== 'none' ? px('--panel-w') : inset;
     return new DOMRect(left, top, innerWidth - left - right, innerHeight - top - inset);
   }
@@ -544,25 +522,22 @@
       if (other !== name && !STICKY.has(other)) closePop(other);
     }
     showPop(name);
-    anchors[name]?.setAttribute('aria-expanded', 'true');
   }
-  /** These follow the pointer or the typing: they have to be there at once. */
-  const INSTANT = new Set(['suggest', 'drop', 'preview', 'carry']);
   function showPop(name) {
     const isNew = pops[name].hidden;
     pops[name].hidden = false;
     place(name);
     syncOverlays();
-    if (isNew && !INSTANT.has(name)) unfold(pops[name], name === 'toast' ? 'translateY(10px)' : undefined);
+    // What follows the typing has to be there at once.
+    if (isNew && name !== 'suggest') unfold(pops[name], name === 'toast' ? 'translateY(10px)' : undefined);
   }
 
   function closePop(name) {
     if (pops[name].hidden) return;
     // Above a website nothing can fade: its picture is back at once.
-    if (!INSTANT.has(name) && !onPage() && !splitNow()) leave(pops[name]);
+    if (name !== 'suggest' && !onPage() && !splitNow()) leave(pops[name]);
     pops[name].hidden = true;
-    anchors[name]?.setAttribute('aria-expanded', 'false');
-    if (name === 'suggest') field.setAttribute('aria-expanded', 'false');
+    if (name === 'suggest') $('ntp-input').setAttribute('aria-expanded', 'false');
     if (name === 'performance') watchResources();
     syncOverlays();
   }
@@ -588,7 +563,7 @@
     syncOverlays();
   });
   addEventListener('mousedown', (e) => {
-    if (e.target.closest('.pop') || e.target.closest('[aria-haspopup], #btn-zoom, #omnibox-wrap')) return;
+    if (e.target.closest('.pop') || e.target.closest('[aria-haspopup]')) return;
     closeMenus();
   }, true);
   addEventListener('contextmenu', (e) => { if (!e.target.closest('input, textarea')) e.preventDefault(); });
@@ -644,8 +619,11 @@
     });
   }
 
+  /** What the menu that is open was opened for. */
+  let menuOf = 'tab';
   /** A menu at the pointer, or below the control it belongs to. */
-  function menuAt(items, x, y) {
+  function menuAt(items, x, y, owner = 'tab') {
+    menuOf = owner;
     if (x instanceof Element) {
       const r = x.getBoundingClientRect();
       [x, y] = [r.left, r.bottom + 4];
@@ -673,28 +651,15 @@
 
   // ---------------------------------------------------------------- window
 
-  // Empty toolbar and tab-bar space drags the window.
-  for (const area of all('.toolbar, .tabbar')) {
-    area.addEventListener('mousedown', (e) => {
-      if (e.button !== 0 || !e.target.matches('[data-drag], .group, .foot')) return;
-      if (e.detail === 2) send('toggle_maximize_window');
-      else send('start_window_drag');
-    });
-  }
   for (const edge of all('.edges i')) {
     edge.addEventListener('mousedown', (e) => {
       if (e.button === 0) send('start_window_resize', { edge: edge.dataset.edge });
     });
   }
-  $('btn-min').onclick = () => send('minimize_window');
-  $('btn-max').onclick = () => send('toggle_maximize_window');
-  $('btn-close').onclick = () => send('close_window');
 
   function renderWindowState() {
     document.body.classList.toggle('maximized', S.maximized);
     document.body.classList.toggle('fullscreen', S.fullscreen);
-    $('max-icon').setAttribute('href', S.maximized ? '#i-restore' : '#i-maximize');
-    $('btn-max').title = S.maximized ? 'Restore' : 'Maximize';
     renderPanes();
     placeSticky();
   }

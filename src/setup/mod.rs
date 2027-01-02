@@ -15,8 +15,7 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::LibraryLoader::{
-    GetModuleHandleW, GetProcAddress, LoadLibraryW, SetDefaultDllDirectories,
-    LOAD_LIBRARY_SEARCH_SYSTEM32,
+    GetModuleHandleW, SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32,
 };
 use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER,
@@ -36,15 +35,13 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     LoadIconW, MessageBoxW, IDOK, MB_ICONINFORMATION, MB_OK, MB_OKCANCEL,
 };
-use windows_core::{s, w, Interface, BOOL, HRESULT, HSTRING, PCSTR, PCWSTR, PWSTR};
+use windows_core::{s, w, Interface, BOOL, HRESULT, HSTRING, PCWSTR, PWSTR};
 
 use crate::config::AppConfig;
 use crate::former;
 use crate::{instance, webview};
 
-mod access;
 mod page;
-mod paint;
 pub mod trial;
 mod window;
 
@@ -699,17 +696,6 @@ struct Dialog<'a> {
     check: Option<&'a str>,
 }
 
-/// A function of a system library that not every start needs, or that not every Windows
-/// has. `F` has to be its type.
-fn system_call<F: Copy>(library: PCWSTR, name: PCSTR) -> Option<F> {
-    const { assert!(size_of::<F>() == size_of::<usize>()) };
-    unsafe {
-        let library = LoadLibraryW(library).ok()?;
-        let found = GetProcAddress(library, name)?;
-        Some(std::mem::transmute_copy(&found))
-    }
-}
-
 type ShowTaskDialog =
     unsafe extern "system" fn(*const TASKDIALOGCONFIG, *mut i32, *mut i32, *mut BOOL) -> HRESULT;
 
@@ -738,7 +724,7 @@ impl<'a> Dialog<'a> {
 
     fn show_task_dialog(&self) -> Option<(i32, bool)> {
         // Looked up at run time: only the newer of the two system libraries has it.
-        let show: ShowTaskDialog = system_call(w!("comctl32.dll"), s!("TaskDialogIndirect"))?;
+        let show: ShowTaskDialog = crate::draw::system_call(w!("comctl32.dll"), s!("TaskDialogIndirect"))?;
         let (title, text) = (HSTRING::from(self.title), HSTRING::from(self.text));
         let check = self.check.map(HSTRING::from);
         let labels: Vec<(i32, HSTRING)> =
